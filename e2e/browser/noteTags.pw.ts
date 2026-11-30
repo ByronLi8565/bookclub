@@ -1,10 +1,11 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import {
   authenticateContext,
   joinGroup,
   openWorkspace,
   seedWorkspace,
   selectPdfText,
+  test,
 } from "./browserSupport.ts";
 
 function noteWithBody(page: Page, body: string): Locator {

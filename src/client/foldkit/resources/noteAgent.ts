@@ -189,7 +189,15 @@ export const connectNoteAgent: NoteAgentConnect = ({
           ? "connecting"
           : "closed",
     applyOperations: (ops) => client.stub.applyOperations(ops),
-    close: () => client.close(),
+    close: () => {
+      // Aborting a handshake makes WebKit log a console error, and a quick club
+      // switch releases sockets mid-handshake all the time. Letting it settle
+      // first costs one round trip on a socket nobody reads any more.
+      if (client.readyState !== client.CONNECTING) return client.close();
+      const settle = (): void => client.close();
+      client.addEventListener("open", settle, { once: true });
+      client.addEventListener("error", settle, { once: true });
+    },
   };
 };
 
@@ -339,7 +347,7 @@ export const acquireNoteAgent = (
 
     yield* Effect.forkScoped(Stream.fromQueue(flushSignals).pipe(Stream.runForEach(() => flush)));
 
-    yield* store.hydrate();
+    if (yield* store.hydrate()) requestFlushUnsafe();
 
     /**
      * Acquisition ends at the notes this device already holds, not at the
@@ -363,8 +371,9 @@ export const acquireNoteAgent = (
     );
 
     // Status only, on both paths. A socket coming up already asks for a flush
-    // through `onSocketState`; asking again here would send every parked
-    // operation a second time, and retry each failure twice over.
+    // through `onSocketState`, and ops restored from disk asked above; asking
+    // again here would send every parked operation a second time, and retry
+    // each failure twice over.
     publishStatus();
 
     return {

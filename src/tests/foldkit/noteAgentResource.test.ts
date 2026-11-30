@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -293,6 +294,46 @@ describe("NoteAgent managed resource", () => {
 
     expect(attempts).toBe(5);
     expect(messages.some((event) => event._tag === "FailedNoteFlush")).toBe(true);
+  });
+
+  it("sends operations restored from disk after the socket already opened on an empty queue", async () => {
+    const transport = makeTransport({ hangHandshake: true });
+    const offline = addNoteOp("source-1", "written on the train", []);
+    const stored = await Effect.runPromise(Deferred.make<StoredNotes | null>());
+    const persistence: NotePersistence = {
+      load: () => Deferred.await(stored),
+      save: () => Effect.void,
+    };
+
+    const fiber = Effect.runFork(
+      Effect.scoped(
+        acquireNoteAgent(requirementsFor("club-alpha"), {
+          connect: transport.connect,
+          persistence,
+        }).pipe(Effect.andThen(Effect.never)),
+      ),
+    );
+    await vi.waitFor(() => expect(transport.connections).toHaveLength(1));
+    // The socket wins the race against IndexedDB and flushes what it has: nothing.
+    transport.connections[0]!.completeHandshake();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(transport.connections[0]!.applied).toEqual([]);
+
+    await Effect.runPromise(
+      Deferred.succeed(stored, {
+        userId: author.id,
+        snapshot: emptyNoteState(),
+        pendingOps: [offline],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(transport.connections[0]!.applied, "the restored note is sent").toEqual([[offline]]),
+    );
+    await Effect.runPromise(Fiber.interrupt(fiber));
   });
 
   it("re-flushes parked operations when a dropped socket reconnects", async () => {

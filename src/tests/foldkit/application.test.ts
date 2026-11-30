@@ -17,7 +17,9 @@ import {
   LoadedGroup,
   PasskeyLogin,
   PushUrl,
+  RenamedBook,
   RenamedGroup,
+  JoinedGroup,
   SelectedBook,
   ChangedNewGroupName,
   CreateGroup,
@@ -60,6 +62,12 @@ import {
 } from "../../client/foldkit/application.ts";
 import { Club, Home } from "../../client/foldkit/routes.ts";
 import { InvokedUserCommand } from "../../client/foldkit/userCommands.ts";
+import {
+  ChangedMemberRole,
+  DeletedBook,
+  SavedBookMetadata,
+} from "../../client/foldkit/presence.ts";
+import { UploadedBook } from "../../client/foldkit/upload.ts";
 import {
   CompletedSettingsAction,
   LoadUserPrefs,
@@ -473,6 +481,64 @@ describe("renaming a club", () => {
     );
     expect(renamedModel.groups.map((group) => group.displayName)).toEqual(["The Whale", "Club"]);
     expect(renamedModel.currentGroup?.displayName).toBe("The Whale");
+  });
+});
+
+describe("a reply about a club the reader has left", () => {
+  const other: GroupSummary = {
+    ...club,
+    groupId: "group-2",
+    slug: "other",
+    publicId: "beta",
+    displayName: "Other",
+    sources: ["source-9"],
+    sourceMeta: { "source-9": club.sourceMeta["source-1"]! },
+  };
+  const otherMembers = [
+    { id: reader.id, name: "Reader", email: reader.email, role: "member" as const },
+  ];
+
+  /** Asked something of club alpha, then went to club beta before it answered. */
+  const movedOn = (): AppModel => {
+    const [routed] = update(inClub(), Navigated({ route: Club({ groupRef: "other-beta" }) }));
+    return update(
+      routed,
+      LoadedGroup({
+        groupRef: "other-beta",
+        group: other,
+        membership: { isMember: true, role: "member" },
+        members: otherMembers,
+      }),
+    )[0];
+  };
+
+  const renamed = { ...club, slug: "the-whale", displayName: "The Whale" };
+  it.each([
+    ["a club rename", RenamedGroup({ group: renamed })],
+    ["a book rename", RenamedBook({ group: renamed })],
+    ["a redeemed invite", JoinedGroup({ group: club })],
+    ["a deleted book", DeletedBook({ group: { ...club, sources: ["source-2"] } })],
+    ["saved book details", SavedBookMetadata({ group: renamed })],
+    ["a role change", ChangedMemberRole({ groupRef: "club-alpha", members: [] })],
+    ["a finished upload", UploadedBook({ groupRef: "club-alpha", sourceId: "source-3" })],
+  ])("leaves the club on screen, its socket, and its URL alone after %s", (_, reply) => {
+    const before = movedOn();
+    const [after, commands] = update(before, reply);
+
+    expect(after.currentGroup, "the note socket follows currentGroup").toEqual(other);
+    expect(after.members).toEqual(otherMembers);
+    expect(after.reader?.sourceId ?? null).toBe(before.reader?.sourceId ?? null);
+    expect(commands.map((command) => command.name)).not.toContainEqual(
+      expect.stringMatching(/Url$|^LoadGroup$|^RememberSelectedSource$/u),
+    );
+  });
+
+  it("still updates the club list after a rename", () => {
+    const [after] = update(
+      { ...movedOn(), groups: [club, other] },
+      RenamedGroup({ group: renamed }),
+    );
+    expect(after.groups.map((group) => group.displayName)).toEqual(["The Whale", "Other"]);
   });
 });
 

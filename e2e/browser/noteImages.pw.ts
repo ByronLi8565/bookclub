@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openWorkspace, seedWorkspace, selectPdfText } from "./browserSupport.ts";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { openWorkspace, seedWorkspace, selectPdfText, test } from "./browserSupport.ts";
 
 const PICTURE = new URL("../../assets/icon-192.png", import.meta.url);
 

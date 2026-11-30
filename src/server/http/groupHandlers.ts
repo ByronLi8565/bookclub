@@ -12,7 +12,7 @@ import type { GroupAgent } from "../state/GroupAgent.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import * as GroupData from "./groupDataHandlers.ts";
 import { ensurePublicUrl, reservePublicId, resolveGroup } from "./groupLookup.ts";
-import { authAgent, groupAgent, groupCall, io, noteAgent } from "./io.ts";
+import { authAgent, groupAgent, groupCall, io } from "./io.ts";
 
 const ulid = monotonicFactory();
 
@@ -132,10 +132,8 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("deleteBook", ({ params }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const { group, summary } = yield* resolveGroup(params.groupRef);
+        const { group } = yield* resolveGroup(params.groupRef);
         const result = yield* groupCall(() => group.deleteSource(me.id, params.sourceId));
-        const notes = yield* noteAgent(summary.groupId);
-        yield* io(() => notes.removeSource(params.sourceId));
         return { group: result.summary };
       }),
     )

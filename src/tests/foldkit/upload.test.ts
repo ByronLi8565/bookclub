@@ -6,9 +6,9 @@ import {
   CancelledBookFieldEdit,
   ChangedBookFieldDraft,
   CommittedBookFieldEdit,
+  CompletedBookInspection,
   FailedBookInspection,
   FailedBookUpload,
-  InspectBook,
   SelectedBookFile,
   StartedBookFieldEdit,
   SubmittedBookUpload,
@@ -56,6 +56,14 @@ const unreadable: InspectedBook = {
 const chosenFile = (): File =>
   new File(["book bytes"], "dorian-gray.epub", { type: "application/epub+zip" });
 
+const picked = (from: UploadModel = initialUploadModel()): UploadModel =>
+  updateUpload(from, SelectedBookFile({ file: chosenFile() }))[0];
+
+const tokenOf = (model: UploadModel): string => {
+  if (model.inspectingToken === null) throw new Error("no inspection in flight");
+  return model.inspectingToken;
+};
+
 const ready = (inspected: InspectedBook = book): UploadModel => ({
   ...initialUploadModel(),
   status: "ready",
@@ -64,38 +72,66 @@ const ready = (inspected: InspectedBook = book): UploadModel => ({
 
 describe("Foldkit upload stories", () => {
   it("reports the unsupported file the way the drop zone reads it", () => {
-    Story.story(
-      updateUpload,
-      Story.given(initialUploadModel()),
-      Story.message(SelectedBookFile({ file: chosenFile() })),
-      Story.Command.resolve(
-        InspectBook,
-        FailedBookInspection({
-          reason: "unsupported_type",
-          message: "Unsupported file — choose an EPUB or PDF.",
-        }),
-      ),
-      Story.model((model) => {
-        expect(model.status).toBe("idle");
-        expect(model.inspected).toBeNull();
-        expect(model.error).toBe("Unsupported file — choose an EPUB or PDF.");
+    const checking = picked();
+    const [model] = updateUpload(
+      checking,
+      FailedBookInspection({
+        token: tokenOf(checking),
+        reason: "unsupported_type",
+        message: "Unsupported file — choose an EPUB or PDF.",
       }),
     );
+    expect(model.status).toBe("idle");
+    expect(model.inspected).toBeNull();
+    expect(model.error).toBe("Unsupported file — choose an EPUB or PDF.");
   });
 
   it("preserves a concise inspection reason in the modal", () => {
     const message =
       "Couldn't inspect “book.pdf”. Text inspection failed on PDF page 17: invalid font.";
-    Story.story(
-      updateUpload,
-      Story.given(initialUploadModel()),
-      Story.message(SelectedBookFile({ file: chosenFile() })),
-      Story.Command.resolve(InspectBook, FailedBookInspection({ reason: "read_failed", message })),
-      Story.model((model) => {
-        expect(model.error).toBe(message);
-        expect(canUploadBook(model)).toBe(false);
-      }),
+    const checking = picked();
+    const [model] = updateUpload(
+      checking,
+      FailedBookInspection({ token: tokenOf(checking), reason: "read_failed", message }),
     );
+    expect(model.error).toBe(message);
+    expect(canUploadBook(model)).toBe(false);
+  });
+
+  it("uploads the book picked last even when an earlier pick finishes inspecting after it", () => {
+    const first = picked();
+    const second = picked(first);
+    const replacement = { ...book, token: tokenOf(second), title: "The Replacement" };
+    const [inspected] = updateUpload(second, CompletedBookInspection({ book: replacement }));
+    const [stale] = updateUpload(
+      inspected,
+      CompletedBookInspection({ book: { ...book, token: tokenOf(first) } }),
+    );
+    expect(stale.inspected, "the slower first inspection does not replace the second").toEqual(
+      replacement,
+    );
+    const [failedLate] = updateUpload(
+      stale,
+      FailedBookInspection({ token: tokenOf(first), reason: "read_failed", message: "late" }),
+    );
+    expect(failedLate, "nor does its late failure").toEqual(stale);
+
+    const [uploading, commands] = updateUpload(failedLate, SubmittedBookUpload({ groupRef }));
+    expect(commands.map((command) => command.args)).toEqual([
+      {
+        groupRef,
+        token: replacement.token,
+        title: replacement.title,
+        author: replacement.author,
+        wordCount: replacement.wordCount,
+      },
+    ]);
+    const [stillUploading, none] = updateUpload(
+      uploading,
+      SelectedBookFile({ file: chosenFile() }),
+    );
+    expect(none, "a new pick cannot replace a book already on its way up").toEqual([]);
+    expect(stillUploading.status).toBe("uploading");
   });
 
   it("renames the title in place and takes an emptied field as no title at all", () => {

@@ -100,6 +100,34 @@ describe("NoteStore", () => {
     ).toEqual(["offline note", "server snapshot"]);
   });
 
+  it("never overwrites offline ops on disk with a server snapshot that arrived before they were read", async () => {
+    const offline = addOp("pending", "pending", "offline note");
+    const disk: StoredNotes[] = [
+      {
+        userId: author.id,
+        snapshot: emptyNoteState(),
+        pendingOps: [offline],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const hydration = await run(Deferred.make<StoredNotes | null>());
+    const persistence: NotePersistence = {
+      load: () => Deferred.await(hydration),
+      save: (_groupId, value) => Effect.sync(() => void disk.push(value)),
+    };
+    const store = new NoteStore("g1", author, false, persistence);
+    const fiber = Effect.runFork(store.hydrate());
+
+    await run(store.ingestServer(emptyNoteState()));
+    expect(disk.at(-1)?.pendingOps, "the unread disk copy still holds the offline op").toEqual([
+      offline,
+    ]);
+
+    await run(Deferred.succeed(hydration, disk[0]!));
+    expect(await run(Fiber.join(fiber)), "hydration reports it restored work to send").toBe(true);
+    expect(disk.at(-1)?.pendingOps, "the merged state is written back").toEqual([offline]);
+  });
+
   it("moves rejected ops to the failed set instead of dropping them", async () => {
     const store = new NoteStore("g1", author, false);
     await run(store.enqueue(addOp("op1", "n1", "ok")));

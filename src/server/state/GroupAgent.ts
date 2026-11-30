@@ -336,7 +336,10 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return { ok: true, roster: this.roster() };
   }
 
-  deleteSource(callerId: string, sourceId: string): GroupResult<{ summary: GroupSummary }> {
+  async deleteSource(
+    callerId: string,
+    sourceId: string,
+  ): Promise<GroupResult<{ summary: GroupSummary }>> {
     const guard = this.requireMember(callerId);
     if (!guard.ok) return guard;
     const meta = this.state.sourceMeta[sourceId];
@@ -358,7 +361,18 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
       sourceMeta,
       bookTitles,
     });
+    await this.removeSourceNotes(sourceId);
     return { ok: true, summary: this.summary() };
+  }
+
+  /** Releases a deleted book's notes. Once the catalog drops the book a repeated
+   *  delete is refused, so only this object's own retries can finish the job. */
+  async removeSourceNotes(sourceId: string): Promise<void> {
+    await this.reconcile("removeSourceNotes", sourceId, async () => {
+      if (this.state.sources.includes(sourceId)) return;
+      const notes = await getAgentByName(this.env.NoteAgent, this.name);
+      await notes.removeSource(sourceId);
+    });
   }
 
   updateBookMetadata(

@@ -261,7 +261,10 @@ describe("Foldkit presence stories", () => {
       ),
       Story.Command.resolve(
         SetMemberRole,
-        ChangedMemberRole({ members: [members[0]!, { ...members[1]!, role: GroupRole.Admin }] }),
+        ChangedMemberRole({
+          groupRef: GROUP_REF,
+          members: [members[0]!, { ...members[1]!, role: GroupRole.Admin }],
+        }),
       ),
       Story.model((model) => {
         expect(model.savingRole).toBe(false);

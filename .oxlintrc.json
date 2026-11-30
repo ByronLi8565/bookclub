@@ -48,5 +48,24 @@
     "unicorn/no-array-callback-reference": "off",
     "unicorn/prefer-dom-node-append": "off",
     "unicorn/prefer-top-level-await": "off"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["e2e/browser/*.pw.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@playwright/test",
+                "importNames": ["test"],
+                "message": "Import `test` from ./browserSupport.ts: its contexts retry a socket the dev server closed while idle."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./browserSupport.ts";
 
 // Older releases installed a caching service worker at /sw.js. The current
 // build still serves a worker there, but one whose only job is to retire itself

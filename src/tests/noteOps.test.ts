@@ -264,6 +264,35 @@ describe("applyOperations", () => {
       );
       expect(r.rejectedOps).toEqual([{ opId: "ope", reason: "gone" }]);
     });
+
+    it("rejects a reply whose parent was hard-deleted while it was queued offline", () => {
+      const s = applyOperations(emptyNoteState(), [addOp("op1", "n1", "lonely")], alice).state;
+      const deleted = applyOperations(
+        s,
+        [{ opId: "opd", kind: "remove", noteId: "n1", at: "2026-01-02T00:00:00.000Z" }],
+        alice,
+      ).state;
+      const reply: NoteOp = {
+        opId: "opr",
+        kind: "reply",
+        noteId: "r1",
+        sourceId: "src",
+        parent: "n1",
+        body: "late answer",
+        createdAt: "2026-01-01T12:00:00.000Z",
+      };
+
+      const r = applyOperations(deleted, [reply], bob);
+
+      expect(r.rejectedOps, "the author is told, rather than left with a reply to nothing").toEqual(
+        [{ opId: "opr", reason: NoteRejectionReason.Gone }],
+      );
+      expect(r.state.notes.map((note) => note.id)).toEqual([]);
+      expect(
+        applyOperations(s, [reply], bob).state.notes.find((note) => note.id === "r1")?.parent,
+        "a reply to a living parent still lands",
+      ).toBe("n1");
+    });
   });
 
   describe("owner moderation", () => {

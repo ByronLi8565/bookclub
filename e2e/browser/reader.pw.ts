@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import {
   books,
   currentPage,
@@ -8,6 +8,7 @@ import {
   seedWorkspace,
   selectEpubText,
   selectPdfText,
+  test,
 } from "./browserSupport.ts";
 
 // The reader inside a real club, against real PDF.js and epub.js. jsdom renders
@@ -292,6 +293,136 @@ function highlightDrift(page: Page, passage: string): Promise<number | null> {
       return null;
     }, passage);
 }
+
+/** A search match, found again by the paragraph it sits in: epub.js rebuilds
+ * the book's iframe when the reader resizes, so no node outlives a reflow. */
+interface EpubTextPoint {
+  paragraph: string;
+  at: number;
+}
+
+/** The words under the painted search match, and how far through the spread on
+ * screen they sit: columns left to right, each top to bottom. */
+function paintedSearchMatch(
+  page: Page,
+  query: string,
+): Promise<{ point: EpubTextPoint; depth: number } | null> {
+  return page
+    .locator(books.epub.ready)
+    .first()
+    .evaluate((frame, needle) => {
+      // SAFETY: the locator matches the reader's book <iframe> and nothing else.
+      const content = (frame as HTMLIFrameElement).contentDocument;
+      const mark = document.querySelector(".reader-surface .bc-search rect");
+      const stage = document.querySelector(".reader-surface .epub-container");
+      if (!content || !mark || !stage) return null;
+      const box = mark.getBoundingClientRect();
+      const offset = frame.getBoundingClientRect();
+      const caret = content.caretRangeFromPoint(
+        box.left - offset.left + 1,
+        box.top - offset.top + box.height / 2,
+      );
+      const paragraph = caret?.startContainer.textContent ?? "";
+      const at = paragraph.toLowerCase().lastIndexOf(needle, caret?.startOffset ?? 0);
+      if (at < 0) return null;
+      const view = stage.getBoundingClientRect();
+      const columns = Math.max(1, Math.round(view.width / (view.height * 0.75)));
+      const column = Math.min(
+        columns - 1,
+        Math.floor(((box.left - view.left) / view.width) * columns),
+      );
+      return {
+        point: { paragraph, at },
+        depth: (column + (box.top - view.top) / view.height) / columns,
+      };
+    }, query.toLowerCase());
+}
+
+/** Where the given words sit relative to the spread on screen. */
+function placeOfWords(
+  page: Page,
+  point: EpubTextPoint,
+  length: number,
+): Promise<"on screen" | "off screen" | "not laid out"> {
+  return page
+    .locator(books.epub.ready)
+    .first()
+    .evaluate(
+      (frame, { paragraph, at, span }) => {
+        // SAFETY: the locator matches the reader's book <iframe> and nothing else.
+        const content = (frame as HTMLIFrameElement).contentDocument;
+        const stage = document.querySelector(".reader-surface .epub-container");
+        if (!content || !stage) return "not laid out";
+        const walker = content.createTreeWalker(content.body, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node && node.textContent !== paragraph) node = walker.nextNode();
+        if (!node) return "not laid out";
+        const range = content.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + span);
+        const words = range.getBoundingClientRect();
+        const offset = frame.getBoundingClientRect();
+        const view = stage.getBoundingClientRect();
+        const inside =
+          offset.left + words.left >= view.left - 1 &&
+          offset.left + words.right <= view.right + 1 &&
+          offset.top + words.top >= view.top - 1 &&
+          offset.top + words.bottom <= view.bottom + 1;
+        return inside ? "on screen" : "off screen";
+      },
+      { ...point, span: length },
+    );
+}
+
+test("Reader · closing an EPUB search keeps the match it jumped to on screen as the text reflows", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const query = "Dorian";
+  await openBook(page, books.epub);
+  await page.keyboard.press("Meta+f");
+  const find = page.getByLabel("Find in book");
+  await find.fill(query);
+  await find.press("Enter");
+  const results = page.getByRole("option");
+  await expect.poll(() => results.count(), { timeout: 60_000 }).toBeGreaterThan(20);
+
+  // The match most likely to be pushed onto the next page is the one nearest
+  // the end of the spread, so walk the first results and keep the deepest.
+  const mark = page.locator(".reader-surface .bc-search");
+  let deepest: { index: number; point: EpubTextPoint; depth: number } | null = null;
+  for (let index = 0; index < 20; index++) {
+    const previous = index === 0 ? null : await mark.getAttribute("data-epubcfi");
+    await results.nth(index).click();
+    await expect(results.nth(index)).toHaveAttribute("aria-selected", "true");
+    await expect
+      .poll(() => mark.getAttribute("data-epubcfi"), { timeout: 30_000 })
+      .not.toBe(previous);
+    // A match on a title page epub.js lays out off the page is no candidate.
+    const found = await paintedSearchMatch(page, query);
+    if (found && found.depth > (deepest?.depth ?? -1)) deepest = { index, ...found };
+  }
+  if (!deepest) throw new Error("No search match landed on a readable page");
+  await results.nth(deepest.index).click();
+  const jumpedTo = deepest.point;
+  await expect.poll(() => placeOfWords(page, jumpedTo, query.length)).toBe("on screen");
+
+  const pagesWithSearchOpen = await totalPages(page);
+  await page.keyboard.press("Escape");
+  await expect(find).toBeHidden();
+  await expect
+    .poll(() => totalPages(page), {
+      message: "the reader grows into the space search gave up and lays its text out again",
+      timeout: 30_000,
+    })
+    .toBeLessThan(pagesWithSearchOpen ?? 0);
+  await expect
+    .poll(() => placeOfWords(page, jumpedTo, query.length), {
+      message: "the words search jumped to are still on the page after the reflow",
+      timeout: 10_000,
+    })
+    .toBe("on screen");
+});
 
 test("Reader · an EPUB highlight and page count follow the text through text-size and window changes", async ({
   page,

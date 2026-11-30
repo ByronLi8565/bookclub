@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   authenticateContext,
   books,
@@ -8,6 +8,7 @@ import {
   selectPdfText,
   watchForUnexpectedBrowserFailures,
   type GroupSummary,
+  test,
 } from "./browserSupport.ts";
 
 async function uploadThroughUi(

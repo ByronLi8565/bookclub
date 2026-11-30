@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   authenticateContext,
   books,
@@ -7,6 +7,7 @@ import {
   uploadBook,
   watchForUnexpectedBrowserFailures,
   type GroupSummary,
+  test,
 } from "./browserSupport.ts";
 
 const palette = (page: Page) => page.getByRole("dialog", { name: "Command palette" });

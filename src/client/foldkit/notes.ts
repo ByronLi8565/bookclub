@@ -1212,8 +1212,11 @@ export const notesView = <Message>(
                 ],
               );
             }),
+            // Keyed like the chips beside them: unkeyed, the diff can match this
+            // row to the status row when Clear removes it and rebuild the input
+            // under the reader's cursor, losing what they type next.
             h.div(
-              [h.Class("note-filter-entry")],
+              [h.Key("entry"), h.Class("note-filter-entry")],
               [
                 h.input([
                   h.Value(model.filterInput),
@@ -1229,7 +1232,7 @@ export const notesView = <Message>(
               ? []
               : [
                   h.div(
-                    [h.Class("note-filter-status")],
+                    [h.Key("status"), h.Class("note-filter-status")],
                     [
                       ...(model.filterTerms.filter((term) => !term.negated).length > 1
                         ? [

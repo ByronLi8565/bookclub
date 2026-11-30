@@ -241,6 +241,11 @@ function applyOp(state: NoteState, op: NoteOp, ctx: ApplyContext): OpOutcome {
       // never consume a fresh seq.
       if (state.notes.some((n) => n.id === op.noteId)) return { kind: "noop" };
       const parent = op.kind === "reply" ? op.parent : null;
+      // A reply can be authored offline against a parent that was hard-deleted
+      // meanwhile; landing it would leave a thread pointing at nothing.
+      if (parent !== null && !state.notes.some((n) => n.id === parent)) {
+        return { kind: "rejected", reason: NoteRejectionReason.Gone };
+      }
       return {
         kind: "applied",
         state: append(

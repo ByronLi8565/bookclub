@@ -1754,7 +1754,7 @@ export const makeReaderSlice = ({
       reader.position !== null && currentBookmark === null && currentBookmarks.length < 5;
     const mount = backendFor(reader.kind).mount(reader, context);
     const searchRow = h.div(
-      [h.Class("reader-search")],
+      [h.Key("search"), h.Class("reader-search")],
       [
         h.input([
           h.Class("reader-search-input"),
@@ -1834,7 +1834,12 @@ export const makeReaderSlice = ({
     const resultsPageStart =
       Math.floor(reader.activeSearchMatch / SEARCH_RESULTS_PAGE) * SEARCH_RESULTS_PAGE;
     const searchResults = h.div(
-      [h.Class("reader-search-results"), h.Role("listbox"), h.AriaLabel("Search results")],
+      [
+        h.Key("search-results"),
+        h.Class("reader-search-results"),
+        h.Role("listbox"),
+        h.AriaLabel("Search results"),
+      ],
       reader.searchMatches
         .slice(resultsPageStart, resultsPageStart + SEARCH_RESULTS_PAGE)
         .map((match, offset) => ({ match, index: resultsPageStart + offset }))
@@ -2008,7 +2013,7 @@ export const makeReaderSlice = ({
     );
 
     const toolbar = h.div(
-      [h.Class("reader-bar")],
+      [h.Key("toolbar"), h.Class("reader-bar")],
       [
         bookMenu(reader, context, h),
         ...pageCount(reader, h),
@@ -2085,9 +2090,11 @@ export const makeReaderSlice = ({
         // removals, so the bars animate out the way the React reader's do.
         toolbar,
         ...(reader.searchOpen ? [searchRow, ...(searchCount === 0 ? [] : [searchResults])] : []),
-        ...(reader.error === null ? [] : [h.p([h.Role("alert")], [reader.error])]),
+        ...(reader.error === null ? [] : [h.p([h.Key("error"), h.Role("alert")], [reader.error])]),
         h.div(
-          [h.Class("reader-stage")],
+          // Rows above the stage come and go. Matched by position, the stage
+          // would be rebuilt each time, and the book reopened under it.
+          [h.Key("stage"), h.Class("reader-stage")],
           [
             surface,
             ...(reader.loading || reader.atStart ? [] : [pageTurn("previous")]),

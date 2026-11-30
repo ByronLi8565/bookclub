@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import {
   authenticateContext,
@@ -10,6 +10,7 @@ import {
   seedWorkspace,
   uploadBook,
   uploadPart,
+  test,
 } from "./browserSupport.ts";
 
 function epubWithNavigationOnlyCover(): Buffer {

@@ -1,10 +1,11 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import {
   authenticateContext,
   books,
   seedWorkspace,
   uploadBook,
   type BrowserIdentity,
+  test,
 } from "./browserSupport.ts";
 
 // A measurement loop, not a pass/fail gate: it reports how long a reader waits

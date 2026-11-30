@@ -17,6 +17,9 @@ export interface NoteView {
 
 interface Internal {
   hydrated: boolean;
+  /** The disk copy has been read. Until then a save would overwrite pending
+   *  ops this device authored offline before they were ever loaded. */
+  loaded: boolean;
   snapshot: NoteState;
   pendingOps: NoteOp[];
   failedOps: NoteOp[];
@@ -33,6 +36,7 @@ const indexedDbPersistence: NotePersistence = { load: loadNotes, save: saveNotes
 export class NoteStore {
   private state: Internal = {
     hydrated: false,
+    loaded: false,
     snapshot: emptyNoteState(),
     pendingOps: [],
     failedOps: [],
@@ -60,37 +64,36 @@ export class NoteStore {
 
   hasPending = (): boolean => this.state.pendingOps.length > 0;
 
+  /** Merges the disk copy under whatever arrived first, and answers whether it
+   *  restored pending ops: nothing else will ask for those to be sent if the
+   *  socket already opened and flushed an empty queue. */
   hydrate = Effect.fn("NoteStore.hydrate")({ self: this }, function* (this: NoteStore) {
-    yield* this.persistence.load(this.groupId).pipe(
-      Effect.tap((stored) =>
-        Effect.sync(() => {
-          if (stored && stored.userId === this.author.id) {
-            const snapshot = this.state.hydrated ? this.state.snapshot : stored.snapshot;
-            const applied = new Set(snapshot.appliedOpIds ?? []);
-            const seen = new Set(this.state.pendingOps.map((op) => op.opId));
-            const cachedPending = stored.pendingOps.filter(
-              (op) => !seen.has(op.opId) && !applied.has(op.opId),
-            );
-            this.state = {
-              ...this.state,
-              hydrated: true,
-              snapshot,
-              pendingOps: [...this.state.pendingOps, ...cachedPending],
-            };
-          } else {
-            this.state = { ...this.state, hydrated: true };
-          }
-          this.recompute();
-        }),
-      ),
-      Effect.catch(() =>
-        Effect.sync(() => {
-          this.state = { ...this.state, hydrated: true };
-          this.recompute();
-        }),
-      ),
-      Effect.asVoid,
-    );
+    const stored = yield* this.persistence
+      .load(this.groupId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const diverged = this.state.hydrated || this.state.pendingOps.length > 0;
+    let restored = 0;
+    if (stored && stored.userId === this.author.id) {
+      const snapshot = this.state.hydrated ? this.state.snapshot : stored.snapshot;
+      const applied = new Set(snapshot.appliedOpIds ?? []);
+      const seen = new Set(this.state.pendingOps.map((op) => op.opId));
+      const cachedPending = stored.pendingOps.filter(
+        (op) => !seen.has(op.opId) && !applied.has(op.opId),
+      );
+      restored = cachedPending.length;
+      this.state = {
+        ...this.state,
+        hydrated: true,
+        loaded: true,
+        snapshot,
+        pendingOps: [...this.state.pendingOps, ...cachedPending],
+      };
+    } else {
+      this.state = { ...this.state, hydrated: true, loaded: true };
+    }
+    this.recompute();
+    if (diverged) yield* this.persist();
+    return restored > 0;
   });
 
   ingestServer = Effect.fn("NoteStore.ingestServer")(
@@ -141,6 +144,7 @@ export class NoteStore {
   private readonly persist = Effect.fn("NoteStore.persist")(
     { self: this },
     function* (this: NoteStore) {
+      if (!this.state.loaded) return;
       const record: StoredNotes = {
         userId: this.author.id,
         snapshot: this.state.snapshot,

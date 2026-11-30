@@ -72,6 +72,9 @@ export type InspectedBook = typeof InspectedBook.Type;
 
 export const UploadModel = Schema.Struct({
   status: Schema.Literals(["idle", "checking", "ready", "uploading"]),
+  /** The file the reader picked last. An earlier, slower inspection can finish
+   *  after it, and adopting that one would upload a book they replaced. */
+  inspectingToken: Schema.NullOr(Schema.String),
   inspected: Schema.NullOr(InspectedBook),
   error: Schema.NullOr(Schema.String),
   dragging: Schema.Boolean,
@@ -84,6 +87,7 @@ export type UploadModel = typeof UploadModel.Type;
 
 export const initialUploadModel = (): UploadModel => ({
   status: "idle",
+  inspectingToken: null,
   inspected: null,
   error: null,
   dragging: false,
@@ -96,6 +100,7 @@ export const LeftBookDrop = m("LeftBookDrop");
 export const SelectedBookFile = m("SelectedBookFile", { file: FoldkitFile.File });
 export const CompletedBookInspection = m("CompletedBookInspection", { book: InspectedBook });
 export const FailedBookInspection = m("FailedBookInspection", {
+  token: Schema.String,
   reason: Schema.Literals(["unsupported_type", "read_failed"]),
   message: Schema.String,
 });
@@ -106,7 +111,7 @@ export const ChangedBookFieldDraft = m("ChangedBookFieldDraft", { value: Schema.
 export const CancelledBookFieldEdit = m("CancelledBookFieldEdit");
 export const CommittedBookFieldEdit = m("CommittedBookFieldEdit");
 export const SubmittedBookUpload = m("SubmittedBookUpload", { groupRef: Schema.String });
-export const UploadedBook = m("UploadedBook", { sourceId: Schema.String });
+export const UploadedBook = m("UploadedBook", { groupRef: Schema.String, sourceId: Schema.String });
 export const FailedBookUpload = m("FailedBookUpload", { message: Schema.String });
 
 export const UploadMessage = Schema.Union([
@@ -172,7 +177,7 @@ export const InspectBook = Command.define("InspectBook", {
                 health: bookHealth(inspection.health),
               },
             })
-          : FailedBookInspection({ reason: inspection.reason, message: inspection.message }),
+          : FailedBookInspection({ token, reason: inspection.reason, message: inspection.message }),
       ),
     ),
 });
@@ -216,7 +221,7 @@ export const UploadBook = Command.define("UploadBook", {
           } catch {
             // A book that failed to cache is still uploaded; it downloads again.
           }
-          return UploadedBook({ sourceId: hash });
+          return UploadedBook({ groupRef, sourceId: hash });
         }),
       ),
       Effect.catchTag("Unauthenticated", () =>
@@ -265,11 +270,13 @@ export const updateUpload = (
     case "LeftBookDrop":
       return [{ ...model, dragging: false }, []];
     case "SelectedBookFile": {
+      if (model.status === "uploading") return [model, []];
       const token = crypto.randomUUID();
       return [
         {
           ...model,
           status: "checking",
+          inspectingToken: token,
           inspected: null,
           error: null,
           dragging: false,
@@ -280,9 +287,13 @@ export const updateUpload = (
       ];
     }
     case "CompletedBookInspection":
-      return [{ ...model, status: "ready", inspected: message.book, error: null }, []];
+      return message.book.token === model.inspectingToken
+        ? [{ ...model, status: "ready", inspected: message.book, error: null }, []]
+        : [model, []];
     case "FailedBookInspection":
-      return [{ ...model, status: "idle", inspected: null, error: message.message }, []];
+      return message.token === model.inspectingToken
+        ? [{ ...model, status: "idle", inspected: null, error: message.message }, []]
+        : [model, []];
     case "StartedBookFieldEdit":
       return [
         {

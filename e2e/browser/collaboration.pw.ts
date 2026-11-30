@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import {
   authenticateContext,
   books,
@@ -7,6 +7,7 @@ import {
   seedWorkspace,
   selectPdfText,
   uploadBook,
+  test,
 } from "./browserSupport.ts";
 
 test("Collaboration · an invited reader joins and receives the owner's note live", async ({

@@ -1,10 +1,66 @@
 import { readFile } from "node:fs/promises";
-import { expect, type BrowserContext, type FrameLocator, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type APIRequestContext,
+  type BrowserContext,
+  type FrameLocator,
+  type Page,
+} from "@playwright/test";
 import { ulid } from "ulidx";
 import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
 import { targetBaseUrl } from "../src/ports.ts";
 
 const BASE_URL = targetBaseUrl("browser");
+
+/**
+ * Playwright sends every API request in a worker process through one shared
+ * keep-alive agent, and wrangler dev closes a socket after 5 s idle without
+ * advertising it. A test's first request can reuse a socket at the moment it
+ * closes, which fails as ECONNRESET ("socket hang up") before the worker reads
+ * it. `maxRetries` retries exactly that error and nothing else.
+ */
+const STALE_CONNECTION_RETRIES = 1;
+const retrying = new WeakSet<APIRequestContext>();
+
+function retryStaleConnections(context: BrowserContext): BrowserContext {
+  const request = context.request;
+  if (retrying.has(request)) return context;
+  retrying.add(request);
+  const send = {
+    fetch: request.fetch.bind(request),
+    get: request.get.bind(request),
+    head: request.head.bind(request),
+    post: request.post.bind(request),
+    put: request.put.bind(request),
+    patch: request.patch.bind(request),
+    delete: request.delete.bind(request),
+  };
+  const retries = { maxRetries: STALE_CONNECTION_RETRIES };
+  request.fetch = (target, options) => send.fetch(target, { ...retries, ...options });
+  request.get = (url, options) => send.get(url, { ...retries, ...options });
+  request.head = (url, options) => send.head(url, { ...retries, ...options });
+  request.post = (url, options) => send.post(url, { ...retries, ...options });
+  request.put = (url, options) => send.put(url, { ...retries, ...options });
+  request.patch = (url, options) => send.patch(url, { ...retries, ...options });
+  request.delete = (url, options) => send.delete(url, { ...retries, ...options });
+  return context;
+}
+
+/** Every journey's `test`: its contexts, and any it opens, retry a stale socket. */
+export const test = base.extend({
+  context: async ({ context }, use) => {
+    await use(retryStaleConnections(context));
+  },
+  browser: [
+    async ({ browser }, use) => {
+      const newContext = browser.newContext.bind(browser);
+      browser.newContext = async (options) => retryStaleConnections(await newContext(options));
+      await use(browser);
+    },
+    { scope: "worker" },
+  ],
+});
 export const books = {
   pdf: {
     file: new URL("../../assets/moby-dick.pdf", import.meta.url),
@@ -210,7 +266,10 @@ export function watchForUnexpectedBrowserFailures(page: Page) {
   });
   page.on("requestfailed", (request) => {
     const reason = request.failure()?.errorText ?? "unknown failure";
-    if (!reason.includes("ERR_ABORTED")) {
+    // A request the page itself abandoned — a reload, or a superseded fetch
+    // interrupted on navigation — is not a transport fault. Chromium names it
+    // ERR_ABORTED; WebKit names it "cancelled".
+    if (!reason.includes("ERR_ABORTED") && reason !== "cancelled") {
       failures.push(`request failed: ${request.method()} ${request.url()} (${reason})`);
     }
   });

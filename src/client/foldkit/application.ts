@@ -5,7 +5,7 @@ import { m } from "foldkit/message";
 import { ts } from "foldkit/schema";
 import { GroupSummary, Membership, RosterEntry } from "../../shared/types/groups.ts";
 import { PasskeyInfo } from "../../shared/types/passkeys.ts";
-import { groupUrlName } from "../../shared/groupUrls.ts";
+import { groupUrlName, publicIdFromGroupUrl } from "../../shared/groupUrls.ts";
 import {
   currentSessionMode,
   makeNoteAgentResources,
@@ -1268,6 +1268,17 @@ const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
  * Leaving a club puts its book away. A jump held for a book belongs to the page
  * it was made on, so no route carries one forward.
  */
+/**
+ * Whether a reply about the club with `publicId` still describes the club the
+ * route shows. A reply can outlive the navigation that made it stale, and
+ * adopting it then would point `currentGroup` — and with it the note socket — at
+ * a club the reader already left.
+ */
+const routeShowsClub = (model: Model, publicId: string | null): boolean =>
+  publicId !== null &&
+  model.route._tag === "Club" &&
+  publicIdFromGroupUrl(model.route.groupRef) === publicId;
+
 const navigateTo = (model: Model, route: AppRoute): Update => {
   if (route._tag === "Home") {
     return [
@@ -1474,7 +1485,9 @@ const updateUploadSlice = (model: Model, message: UploadMessage): Update => {
     return withToast(withUpload, errorToast("Upload failed", message.message));
   }
   if (message._tag !== "UploadedBook") return [withUpload, commands];
-  const group = model.currentGroup;
+  const group = routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
+    ? model.currentGroup
+    : null;
   return [
     { ...withUpload, overlay: NoOverlay() },
     group === null
@@ -1494,6 +1507,7 @@ const updatePresenceSlice = (model: Model, message: PresenceMessage): Update => 
   const withPresence = { ...model, presence };
   switch (message._tag) {
     case "DeletedBook": {
+      if (!routeShowsClub(model, message.group.publicId)) return [withPresence, commands];
       const updated = { ...withPresence, currentGroup: message.group, overlay: NoOverlay() };
       if (model.reader === null || message.group.sources.includes(model.reader.sourceId)) {
         return [updated, commands];
@@ -1510,9 +1524,13 @@ const updatePresenceSlice = (model: Model, message: PresenceMessage): Update => 
       return [opened, [...commands, ...openCommands]];
     }
     case "SavedBookMetadata":
-      return [{ ...withPresence, currentGroup: message.group }, commands];
+      return routeShowsClub(model, message.group.publicId)
+        ? [{ ...withPresence, currentGroup: message.group }, commands]
+        : [withPresence, commands];
     case "ChangedMemberRole":
-      return [{ ...withPresence, members: message.members }, commands];
+      return routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
+        ? [{ ...withPresence, members: message.members }, commands]
+        : [withPresence, commands];
     case "FailedBookDownload":
       return withToast(withPresence, errorToast("Download failed", "Couldn't download that book."));
     default:
@@ -1974,23 +1992,23 @@ const updateSlices = (model: Model, message: Message): Update => {
         },
         [PushUrl({ href: hrefFor(Club({ groupRef: groupUrlName(message.group) })) })],
       ];
-    case "RenamedGroup":
+    case "RenamedGroup": {
       // A rename keeps the reader where they are, under the club's new URL: the
       // list keeps its order and the back button does not return to the old name.
+      const groups = model.groups.map((group) =>
+        group.groupId === message.group.groupId ? message.group : group,
+      );
+      if (!routeShowsClub(model, message.group.publicId)) return [{ ...model, groups }, []];
       return [
-        {
-          ...model,
-          groups: model.groups.map((group) =>
-            group.groupId === message.group.groupId ? message.group : group,
-          ),
-          currentGroup: message.group,
-        },
+        { ...model, groups, currentGroup: message.group },
         [ReplaceUrl({ href: hrefFor(Club({ groupRef: groupUrlName(message.group) })) })],
       ];
+    }
     case "JoinedGroup":
       // The token is spent; leaving it in the address bar would let the back
       // button and a copied link try to redeem it again. Dropping it is a URL
       // change, so the club reloads through the same path every arrival takes.
+      if (!routeShowsClub(model, message.group.publicId)) return [model, []];
       return [
         { ...model, currentGroup: message.group },
         [
@@ -2101,6 +2119,7 @@ const updateSlices = (model: Model, message: Message): Update => {
       ];
     }
     case "RenamedBook": {
+      if (!routeShowsClub(model, message.group.publicId)) return [model, []];
       if (model.reader === null) return [{ ...model, currentGroup: message.group }, []];
       const [renamed, renameCommands] = updateReader(model.reader, CancelledBookRename());
       return [

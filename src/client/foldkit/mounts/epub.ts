@@ -332,9 +332,12 @@ export const epubJsEngine = async ({
   let destroyed = false;
   const resizeRendition = rendition.resize.bind(rendition);
   // SAFETY: epub.js's declaration omits the manager that its own resize
-  // implementation immediately dereferences. ResizeObserver may fire before
+  // implementation immediately dereferences, and the "resize" event that
+  // manager emits whenever a view changes size. ResizeObserver may fire before
   // startup assigns it, which is why the added property remains optional.
-  const renditionState = rendition as Rendition & { manager?: object };
+  const renditionState = rendition as Rendition & {
+    manager?: { on(event: "resize", listener: () => void): void };
+  };
   // epub.js can retain a queued resize after Rendition.destroy has discarded
   // that same manager. Keep both edge callbacks harmless.
   rendition.resize = (width, height) => {
@@ -353,6 +356,10 @@ export const epubJsEngine = async ({
   let opening: Promise<unknown> | null = null;
   let ready: Promise<void> | null = null;
   let lastTarget: string | null = null;
+  // Where a jump sent the reader. A relayout redisplays this rather than the
+  // page's first line: reflow can push the jumped-to text onto the next page
+  // while the first line stays put. Turning the page lets it go.
+  let focus: string | null = null;
 
   const paintHighlight = (id: string, cfi: string) =>
     rendition.annotations.highlight(cfi, { id }, () => onHighlightClick(id), HIGHLIGHT_CLASS);
@@ -374,7 +381,9 @@ export const epubJsEngine = async ({
   };
 
   const setSearchHighlight = (cfi: string | null): void => {
-    if (searchCfi !== null && searchCfi !== cfi) {
+    // epub.js would stack a second annotation on the passage already marked.
+    if (cfi === searchCfi) return;
+    if (searchCfi !== null) {
       rendition.annotations.remove(searchCfi, "highlight");
       // Removing by CFI takes the committed annotation with it when both sit
       // on the same passage, so that one is drawn again.
@@ -447,7 +456,7 @@ export const epubJsEngine = async ({
     };
     if (next.width <= 0 || next.height <= 0) return;
     if (!redrawRequired && drawnLayout !== null && sameLayout(drawnLayout, next)) return;
-    const target = readPlace(rendition, pagination)?.cfi ?? lastTarget;
+    const target = focus ?? readPlace(rendition, pagination)?.cfi ?? lastTarget;
     if (next.spread !== drawnLayout?.spread) rendition.spread(next.spread);
     if (next.fontSize !== drawnLayout?.fontSize) fontSize.set(next.fontSize);
     rendition.resize(next.width, next.height);
@@ -458,6 +467,15 @@ export const epubJsEngine = async ({
     recount(next);
   });
   const requestRelayout = () => void relayout().catch(() => {});
+
+  // epub.js scrolls to a passage as soon as its section is drawn, but late
+  // fonts and images then widen the section, and a scroll clamped to the
+  // narrower one leaves the reader pages short of where it was sent.
+  const keepFocusOnScreen = () => {
+    const place = readPlace(rendition, pagination);
+    if (destroyed || focus === null || !place?.cfi || !place.endCfi) return;
+    if (!cfiIsVisible(focus, place.cfi, place.endCfi)) void display(focus).catch(() => {});
+  };
 
   // A notification can already be queued when disconnect runs; the pass
   // checks `destroyed` before touching the dead rendition.
@@ -495,6 +513,7 @@ export const epubJsEngine = async ({
         for (const target of candidates) {
           try {
             await display(target);
+            renditionState.manager?.on("resize", keepFocusOnScreen);
             lastTarget = readPlace(rendition, pagination)?.cfi ?? target;
             drawnLayout = {
               spread,
@@ -539,9 +558,13 @@ export const epubJsEngine = async ({
       // the manager during a book switch even though the Rendition object is
       // still reachable.
       if (destroyed || !renditionState.manager) return;
+      focus = null;
       await (direction === "next" ? rendition.next() : rendition.prev());
     },
-    goTo: (cfi) => display(linearSpineTarget(book, cfi) ?? firstLinearSpineTarget(book)),
+    goTo(cfi) {
+      focus = linearSpineTarget(book, cfi) ?? null;
+      return display(focus ?? firstLinearSpineTarget(book));
+    },
     setFontSize(points) {
       wantedFontSize = points;
       return relayout();

@@ -1,10 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import {
   authenticateContext,
   books,
   currentPage,
   openWorkspace,
   seedWorkspace,
+  test,
 } from "./browserSupport.ts";
 
 test("Reading position · a manual sync opens the same page in another browser", async ({

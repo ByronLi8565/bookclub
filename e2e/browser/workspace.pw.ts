@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { books, currentPage, openWorkspace, seedWorkspace } from "./browserSupport.ts";
+import { expect } from "@playwright/test";
+import { books, currentPage, openWorkspace, seedWorkspace, test } from "./browserSupport.ts";
 
 test("Workspace · a global toast is rendered exactly once", async ({ page }) => {
   const { ref } = await seedWorkspace(page.context());

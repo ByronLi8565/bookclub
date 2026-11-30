@@ -1,7 +1,7 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { ulid } from "ulidx";
-import { books, uploadPart } from "./browserSupport.ts";
+import { books, uploadPart, test } from "./browserSupport.ts";
 
 // The whole Foldkit entry against the real worker, which is the seam no slice
 // test and no harness crosses: session decoding, group references, and the

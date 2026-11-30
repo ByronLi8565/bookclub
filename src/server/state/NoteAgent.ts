@@ -7,14 +7,8 @@ import {
 } from "agents";
 import { monotonicFactory } from "ulidx";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
-import {
-  NoteRejectionReason,
-  type ApplyOpsResult,
-  type Highlight,
-  type HighlightAnchor,
-  type NoteOp,
-} from "../../shared/types/notes.ts";
-import type { GroupRole } from "../../shared/types/groups.ts";
+import { NoteRejectionReason, type ApplyOpsResult, type NoteOp } from "../../shared/types/notes.ts";
+import type { GroupRole, RosterEntry } from "../../shared/types/groups.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import {
   noteImageIds,
@@ -22,13 +16,8 @@ import {
   unreferencedImageIds,
 } from "../../shared/notes/images.ts";
 import {
-  addNote,
-  addReply,
   applyOperations,
-  editNote,
   emptyNoteState,
-  rebindHighlight,
-  removeNote,
   removeSourceNotes,
   type NoteStamp,
   type NoteState,
@@ -119,78 +108,39 @@ export class NoteAgent extends ServerOwnedAgent<Env, NoteState> {
     return connection.state as ConnIdentity;
   }
 
-  @callable()
-  addNote(sourceId: string, body: string, highlights: Highlight[], tags: string[] = []): void {
-    const { userId, name, role } = this.me;
-    if (!permits(role, GroupAction.CreateNote)) return;
-    this.setState(
-      addNote(this.state, sourceId, { id: userId, name }, body, highlights, this.stamp, tags),
-    );
-  }
-
-  @callable()
-  addReply(sourceId: string, parent: string, body: string, tags: string[] = []): void {
-    const { userId, name, role } = this.me;
-    if (!permits(role, GroupAction.ReplyToNote)) return;
-    this.setState(
-      addReply(this.state, sourceId, { id: userId, name }, parent, body, this.stamp, tags),
-    );
-  }
-
-  @callable()
-  async editNote(id: string, body: string): Promise<void> {
-    if (!permits(this.me.role, GroupAction.EditOwnNote)) return;
-    await this.commit(editNote(this.state, id, body, this.stamp.now(), this.me.userId));
-  }
-
-  @callable()
-  async removeNote(id: string): Promise<void> {
-    const { userId, role } = this.me;
-    if (!permits(role, GroupAction.DeleteOwnNote)) return;
-    await this.commit(
-      removeNote(
-        this.state,
-        id,
-        this.stamp.now(),
-        userId,
-        permits(role, GroupAction.ModerateNotes),
-      ),
-    );
-  }
-
-  @callable()
-  rebindHighlight(noteId: string, highlightId: string, anchor: HighlightAnchor): void {
-    const { userId, role } = this.me;
-    const note = this.state.notes.find((candidate) => candidate.id === noteId);
-    if (!note) return;
-    const action =
-      note.author.id === userId ? GroupAction.RebindOwnHighlight : GroupAction.RebindAnyHighlight;
-    if (!permits(role, action)) return;
-    this.setState(rebindHighlight(this.state, noteId, highlightId, anchor));
-  }
-
   // The local-first write path: a batch of client-authored ops is folded into
   // authoritative state idempotently, in order. Author identity comes from the
   // connection (never the payload), so a replayed queue cannot be misattributed.
   // Returns which ops stuck and which were refused, so the client can prune its
   // pending queue and surface conflicts without ever silently losing authored
-  // content. Reads `this.state` fresh: Durable Objects serialize RPC calls, so
-  // each batch sees the previous batch's committed state.
+  // content. Reads `this.state` only after the authorization round-trip, and
+  // folds and commits synchronously from there, so concurrent batches never
+  // fold over a stale snapshot.
   @callable()
   async applyOperations(ops: NoteOp[]): Promise<ApplyOpsResult> {
-    const { userId, name, role } = this.me;
-    if (!permits(role, GroupAction.CreateNote)) {
+    const { userId } = this.me;
+    const member = await this.currentMember(userId);
+    if (member === null || !permits(member.role, GroupAction.CreateNote)) {
       return {
         appliedOpIds: [],
         rejectedOps: ops.map((op) => ({ opId: op.opId, reason: NoteRejectionReason.Forbidden })),
       };
     }
     const result = applyOperations(this.state, ops, {
-      author: { id: userId, name },
-      isOwner: permits(role, GroupAction.ModerateNotes),
+      author: { id: userId, name: member.name },
+      isOwner: permits(member.role, GroupAction.ModerateNotes),
     });
     await this.commit(result.state);
     return { appliedOpIds: result.appliedOpIds, rejectedOps: result.rejectedOps };
+  }
+
+  // The connection's role is a projection for presence. Writes are authorized
+  // against the Group Control Plane itself, so a demotion whose projection is
+  // still retrying, a connect that raced a role change, or a deleted club never
+  // leaves an open socket holding write access it no longer has.
+  private async currentMember(userId: string): Promise<RosterEntry | null> {
+    const group = await getAgentByName(this.env.GroupAgent, this.name);
+    return await group.memberProfile(userId);
   }
 
   exportState(): NoteState {

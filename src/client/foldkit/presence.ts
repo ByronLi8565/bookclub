@@ -102,7 +102,10 @@ export const ChoseMemberRole = m("ChoseMemberRole", {
 });
 export const CancelledRoleChange = m("CancelledRoleChange");
 export const ConfirmedRoleChange = m("ConfirmedRoleChange");
-export const ChangedMemberRole = m("ChangedMemberRole", { members: Schema.Array(RosterEntry) });
+export const ChangedMemberRole = m("ChangedMemberRole", {
+  groupRef: Schema.String,
+  members: Schema.Array(RosterEntry),
+});
 export const FailedRoleChange = m("FailedRoleChange");
 
 export const ToggledBookTools = m("ToggledBookTools", {
@@ -200,7 +203,7 @@ export const SetMemberRole = Command.define("SetMemberRole", {
       Effect.flatMap((client) =>
         client.groups.setMemberRole({ params: { groupRef, memberId }, payload: { role } }),
       ),
-      Effect.map(({ members }) => ChangedMemberRole({ members })),
+      Effect.map(({ members }) => ChangedMemberRole({ groupRef, members })),
       Effect.catch(() => Effect.succeed(FailedRoleChange())),
     ),
 });
