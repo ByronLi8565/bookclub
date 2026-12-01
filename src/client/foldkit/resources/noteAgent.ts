@@ -10,8 +10,14 @@ import { ManagedResource, Subscription } from "foldkit";
 import { m } from "foldkit/message";
 import type { NoteAgent, OnlinePeer } from "../../../server/state/NoteAgent.ts";
 import type { NoteState } from "../../../shared/notes/noteState.ts";
+import { NOTES_CHANGED, NoteChanges, type NoteCursor } from "../../../shared/notes/noteSync.ts";
 import { GroupRoleSchema } from "../../../shared/types/groups.ts";
-import { Note, NoteAuthor, type ApplyOpsResult, type NoteOp } from "../../../shared/types/notes.ts";
+import {
+  NoteAuthor,
+  type ApplyOpsResult,
+  type Note,
+  type NoteOp,
+} from "../../../shared/types/notes.ts";
 import { apiOrigin, isNative, loadSessionToken } from "../../logic/net/api.ts";
 import { NoteStore, type NotePersistence, type NoteView } from "../../logic/notes/noteStore.ts";
 
@@ -61,9 +67,17 @@ export const ChangedNoteAgentStatus = m("ChangedNoteAgentStatus", {
 export const ChangedNoteAgentPresence = m("ChangedNoteAgentPresence", {
   peers: Schema.Array(OnlinePeerSchema),
 });
+// The store hands over notes decoded once at the socket. Checking each again
+// here would copy the club's whole history on every change, and the copy
+// would cost every row its identity, which the notes panel memoizes on.
+const DecodedNotes = Schema.declare(
+  (input: unknown): input is readonly Note[] => Array.isArray(input),
+  { identifier: "DecodedNotes" },
+);
+
 export const ChangedNotes = m("ChangedNotes", {
   ready: Schema.Boolean,
-  notes: Schema.Array(Note),
+  notes: DecodedNotes,
   pendingNoteIds: Schema.Array(Schema.String),
   failedNoteIds: Schema.Array(Schema.String),
   pendingCount: Schema.Number,
@@ -120,6 +134,9 @@ export const noteAgentEventToMessage = (event: NoteAgentEvent): NoteAgentMessage
   }
 };
 
+// Decoded once here, at the socket: everything past it trusts the shape.
+const decodeNoteChanges = Schema.decodeUnknownSync(NoteChanges);
+
 export type SocketState = "connecting" | "open" | "closed";
 
 /**
@@ -132,13 +149,15 @@ export interface NoteAgentSocket {
   readonly ready: Promise<void>;
   readonly state: () => SocketState;
   readonly applyOperations: (ops: NoteOp[]) => Promise<ApplyOpsResult>;
+  /** What changed since `cursor`, or everything when the cursor is null or stale. */
+  readonly syncNotes: (cursor: NoteCursor | null) => Promise<NoteChanges>;
   readonly close: () => void;
 }
 
 export interface NoteAgentConnectOptions {
   readonly groupId: string;
   readonly sessionMode: SessionMode;
-  readonly onSnapshot: (snapshot: NoteState) => void;
+  readonly onChanges: (changes: NoteChanges) => void;
   readonly onPresence: (peers: OnlinePeer[]) => void;
   readonly onIdentity: (agentName: string, agentClass: string) => void;
   readonly onSocketState: () => void;
@@ -149,28 +168,30 @@ export type NoteAgentConnect = (options: NoteAgentConnectOptions) => NoteAgentSo
 export const connectNoteAgent: NoteAgentConnect = ({
   groupId,
   sessionMode,
-  onSnapshot,
+  onChanges,
   onPresence,
   onIdentity,
   onSocketState,
 }) => {
   const native = sessionMode === "native";
-  const client = new AgentClient<NoteAgent, NoteState>({
+  const client = new AgentClient<NoteAgent, Partial<NoteState>>({
     agent: "note-agent",
     name: groupId,
     host: native ? new URL(apiOrigin).host : window.location.host,
     // null tokens are dropped by partysocket's query serializer, so an
     // unauthenticated socket simply omits the param (and the gate 401s).
     query: native ? async () => ({ token: await loadSessionToken() }) : undefined,
-    onStateUpdate: (snapshot, source) => {
-      if (source === "server") onSnapshot(snapshot);
-    },
     onIdentity,
   });
   client.addEventListener("message", (event) => {
-    // SAFETY: the Agent websocket protocol sends JSON text messages with this presence envelope.
-    const parsed = JSON.parse(event.data as string) as { type?: string; users?: OnlinePeer[] };
+    // SAFETY: the Agent websocket protocol sends JSON text messages with this envelope.
+    const parsed = JSON.parse(event.data as string) as {
+      type?: string;
+      users?: OnlinePeer[];
+      changes?: unknown;
+    };
     if (parsed.type === "presence" && parsed.users) onPresence(parsed.users);
+    if (parsed.type === NOTES_CHANGED) onChanges(decodeNoteChanges(parsed.changes));
   });
   client.addEventListener("open", onSocketState);
   client.addEventListener("close", onSocketState);
@@ -189,6 +210,7 @@ export const connectNoteAgent: NoteAgentConnect = ({
           ? "connecting"
           : "closed",
     applyOperations: (ops) => client.stub.applyOperations(ops),
+    syncNotes: async (cursor) => decodeNoteChanges(await client.stub.syncNotes(cursor)),
     close: () => {
       // Aborting a handshake makes WebKit log a console error, and a quick club
       // switch releases sockets mid-handshake all the time. Letting it settle
@@ -274,12 +296,24 @@ export const acquireNoteAgent = (
       Queue.offerUnsafe(flushSignals, undefined);
     };
 
+    const syncSignals = yield* Queue.sliding<void>(1);
+    yield* Effect.addFinalizer(() => Queue.shutdown(syncSignals).pipe(Effect.asVoid));
+    const requestSyncUnsafe = (): void => {
+      // oxlint-disable-next-line unicorn/no-useless-undefined
+      Queue.offerUnsafe(syncSignals, undefined);
+    };
+
     const store =
       options.persistence === undefined
         ? new NoteStore(groupId, author, isOwner)
         : new NoteStore(groupId, author, isOwner, options.persistence);
     let identity = { agentName: groupId, agentClass: "note-agent" };
     let socket: NoteAgentSocket | null = null;
+
+    const ingest = (changes: NoteChanges) =>
+      store
+        .ingestChanges(changes)
+        .pipe(Effect.tap((outcome) => Effect.sync(() => outcome === "gap" && requestSyncUnsafe())));
 
     const status = (): NoteSyncStatus => {
       const state = socket?.state() ?? "connecting";
@@ -302,8 +336,8 @@ export const acquireNoteAgent = (
         connect({
           groupId,
           sessionMode,
-          onSnapshot: (snapshot) => {
-            Effect.runFork(store.ingestServer(snapshot));
+          onChanges: (changes) => {
+            Effect.runFork(ingest(changes));
           },
           onPresence: (peers) => publish({ kind: "presence", peers }),
           onIdentity: (agentName, agentClass) => {
@@ -313,8 +347,10 @@ export const acquireNoteAgent = (
           },
           onSocketState: () => {
             publishStatus();
-            // A reconnect re-triggers the flush the previous socket parked.
+            // A reconnect re-triggers the flush the previous socket parked, and
+            // catches up on whatever changed while it was away.
             requestFlushUnsafe();
+            requestSyncUnsafe();
           },
         }),
       catch: (cause) => new NoteAgentConnectionError({ groupId, cause }),
@@ -348,6 +384,16 @@ export const acquireNoteAgent = (
     yield* Effect.forkScoped(Stream.fromQueue(flushSignals).pipe(Stream.runForEach(() => flush)));
 
     if (yield* store.hydrate()) requestFlushUnsafe();
+
+    // Started only once the disk copy is in, so a reopened club asks for what
+    // changed since that copy rather than for its whole history.
+    const sync = Effect.gen(function* () {
+      if (live.state() !== "open") return; // the next open asks again
+      const changes = yield* Effect.tryPromise(() => live.syncNotes(store.cursor()));
+      yield* ingest(changes);
+    }).pipe(Effect.catch(() => Effect.void));
+    yield* Effect.forkScoped(Stream.fromQueue(syncSignals).pipe(Stream.runForEach(() => sync)));
+    requestSyncUnsafe();
 
     /**
      * Acquisition ends at the notes this device already holds, not at the

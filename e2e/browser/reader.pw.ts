@@ -139,6 +139,34 @@ for (const book of [books.pdf, books.epub]) {
     await expect(find).toBeHidden();
   });
 
+  test(`Reader · a ${kind} keeps the match search jumped to marked until Escape or a page turn`, async ({
+    page,
+  }) => {
+    await openBook(page, book);
+    const find = page.getByLabel("Find in book");
+    const mark = page.locator(".reader-surface .bc-search");
+
+    await page.keyboard.press("Meta+f");
+    await find.fill("the");
+    await find.press("Enter");
+    await expect(mark.first()).toBeAttached({ timeout: 60_000 });
+
+    await page.keyboard.press("Escape");
+    await expect(find, "the first Escape closes the search bar").toBeHidden();
+    await expect(mark.first(), "and leaves the match it found marked").toBeAttached();
+    await page.keyboard.press("Escape");
+    await expect(mark, "a second Escape lets the mark go").toHaveCount(0);
+
+    await page.keyboard.press("Meta+f");
+    await find.press("Enter");
+    await expect(mark.first()).toBeAttached({ timeout: 60_000 });
+    await page.getByLabel("Close search").click();
+    await expect(find).toBeHidden();
+    await expect(mark.first(), "closing with the button keeps the mark too").toBeAttached();
+    await page.getByTitle("Next page").click();
+    await expect(mark, "turning the page moves on from the match").toHaveCount(0);
+  });
+
   test(`Reader · a ${kind} selection can be let go, or kept as a highlight through a spread change`, async ({
     page,
   }) => {

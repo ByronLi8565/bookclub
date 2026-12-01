@@ -36,7 +36,7 @@ export interface NoteStamp {
 
 // How many recently-applied op ids to retain. Generous enough to cover any
 // realistic offline window; correctness does not depend on this number.
-const APPLIED_OP_RING = 2000;
+export const APPLIED_OP_RING = 2000;
 
 export function emptyNoteState(): NoteState {
   return { notes: [], nextSeq: 1, appliedOpIds: [] };

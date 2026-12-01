@@ -5,6 +5,11 @@ import {
   emptyNoteState,
   type NoteState,
 } from "../../../shared/notes/noteState.ts";
+import {
+  applyNoteChanges,
+  type NoteChanges,
+  type NoteCursor,
+} from "../../../shared/notes/noteSync.ts";
 import { loadNotes, saveNotes, type StoredNotes } from "./notesCache.ts";
 
 export interface NoteView {
@@ -21,6 +26,8 @@ interface Internal {
    *  ops this device authored offline before they were ever loaded. */
   loaded: boolean;
   snapshot: NoteState;
+  /** Where `snapshot` stands in the server's history; null until it has one. */
+  cursor: NoteCursor | null;
   pendingOps: NoteOp[];
   failedOps: NoteOp[];
 }
@@ -32,12 +39,19 @@ export interface NotePersistence {
 
 const indexedDbPersistence: NotePersistence = { load: loadNotes, save: saveNotes };
 
+// A copy of the server's notes can always be fetched again, and its cursor is
+// saved with it, so an older copy on disk only means a longer catch-up. Saving
+// it is coalesced: each save clones the club's whole history. Pending ops are
+// the reader's own work and are saved at once.
+const SERVER_COPY_SAVE_DELAY_MS = 1000;
+
 // Incoming server snapshots never clear pending ops except by confirmed opId.
 export class NoteStore {
   private state: Internal = {
     hydrated: false,
     loaded: false,
     snapshot: emptyNoteState(),
+    cursor: null,
     pendingOps: [],
     failedOps: [],
   };
@@ -64,6 +78,8 @@ export class NoteStore {
 
   hasPending = (): boolean => this.state.pendingOps.length > 0;
 
+  cursor = (): NoteCursor | null => this.state.cursor;
+
   /** Merges the disk copy under whatever arrived first, and answers whether it
    *  restored pending ops: nothing else will ask for those to be sent if the
    *  socket already opened and flushed an empty queue. */
@@ -75,6 +91,7 @@ export class NoteStore {
     let restored = 0;
     if (stored && stored.userId === this.author.id) {
       const snapshot = this.state.hydrated ? this.state.snapshot : stored.snapshot;
+      const cursor = this.state.hydrated ? this.state.cursor : (stored.cursor ?? null);
       const applied = new Set(snapshot.appliedOpIds ?? []);
       const seen = new Set(this.state.pendingOps.map((op) => op.opId));
       const cachedPending = stored.pendingOps.filter(
@@ -86,6 +103,7 @@ export class NoteStore {
         hydrated: true,
         loaded: true,
         snapshot,
+        cursor,
         pendingOps: [...this.state.pendingOps, ...cachedPending],
       };
     } else {
@@ -96,20 +114,28 @@ export class NoteStore {
     return restored > 0;
   });
 
-  ingestServer = Effect.fn("NoteStore.ingestServer")(
+  /** Folds in changes from the server. A gap means changes were missed, and
+   *  only a resync from `cursor()` can close it. */
+  ingestChanges = Effect.fn("NoteStore.ingestChanges")(
     { self: this },
-    function* (this: NoteStore, snapshot: NoteState) {
+    function* (this: NoteStore, changes: NoteChanges) {
+      const outcome = applyNoteChanges(this.state.snapshot, this.state.cursor, changes);
+      if (outcome.kind !== "applied") return outcome.kind;
+      const pendingBefore = this.state.pendingOps.length;
       yield* Effect.sync(() => {
-        const applied = new Set(snapshot.appliedOpIds ?? []);
+        const applied = new Set(changes.appliedOpIds);
         this.state = {
           ...this.state,
           hydrated: true,
-          snapshot,
+          snapshot: outcome.state,
+          cursor: outcome.cursor,
           pendingOps: this.state.pendingOps.filter((op) => !applied.has(op.opId)),
         };
         this.recompute();
       });
-      yield* this.persist();
+      if (this.state.pendingOps.length === pendingBefore) this.persistSoon();
+      else yield* this.persist();
+      return outcome.kind;
     },
   );
 
@@ -141,6 +167,17 @@ export class NoteStore {
     },
   );
 
+  private saveQueued = false;
+
+  private persistSoon(): void {
+    if (this.saveQueued) return;
+    this.saveQueued = true;
+    setTimeout(() => {
+      this.saveQueued = false;
+      Effect.runFork(this.persist());
+    }, SERVER_COPY_SAVE_DELAY_MS);
+  }
+
   private readonly persist = Effect.fn("NoteStore.persist")(
     { self: this },
     function* (this: NoteStore) {
@@ -148,6 +185,7 @@ export class NoteStore {
       const record: StoredNotes = {
         userId: this.author.id,
         snapshot: this.state.snapshot,
+        cursor: this.state.cursor,
         pendingOps: this.state.pendingOps,
         updatedAt: new Date().toISOString(),
       };

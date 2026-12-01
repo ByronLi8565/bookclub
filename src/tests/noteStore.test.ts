@@ -3,12 +3,24 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import { describe, expect, it } from "vitest";
 import type { NoteOp } from "../shared/types/notes.ts";
-import { applyOperations, emptyNoteState } from "../shared/notes/noteState.ts";
+import { applyOperations, emptyNoteState, type NoteState } from "../shared/notes/noteState.ts";
+import type { NoteChanges } from "../shared/notes/noteSync.ts";
 import { NoteStore, type NotePersistence } from "../client/logic/notes/noteStore.ts";
 import type { StoredNotes } from "../client/logic/notes/notesCache.ts";
 
 const author = { id: "u1", name: "Alice" };
 const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e);
+
+/** The server's whole history at `rev`, as a reader with no copy receives it. */
+const everything = (state: NoteState, rev = 1): NoteChanges => ({
+  epoch: "history-1",
+  baseRev: null,
+  rev,
+  notes: state.notes,
+  removedIds: [],
+  appliedOpIds: state.appliedOpIds ?? [],
+  nextSeq: state.nextSeq,
+});
 
 function addOp(opId: string, noteId: string, body: string): NoteOp {
   return {
@@ -32,7 +44,7 @@ describe("NoteStore", () => {
     expect(view.pendingNoteIds.has("n1")).toBe(true);
   });
 
-  it("preserves unsynced pending ops when a foreign server snapshot arrives", async () => {
+  it("preserves unsynced pending ops when a foreign server copy arrives", async () => {
     const store = new NoteStore("g1", author, false);
     await run(store.enqueue(addOp("op1", "mine", "my note")));
 
@@ -41,7 +53,7 @@ describe("NoteStore", () => {
       author: { id: "u2", name: "Bob" },
       isOwner: false,
     }).state;
-    await run(store.ingestServer(theirs));
+    await run(store.ingestChanges(everything(theirs)));
 
     const view = store.getView();
     // Both my optimistic note and theirs are visible; nothing dropped.
@@ -57,19 +69,19 @@ describe("NoteStore", () => {
       author,
       isOwner: false,
     }).state;
-    await run(store.ingestServer(confirmed));
+    await run(store.ingestChanges(everything(confirmed)));
 
     expect(store.getView().pendingCount).toBe(0);
     expect(store.hasPending()).toBe(false);
     expect(store.getView().notes.map((n) => n.body)).toEqual(["hi"]);
   });
 
-  it("keeps a newer server snapshot when IndexedDB hydration finishes later", async () => {
+  it("keeps a newer server copy when IndexedDB hydration finishes later", async () => {
     const cached = applyOperations(emptyNoteState(), [addOp("old", "old", "cached snapshot")], {
       author,
       isOwner: false,
     }).state;
-    const server = applyOperations(emptyNoteState(), [addOp("live", "live", "server snapshot")], {
+    const server = applyOperations(emptyNoteState(), [addOp("live", "live", "server copy")], {
       author: { id: "u2", name: "Bob" },
       isOwner: false,
     }).state;
@@ -81,7 +93,7 @@ describe("NoteStore", () => {
     const store = new NoteStore("g1", author, false, persistence);
     const fiber = Effect.runFork(store.hydrate());
 
-    await run(store.ingestServer(server));
+    await run(store.ingestChanges(everything(server)));
     await run(
       Deferred.succeed(hydration, {
         userId: author.id,
@@ -97,10 +109,10 @@ describe("NoteStore", () => {
         .getView()
         .notes.map((note) => note.body)
         .toSorted(),
-    ).toEqual(["offline note", "server snapshot"]);
+    ).toEqual(["offline note", "server copy"]);
   });
 
-  it("never overwrites offline ops on disk with a server snapshot that arrived before they were read", async () => {
+  it("never overwrites offline ops on disk with a server copy that arrived before they were read", async () => {
     const offline = addOp("pending", "pending", "offline note");
     const disk: StoredNotes[] = [
       {
@@ -118,7 +130,7 @@ describe("NoteStore", () => {
     const store = new NoteStore("g1", author, false, persistence);
     const fiber = Effect.runFork(store.hydrate());
 
-    await run(store.ingestServer(emptyNoteState()));
+    await run(store.ingestChanges(everything(emptyNoteState())));
     expect(disk.at(-1)?.pendingOps, "the unread disk copy still holds the offline op").toEqual([
       offline,
     ]);

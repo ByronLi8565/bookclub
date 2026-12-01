@@ -76,6 +76,7 @@ import {
   SubmittedDisplayName,
   UploadedAvatar,
 } from "../../client/foldkit/settings.ts";
+import { ToggledBookMenu } from "../../client/foldkit/reader.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 
 /** The generated client resolves `fetch` once and holds it, so one stub that
@@ -420,6 +421,20 @@ describe("the reader follows the reader's preferences", () => {
     expect(toggled.settings.prefs.reader.pdfPageLayout).toBe(toggled.reader?.layout);
     const [back] = update(toggled, InvokedUserCommand({ id: "reader.layout" }));
     expect(back.reader?.layout).toBe(shown);
+  });
+});
+
+describe("choosing the book already open", () => {
+  it("keeps the reader as it is instead of waiting on a book that never reopens", () => {
+    const [opened] = update(inClub(), SelectedBook({ sourceId: "source-1" }));
+    const reading = {
+      ...opened,
+      reader: opened.reader && { ...opened.reader, loading: false, page: 7 },
+    };
+    const [menu] = update(reading, ToggledBookMenu());
+    const [chosen] = update(menu, SelectedBook({ sourceId: "source-1" }));
+
+    expect(chosen.reader).toEqual(reading.reader);
   });
 });
 

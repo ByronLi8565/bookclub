@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { NoteOp } from "../../../shared/types/notes.ts";
 import { NoteState } from "../../../shared/notes/noteState.ts";
+import { NoteCursor } from "../../../shared/notes/noteSync.ts";
 import { idbGet, idbPut, NOTES_STORE, PersistError } from "../db.ts";
 
 type SchemaType<S extends Schema.Top> = S["Type"];
@@ -9,6 +10,8 @@ type SchemaType<S extends Schema.Top> = S["Type"];
 export const StoredNotes = Schema.Struct({
   userId: Schema.String,
   snapshot: NoteState,
+  // Copies saved before the server sent revisions have none, and resync whole.
+  cursor: Schema.optionalKey(Schema.NullOr(NoteCursor)),
   pendingOps: Schema.mutable(Schema.Array(NoteOp)),
   updatedAt: Schema.String,
 });
