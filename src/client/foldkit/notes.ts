@@ -32,6 +32,7 @@ import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import type { UserCommand } from "./userCommands.ts";
 import { noteBodyView } from "./noteBody.ts";
+import { sessionImageView } from "./sessionImage.ts";
 import {
   NoteFilterMode,
   NoteFilterTerm,
@@ -749,7 +750,7 @@ const withAvatarHtml = <Message>(
             [
               avatar.url === null
                 ? h.span([h.AriaHidden(true)], [avatar.initials])
-                : h.img([h.Src(avatar.url), h.Alt("")]),
+                : sessionImageView({ src: avatar.url, alt: "" }, h),
             ],
           ),
           h.div([h.Class("note-row-body")], [content]),

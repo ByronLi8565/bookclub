@@ -23,6 +23,7 @@ import { toolIconView, trashIconView } from "./icons.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
 import { radioMenuView } from "./radioMenu.ts";
+import { sessionImageView } from "./sessionImage.ts";
 import { ChangedNoteAgentPresence } from "./resources/noteAgent.ts";
 
 const OnlinePeers = ChangedNoteAgentPresence.fields.peers;
@@ -589,7 +590,10 @@ export const presencePeopleView = <Message>(
                 [
                   person.avatarImageId === undefined
                     ? person.name.slice(0, 1).toUpperCase()
-                    : h.img([h.Src(avatarImagePath(person.id, person.avatarImageId)), h.Alt("")]),
+                    : sessionImageView(
+                        { src: avatarImagePath(person.id, person.avatarImageId), alt: "" },
+                        h,
+                      ),
                   h.span(
                     [h.Class(`presence-pip presence-pip--${person.isOnline ? "on" : "off"}`)],
                     [],
@@ -907,13 +911,14 @@ const imagesView = <Message>(
                     ),
                     ...(visible
                       ? [
-                          h.img([
-                            h.Class("group-image-preview"),
-                            h.Src(
-                              `/groups/${model.groupRef}/images/${encodeURIComponent(image.id)}`,
-                            ),
-                            h.Alt(`Upload ${index + 1}`),
-                          ]),
+                          sessionImageView(
+                            {
+                              src: `/groups/${model.groupRef}/images/${encodeURIComponent(image.id)}`,
+                              alt: `Upload ${index + 1}`,
+                              imageClass: "group-image-preview",
+                            },
+                            h,
+                          ),
                         ]
                       : []),
                   ],

@@ -6,7 +6,10 @@ const NATIVE_ORIGINS = new Set(["capacitor://localhost", "https://localhost", "h
 
 const PREFLIGHT_POLICY_HEADERS = {
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "access-control-allow-headers": "Authorization, Content-Type",
+  // Installed apps predate the client that stopped sending the trace headers b3 and traceparent, and
+  // a webview blocks the whole call when one header is refused.
+  "access-control-allow-headers":
+    "Authorization, Content-Type, b3, traceparent, X-Source-Title, X-Source-Author, X-Source-Word-Count",
   "access-control-max-age": "86400",
 };
 

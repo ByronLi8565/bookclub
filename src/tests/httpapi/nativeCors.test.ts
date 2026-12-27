@@ -57,7 +57,7 @@ describe("native CORS middleware", () => {
       "GET, POST, PUT, DELETE, OPTIONS",
     );
     expect(response.headers.get("access-control-allow-headers")).toBe(
-      "Authorization, Content-Type",
+      "Authorization, Content-Type, b3, traceparent, X-Source-Title, X-Source-Author, X-Source-Word-Count",
     );
     expect(response.headers.get("access-control-max-age")).toBe("86400");
     expect(response.headers.get("vary")).toBe("Origin");
