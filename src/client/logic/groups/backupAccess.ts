@@ -5,36 +5,16 @@ import {
   MAX_BOOKCLUB_ARCHIVE_BYTES,
 } from "../../../shared/backups/bookclubArchive.ts";
 import { isNative } from "../net/api.ts";
+import { blobToBase64 } from "../files/blobData.ts";
 import { downloadFile } from "../files/browserDownload.ts";
 
-function base64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("error", () => reject(reader.error), { once: true });
-    reader.addEventListener("load", () => resolve(String(reader.result).split(",", 2)[1] ?? ""), {
-      once: true,
-    });
-    reader.readAsDataURL(file);
+export async function saveGroupBackup(file: File): Promise<void> {
+  if (!isNative) return downloadFile(file);
+  await Filesystem.writeFile({
+    path: file.name,
+    data: await blobToBase64(file),
+    directory: Directory.Documents,
   });
-}
-
-export async function saveGroupBackup(
-  file: File,
-): Promise<{ ok: true; value: { name: string } } | { ok: false; error: "save_failed" }> {
-  if (isNative) {
-    try {
-      await Filesystem.writeFile({
-        path: file.name,
-        data: await base64(file),
-        directory: Directory.Documents,
-      });
-    } catch {
-      return { ok: false, error: "save_failed" };
-    }
-  } else {
-    downloadFile(file);
-  }
-  return { ok: true, value: { name: file.name } };
 }
 
 export async function previewGroupBackup(file: File) {

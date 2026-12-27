@@ -1,4 +1,5 @@
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
+import { blobToBase64 } from "../files/blobData.ts";
 
 // Native uses app-container storage plus metadata sidecars; WKWebView IndexedDB is evictable.
 const DIR = Directory.Data;
@@ -13,34 +14,14 @@ interface SourceMeta {
   size: number;
 }
 
-async function ensureFolder(): Promise<void> {
-  try {
-    await Filesystem.mkdir({ path: FOLDER, directory: DIR, recursive: true });
-  } catch {}
-}
-
-function fileToBase64(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      // SAFETY: readAsDataURL yields a string result on the load event.
-      const result = reader.result as string;
-      resolve(result.slice(result.indexOf(",") + 1));
-    });
-    reader.addEventListener("error", () => reject(reader.error ?? new Error("read_failed")));
-    reader.readAsDataURL(file);
-  });
-}
-
 async function base64ToBlob(base64: string, type: string): Promise<Blob> {
   const res = await fetch(`data:${type || "application/octet-stream"};base64,${base64}`);
   return res.blob();
 }
 
 export async function putNativeSource(sourceId: string, file: File): Promise<void> {
-  await ensureFolder();
-  const data = await fileToBase64(file);
-  await Filesystem.writeFile({ path: blobPath(sourceId), data, directory: DIR });
+  const data = await blobToBase64(file);
+  await Filesystem.writeFile({ path: blobPath(sourceId), data, directory: DIR, recursive: true });
   const meta: SourceMeta = { name: file.name, type: file.type, size: file.size };
   await Filesystem.writeFile({
     path: metaPath(sourceId),
