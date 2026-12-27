@@ -6,26 +6,12 @@ import {
   removeNoteImageReferences,
   unreferencedImageIds,
 } from "../shared/notes/images.ts";
-import type { Note } from "../shared/types/notes.ts";
+import { makeNote } from "./fixtures/notes.ts";
 
 const A = "01JH0000000000000000000000";
 const B = "01JH0000000000000000000001";
 
-function note(id: string, body: string): Note {
-  return {
-    id,
-    seq: 1,
-    sourceId: "source",
-    author: { id: "author", name: "Author" },
-    parent: null,
-    body,
-    highlights: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    editedAt: null,
-    deletedAt: null,
-    version: 1,
-  };
-}
+const note = (id: string, body: string) => makeNote({ id, body });
 
 describe("note images", () => {
   it("finds image blocks but not inline lookalikes", () => {

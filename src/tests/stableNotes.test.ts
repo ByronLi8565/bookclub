@@ -1,21 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Note } from "../shared/types/notes.ts";
 import { keepUnchangedNotes } from "../client/logic/notes/stableNotes.ts";
+import { makeNote } from "./fixtures/notes.ts";
 
-const note = (id: string, body = `body of ${id}`): Note => ({
-  id,
-  seq: Number(id.replaceAll(/\D/gu, "")) || 1,
-  sourceId: "source-1",
-  author: { id: "reader", name: "Reader" },
-  parent: null,
-  body,
-  highlights: [],
-  createdAt: "2026-12-01T10:00:00.000Z",
-  editedAt: null,
-  deletedAt: null,
-  version: 1,
-  tags: ["question"],
-});
+const note = (id: string) =>
+  makeNote({
+    id,
+    seq: Number(id.replaceAll(/\D/gu, "")) || 1,
+    body: `body of ${id}`,
+    tags: ["question"],
+  });
 
 const copy = (notes: readonly Note[]): Note[] => structuredClone([...notes]);
 

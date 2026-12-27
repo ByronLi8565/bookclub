@@ -1,23 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { epubAnchor, HIGHLIGHT_TAG, type Note } from "../shared/types/notes.ts";
+import { epubAnchor, HIGHLIGHT_TAG } from "../shared/types/notes.ts";
 import { blockquote, highlightMark, noteSnippet, noteTitle } from "../client/logic/notes/format.ts";
-
-function note(over: Partial<Note>): Note {
-  return {
-    id: "id",
-    seq: 1,
-    sourceId: "book",
-    author: { id: "u-local", name: "local" },
-    parent: null,
-    body: "",
-    highlights: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    editedAt: null,
-    deletedAt: null,
-    version: 1,
-    ...over,
-  };
-}
+import { makeNote as note } from "./fixtures/notes.ts";
 
 describe("noteSnippet", () => {
   it("renders references as #n and strips markdown", () => {

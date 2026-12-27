@@ -5,22 +5,9 @@ import {
   type NoteQuery,
 } from "../client/logic/notes/noteQuery.ts";
 import type { Note } from "../shared/types/notes.ts";
+import { makeNote } from "./fixtures/notes.ts";
 
-function note(over: Partial<Note> & { id: string }): Note {
-  return {
-    seq: 1,
-    sourceId: "book-1",
-    author: { id: "alice", name: "Alice" },
-    parent: null,
-    body: "",
-    highlights: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    editedAt: null,
-    deletedAt: null,
-    version: 1,
-    ...over,
-  };
-}
+const note = (over: Partial<Note>) => makeNote({ author: { id: "alice", name: "Alice" }, ...over });
 
 const all = { kind: "all-books" } as const;
 

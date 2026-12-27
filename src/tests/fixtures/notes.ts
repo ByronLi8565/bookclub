@@ -1,0 +1,36 @@
+import type { NoteState } from "../../shared/notes/noteState.ts";
+import type { NoteChanges } from "../../shared/notes/noteSync.ts";
+import type { Note, NoteOp } from "../../shared/types/notes.ts";
+
+export const makeNote = (over: Partial<Note> = {}): Note => ({
+  id: "id",
+  seq: 1,
+  sourceId: "book",
+  author: { id: "u-local", name: "local" },
+  parent: null,
+  body: "",
+  highlights: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  editedAt: null,
+  deletedAt: null,
+  version: 1,
+  ...over,
+});
+
+export const addOp = (
+  opId: string,
+  noteId: string,
+  body: string,
+  createdAt = "2026-01-01T00:00:00.000Z",
+): NoteOp => ({ opId, kind: "add", noteId, sourceId: "src", body, highlights: [], createdAt });
+
+/** The server's whole history at `rev`, as a reader with no copy receives it. */
+export const everything = (state: NoteState, rev = 1): NoteChanges => ({
+  epoch: "history-1",
+  baseRev: null,
+  rev,
+  notes: state.notes,
+  removedIds: [],
+  appliedOpIds: state.appliedOpIds ?? [],
+  nextSeq: state.nextSeq,
+});
