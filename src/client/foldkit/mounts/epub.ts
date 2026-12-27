@@ -192,12 +192,12 @@ function linearSpineTarget(book: Book, target: string | null | undefined): strin
   }
 }
 
-function firstLinearSpineTarget(book: Book): string | undefined {
-  let target: string | undefined;
+function linearSpineTargets(book: Book): string[] {
+  const targets: string[] = [];
   book.spine.each((section: Section) => {
-    if (target === undefined && section.linear) target = section.href;
+    if (section.linear) targets.push(section.href);
   });
-  return target;
+  return targets;
 }
 
 function readPlace(rendition: Rendition, pagination: EpubPagination | null): EpubPlace | null {
@@ -280,6 +280,10 @@ export const epubJsEngine = async ({
 }: EpubSessionOptions): Promise<EpubSession> => {
   const { default: ePub } = await import("epubjs");
   const book = ePub();
+  // epub.js leaves `loaded.navigation` pending for good when the contents file is
+  // missing, and opening waits for it. The contents only suggest where to start.
+  const loadNavigation = book.loadNavigation.bind(book);
+  book.loadNavigation = (packaging) => loadNavigation(packaging).catch(() => book.navigation);
   const rendition = book.renderTo(element, {
     width: "100%",
     height: "100%",
@@ -332,6 +336,8 @@ export const epubJsEngine = async ({
   rendition.resize = (width, height) => {
     if (!destroyed && renditionState.manager) resizeRendition(width, height);
   };
+  /** The painted highlight's id, by CFI: epub.js holds one annotation per
+   *  passage, however many highlights sit on it. */
   const drawn = new Map<string, string>();
   let searchCfi: string | null = null;
   let pagination: EpubPagination | null = null;
@@ -340,7 +346,19 @@ export const epubJsEngine = async ({
 
   // SAFETY: bound because epub.js reads `this.displaying` inside `display`, and
   // its public declaration accepts the same optional string target.
-  const display = rendition.display.bind(rendition) as (target?: string) => Promise<void>;
+  const startDisplay = rendition.display.bind(rendition) as (target?: string) => Promise<void>;
+  // epub.js reports a section it cannot load only through this event: the
+  // promise it returned for the display never settles.
+  const display = (target?: string): Promise<void> => {
+    let onFailure: (error: unknown) => void = () => {};
+    const failed = new Promise<never>((_resolve, reject) => {
+      onFailure = reject;
+      rendition.on("displayerror", onFailure);
+    });
+    return Promise.race([startDisplay(target), failed]).finally(() =>
+      rendition.off("displayerror", onFailure),
+    );
+  };
 
   let opening: Promise<unknown> | null = null;
   let ready: Promise<boolean> | null = null;
@@ -356,16 +374,17 @@ export const epubJsEngine = async ({
     rendition.annotations.highlight(cfi, {}, () => {}, SEARCH_HIGHLIGHT_CLASS);
 
   const syncHighlights = (highlights: readonly PaintedHighlight[]): void => {
-    const wanted = new Map(highlights.map((highlight) => [highlight.id, highlight.cfi]));
-    for (const [id, cfi] of drawn) {
-      if (wanted.get(id) === cfi) continue;
+    const wanted = new Map<string, string>();
+    for (const { id, cfi } of highlights) if (!wanted.has(cfi)) wanted.set(cfi, id);
+    for (const [cfi, id] of drawn) {
+      if (wanted.get(cfi) === id) continue;
       rendition.annotations.remove(cfi, "highlight");
-      drawn.delete(id);
+      drawn.delete(cfi);
     }
-    for (const [id, cfi] of wanted) {
-      if (drawn.has(id)) continue;
+    for (const [cfi, id] of wanted) {
+      if (drawn.has(cfi)) continue;
       paintHighlight(id, cfi);
-      drawn.set(id, cfi);
+      drawn.set(cfi, id);
     }
   };
 
@@ -376,8 +395,8 @@ export const epubJsEngine = async ({
       rendition.annotations.remove(searchCfi, "highlight");
       // Removing by CFI takes the committed annotation with it when both sit
       // on the same passage, so that one is drawn again.
-      const committed = [...drawn].find(([, drawnCfi]) => drawnCfi === searchCfi);
-      if (committed) paintHighlight(...committed);
+      const committed = drawn.get(searchCfi);
+      if (committed !== undefined) paintHighlight(committed, searchCfi);
     }
     searchCfi = cfi;
     if (cfi !== null) paintSearch(cfi);
@@ -482,16 +501,21 @@ export const epubJsEngine = async ({
         const metadata = await book.loaded.metadata.catch(() => null);
         const navigation = await book.loaded.navigation.catch(() => null);
         // Try the most specific target first: a body-matter landmark can fail to
-        // resolve to a spine item, so we end at the first explicitly linear spine
-        // item rather than trusting epub.js's version-dependent default target.
+        // resolve to a spine item, and a spine item can be missing from the
+        // archive, so we end at the first explicitly linear spine item that loads
+        // rather than trusting epub.js's version-dependent default target.
         const candidates = [
           linearSpineTarget(book, initialCfi),
           linearSpineTarget(book, navigation?.landmark?.("bodymatter")?.href),
-          firstLinearSpineTarget(book),
-        ].filter((target, index, all): target is string => {
-          return target !== undefined && all.indexOf(target) === index;
-        });
+          ...linearSpineTargets(book),
+        ].filter((target) => target !== undefined);
+        // epub.js keeps the blank view of a section that failed and calls it
+        // displayed when asked again, so each section gets one attempt.
+        const attempted = new Set<number>();
         for (const target of candidates) {
+          const { index } = book.spine.get(target);
+          if (attempted.has(index)) continue;
+          attempted.add(index);
           try {
             await display(target);
             renditionState.manager?.on("resize", keepFocusOnScreen);
@@ -537,7 +561,7 @@ export const epubJsEngine = async ({
     },
     goTo(cfi) {
       focus = linearSpineTarget(book, cfi) ?? null;
-      return display(focus ?? firstLinearSpineTarget(book));
+      return display(focus ?? linearSpineTargets(book)[0]);
     },
     setFontSize(points) {
       wantedFontSize = points;
