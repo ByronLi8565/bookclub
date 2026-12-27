@@ -37,5 +37,5 @@ screen, so the review is the diff of `signatures/`. Read it before committing,
 and never reach for it to turn a red test green. A signature file changing is
 the interface changing.
 
-The general and PDF settings pages have no recorded surface yet; a change to one
-of those is not covered here.
+The general settings page has no recorded surface yet; a change to it is not
+covered here.

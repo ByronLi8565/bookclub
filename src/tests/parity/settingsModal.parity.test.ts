@@ -25,11 +25,20 @@ const book = {
 };
 
 describe("settings modal parity", () => {
-  it("renders the reader page", async () => {
+  it("renders the user page", async () => {
     const foldkit = await renderFoldkit<SettingsModel, typeof Close | SettingsMessage>({
       Model: SettingsModel,
       model: initialSettingsModel(),
       view: (model, h) => settingsView(model, { book, signedIn: true, onClose: Close }, h),
+    });
+    expectRecordedParity("settings-user", foldkit);
+  });
+
+  it("renders the reader page", async () => {
+    const foldkit = await renderFoldkit<SettingsModel, typeof Close | SettingsMessage>({
+      Model: SettingsModel,
+      model: initialSettingsModel(),
+      view: (model, h) => settingsView(model, { book: null, signedIn: false, onClose: Close }, h),
     });
     expectRecordedParity("settings-reader", foldkit);
   });
@@ -40,13 +49,13 @@ describe("settings modal parity", () => {
     const [initial] = appInit();
     const foldkit = await renderFoldkit<AppModel, AppMessage>({
       Model: AppModel,
-      model: initial,
+      model: { ...initial, passkeysAvailable: true },
       view: (model, h) =>
         settingsView(
           model.settings,
           {
             book: null,
-            signedIn: false,
+            signedIn: true,
             // SAFETY: the modal only ever hands this value back to the runtime
             // as the close Message, and this render's update ignores every message.
             onClose: Close as never,
