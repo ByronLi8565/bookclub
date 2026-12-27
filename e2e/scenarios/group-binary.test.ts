@@ -1,3 +1,4 @@
+import { ulid } from "ulidx";
 import { expect } from "vitest";
 import { scenario } from "../src/scenario.ts";
 import { TINY_PDF, uploadForm } from "../src/fixtures.ts";
@@ -7,6 +8,7 @@ scenario(
   {},
   async (ctx) => {
     const api = ctx.need("api");
+    const notes = ctx.need("notes");
     const owner = await api.newIdentity();
     const group = await api.createGroup(owner, "Binary Compatibility Club");
     const ref = api.refFor(group);
@@ -38,6 +40,10 @@ scenario(
       "the source bytes round-trip unchanged",
     ).toEqual(TINY_PDF);
 
+    const session = await notes.connect(group.groupId, owner);
+    ctx.onCleanup(() => session.close());
+    const { noteId } = await session.addNote(sourceId, "worth keeping");
+
     const backup = await api.request(owner, `/groups/${ref}/backup`);
     expect(backup.status, "the owner can export a club backup").toBe(200);
     expect(
@@ -53,6 +59,13 @@ scenario(
     );
     const backupBytes = new Uint8Array(await backup.arrayBuffer());
 
+    await session.applyOperations([
+      { opId: ulid(), kind: "remove", noteId, at: new Date().toISOString() },
+    ]);
+    await session.waitForNotes((all) => !all.some((note) => note.body === "worth keeping"), {
+      label: "the note is deleted after the export",
+    });
+
     const restored = await api.request(owner, `/groups/${ref}/backup`, {
       method: "PUT",
       body: uploadForm(backupBytes, "application/vnd.bookclub.backup+zip", "club.bookclub"),
@@ -61,8 +74,20 @@ scenario(
       200,
     );
     expect(await restored.json(), "the restore response reports imported content").toMatchObject({
-      notes: 0,
+      notes: 1,
       images: 0,
+    });
+    const recovered = await session.waitForNotes((all) => all.some((note) => note.id === noteId), {
+      label: "the restored note reaches the open socket",
+    });
+    expect(
+      recovered.find((note) => note.id === noteId),
+      "the restore brings back the note deleted since the export",
+    ).toMatchObject({
+      body: "worth keeping",
+      sourceId,
+      author: { id: owner.user.id },
+      deletedAt: null,
     });
 
     const removed = await api.request(owner, `/groups/${ref}/book/${sourceId}`, {

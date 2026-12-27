@@ -32,9 +32,9 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
   await pasteImage(editor);
   const image = compose.locator("note-image");
   await expect(image, "the pasted image appears in the draft at once").toHaveCount(1);
-  await expect(image.locator("img"), "the uploaded image loads from the club").toHaveJSProperty(
-    "complete",
-    true,
+  await expect(image.locator("img"), "the draft shows the picture").not.toHaveJSProperty(
+    "naturalWidth",
+    0,
   );
   await expect(compose.getByRole("button", { name: "Publish" })).toBeEnabled({ timeout: 30_000 });
 
@@ -78,7 +78,7 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
   await expect(
     published.locator("img"),
     "a reader who never opened the composer still sees the picture",
-  ).toHaveJSProperty("complete", true);
+  ).not.toHaveJSProperty("naturalWidth", 0);
   await expect(
     published.getByRole("button", { name: "Remove image" }),
     "a published image has no editing chrome",

@@ -1,7 +1,9 @@
+import { ulid } from "ulidx";
 import { expect } from "vitest";
 import { WebSocket } from "ws";
 import { scenario } from "../src/scenario.ts";
 import type { Identity } from "../src/surfaces/api.ts";
+import type { Note } from "../../src/shared/types/notes.ts";
 
 /** Opens a raw Agents SDK socket and reports how the worker answered: the
  *  upgrade's HTTP status. */
@@ -53,7 +55,7 @@ scenario(
 );
 
 scenario(
-  "Security · a member cannot overwrite a club's notes by pushing raw agent state",
+  "Security · a member cannot plant notes in a club by pushing raw agent state",
   {},
   async (ctx) => {
     const api = ctx.need("api");
@@ -64,22 +66,33 @@ scenario(
     const ref = api.refFor(group);
     await api.join(member, ref, await api.inviteLink(owner, ref));
 
+    // A club's first reader makes the room import any notes its agent state
+    // holds, so the push has to land before anyone has opened the notes.
+    const forged: Note = {
+      id: ulid(),
+      seq: 1,
+      sourceId: "source-1",
+      author: { id: owner.user.id, name: owner.user.name },
+      parent: null,
+      body: "words the owner never wrote",
+      highlights: [],
+      createdAt: new Date().toISOString(),
+      editedAt: null,
+      deletedAt: null,
+      version: 1,
+    };
+    const status = await probeAgent(
+      ctx.target.baseUrl,
+      `/agents/note-agent/${group.groupId}`,
+      member,
+      { type: "cf_agent_state", state: { notes: [forged], nextSeq: 2 } },
+    );
+    expect(status, "the member's own socket is admitted, so the push reaches the room").toBe(101);
+
     const session = await notes.connect(group.groupId, owner);
     ctx.onCleanup(() => session.close());
-    await session.addNote("source-1", "the owner's note");
-    await session.waitForNotes((list) => list.some((note) => note.body === "the owner's note"));
-
-    await probeAgent(ctx.target.baseUrl, `/agents/note-agent/${group.groupId}`, member, {
-      type: "cf_agent_state",
-      state: { notes: [], pendingImageDeletes: [] },
-    });
-
-    const reconnected = await notes.connect(group.groupId, owner);
-    ctx.onCleanup(() => reconnected.close());
-    const survived = await reconnected.waitForNotes((list) => list.length > 0);
-    expect(
-      survived.map((note) => note.body),
-      "a client-pushed state frame never replaces the club's notes",
-    ).toContain("the owner's note");
+    expect(session.notes(), "a client-pushed state frame never becomes the club's notes").toEqual(
+      [],
+    );
   },
 );
