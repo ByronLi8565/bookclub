@@ -110,6 +110,7 @@ import {
   CommittedReaderSelection,
   CompletedReaderAction,
   IdentifiedReaderSession,
+  ClearedReaderIdentity,
   JumpedToHighlight,
   ReaderWorkspace,
   ShowedReaderHighlights,
@@ -1386,8 +1387,15 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Update =
  */
 const reconcileReaderIdentity = ([model, commands]: Update): Update => {
   const { reader: currentReader, currentGroup, session } = model;
-  if (currentReader === null || currentGroup === null || session._tag !== "AuthenticatedSession") {
-    return [model, commands];
+  if (currentReader === null) return [model, commands];
+  if (
+    currentGroup === null ||
+    session._tag !== "AuthenticatedSession" ||
+    model.membership?.isMember !== true
+  ) {
+    if (currentReader.userId === null) return [model, commands];
+    const [cleared] = updateReader(currentReader, ClearedReaderIdentity());
+    return [{ ...model, reader: cleared }, commands];
   }
   if (currentReader.userId === session.user.id && currentReader.groupId === currentGroup.groupId) {
     return [model, commands];

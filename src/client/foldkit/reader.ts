@@ -199,6 +199,8 @@ export const IdentifiedReaderSession = m("IdentifiedReaderSession", {
   groupId: Schema.String,
   positionPolicy: ReadingPositionOpenPolicy,
 });
+export const ClearedReaderIdentity = m("ClearedReaderIdentity");
+
 // A content hash can name the same book in several clubs.
 const matchesReaderAccount = (
   reader: ReaderWorkspace,
@@ -289,6 +291,7 @@ export const ReaderMessage = Schema.Union([
   ToggledReaderChrome,
   SwitchedReaderPane,
   IdentifiedReaderSession,
+  ClearedReaderIdentity,
   RestoredReaderPosition,
   RequestedPositionSync,
   PressedBookmarkButton,
@@ -1502,6 +1505,21 @@ export const makeReaderSlice = ({
               sourceId: reader.sourceId,
             }),
           ],
+        ];
+      case "ClearedReaderIdentity":
+        return [
+          {
+            ...reader,
+            userId: null,
+            groupId: null,
+            // A renderer waiting on private progress can open without it.
+            positionStatus: reader.positionStatus === "loading" ? "ready" : reader.positionStatus,
+            bookmarks: [],
+            bookmarksStatus: "idle",
+            bookmarkMenuOpen: false,
+            bookmarkJumpMenuOpen: false,
+          },
+          [],
         ];
       case "RestoredReaderPosition": {
         if (!matchesReaderAccount(reader, message)) return [reader, []];

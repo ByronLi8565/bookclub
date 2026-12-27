@@ -60,6 +60,11 @@ import {
   update,
   type Model as AppModel,
 } from "../../client/foldkit/application.ts";
+import {
+  RequestedPositionSync,
+  RestoredReaderBookmarks,
+  RestoredReaderPosition,
+} from "../../client/foldkit/reader.ts";
 import { Club, Home } from "../../client/foldkit/routes.ts";
 import { InvokedUserCommand } from "../../client/foldkit/userCommands.ts";
 import {
@@ -420,6 +425,57 @@ describe("the reader follows the reader's preferences", () => {
     expect(toggled.settings.prefs.reader.pdfPageLayout).toBe(toggled.reader?.layout);
     const [back] = update(toggled, InvokedUserCommand({ id: "reader.layout" }));
     expect(back.reader?.layout).toBe(shown);
+  });
+});
+
+describe("private reader state", () => {
+  const scope = { userId: reader.id, groupId: club.groupId, sourceId: "source-1" };
+  const position = { kind: "pdf" as const, page: 5, scrollRatio: 0, zoom: 100, percentage: 0.4 };
+  const bookmark = {
+    groupId: scope.groupId,
+    sourceId: scope.sourceId,
+    color: "red" as const,
+    position,
+    updatedAt: "2026-08-22T12:00:00.000Z",
+    deletedAt: null,
+  };
+
+  it("clears account bookmarks as soon as the reader signs out", () => {
+    const [opened] = update(inClub(), SelectedBook({ sourceId: scope.sourceId }));
+    const [restored] = update(opened, RestoredReaderPosition({ ...scope, position }));
+    const [bookmarked] = update(
+      restored,
+      RestoredReaderBookmarks({ ...scope, bookmarks: [bookmark] }),
+    );
+    expect(bookmarked.reader?.bookmarks).toEqual([bookmark]);
+
+    const [signedOut] = update(bookmarked, SignedOut());
+    expect(signedOut.reader?.userId).toBeNull();
+    expect(signedOut.reader?.groupId).toBeNull();
+    expect(signedOut.reader?.bookmarks).toEqual([]);
+    expect(signedOut.reader?.position).toEqual(position);
+    expect(signedOut.reader?.positionStatus).toBe("ready");
+    expect(update(signedOut, RequestedPositionSync())[1]).toEqual([]);
+    const [late] = update(signedOut, RestoredReaderBookmarks({ ...scope, bookmarks: [bookmark] }));
+    expect(late.reader?.bookmarks).toEqual([]);
+  });
+
+  it("does not keep syncing when a club refresh reports lost membership", () => {
+    const [opened] = update(inClub(), SelectedBook({ sourceId: scope.sourceId }));
+    expect(opened.reader?.positionStatus).toBe("loading");
+
+    const [removed] = update(
+      opened,
+      LoadedGroup({
+        groupRef: "club-alpha",
+        group: { ...club, sources: [], sourceMeta: {} },
+        membership: { isMember: false, role: null },
+        members: [],
+      }),
+    );
+    expect(removed.reader?.userId).toBeNull();
+    expect(removed.reader?.positionStatus).toBe("ready");
+    expect(update(removed, RequestedPositionSync())[1]).toEqual([]);
   });
 });
 
