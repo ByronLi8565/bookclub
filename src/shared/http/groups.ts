@@ -15,6 +15,7 @@ import {
   MAX_ARCHIVE_UPLOAD_BYTES,
   MAX_BOOK_UPLOAD_BYTES,
   MAX_IMAGE_UPLOAD_BYTES,
+  StoredImage,
 } from "./uploads.ts";
 import {
   BadRequestError,
@@ -38,7 +39,6 @@ const GroupErrors = [
   InternalErrorSchema,
   ServiceUnavailableError,
 ] as const;
-const Image = Schema.Struct({ id: Schema.String, contentType: Schema.String, size: Schema.Number });
 
 export const GroupImage = Schema.Struct({
   id: Schema.String,
@@ -145,7 +145,7 @@ export const GroupsHttp = HttpApiGroup.make("groups")
     HttpApiEndpoint.post("uploadImage", "/groups/:groupRef/images", {
       params: GroupRef,
       payload: FileUpload(MAX_IMAGE_UPLOAD_BYTES),
-      success: Created(Image),
+      success: Created(StoredImage),
       error: [TooLargeError, ...GroupErrors],
     }),
     HttpApiEndpoint.get("images", "/groups/:groupRef/images", {

@@ -241,7 +241,6 @@ export const CancelledBookRename = m("CancelledBookRename");
 /** A note's highlight names the book it lives in, because the note list shows
  *  every book's notes and the one being read is often not the one clicked. */
 export const PendingJump = Schema.Struct({ sourceId: Schema.String, anchor: HighlightAnchor });
-export type PendingJump = typeof PendingJump.Type;
 
 export const JumpedToHighlight = m("JumpedToHighlight", PendingJump.fields);
 export const CompletedReaderAction = m("CompletedReaderAction");

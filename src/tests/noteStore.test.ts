@@ -2,37 +2,13 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import { describe, expect, it } from "vitest";
-import type { NoteOp } from "../shared/types/notes.ts";
-import { applyOperations, emptyNoteState, type NoteState } from "../shared/notes/noteState.ts";
-import type { NoteChanges } from "../shared/notes/noteSync.ts";
+import { applyOperations, emptyNoteState } from "../shared/notes/noteState.ts";
 import { NoteStore, type NotePersistence } from "../client/logic/notes/noteStore.ts";
 import type { StoredNotes } from "../client/logic/notes/notesCache.ts";
+import { addOp, everything } from "./fixtures/notes.ts";
 
 const author = { id: "u1", name: "Alice" };
 const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e);
-
-/** The server's whole history at `rev`, as a reader with no copy receives it. */
-const everything = (state: NoteState, rev = 1): NoteChanges => ({
-  epoch: "history-1",
-  baseRev: null,
-  rev,
-  notes: state.notes,
-  removedIds: [],
-  appliedOpIds: state.appliedOpIds ?? [],
-  nextSeq: state.nextSeq,
-});
-
-function addOp(opId: string, noteId: string, body: string): NoteOp {
-  return {
-    opId,
-    kind: "add",
-    noteId,
-    sourceId: "src",
-    body,
-    highlights: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-  };
-}
 
 describe("NoteStore", () => {
   it("renders an enqueued op optimistically", async () => {

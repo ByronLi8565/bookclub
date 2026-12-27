@@ -11,6 +11,7 @@ import {
   type ApplyContext,
   type NoteState,
 } from "../shared/notes/noteState.ts";
+import { addOp } from "./fixtures/notes.ts";
 
 const alice: ApplyContext = { author: { id: "u-alice", name: "Alice" }, isOwner: false };
 const bob: ApplyContext = { author: { id: "u-bob", name: "Bob" }, isOwner: false };
@@ -24,15 +25,6 @@ function highlight(id: string): Highlight {
     quote: { type: "TextQuoteSelector", exact: "x", prefix: "", suffix: "" },
     createdAt: "2026-01-01T00:00:00.000Z",
   };
-}
-
-function addOp(
-  opId: string,
-  noteId: string,
-  body: string,
-  at = "2026-01-01T00:00:00.000Z",
-): NoteOp {
-  return { opId, kind: "add", noteId, sourceId: "src", body, highlights: [], createdAt: at };
 }
 
 describe("applyOperations", () => {

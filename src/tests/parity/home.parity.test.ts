@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 import {
   AnonymousSession,
@@ -10,7 +10,7 @@ import {
   type Message,
 } from "../../client/foldkit/application.ts";
 import { Home } from "../../client/foldkit/routes.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const user = { id: "reader-1", email: "one@example.com", name: "Reader One" };
 
@@ -49,8 +49,6 @@ const foldkitHome = async (overrides: Partial<Model>) => {
 };
 
 describe("home parity", () => {
-  beforeEach(stubAnimationFrame);
-
   it("renders the signed-out card", async () => {
     expectRecordedParity("home-signed-out", await foldkitHome({ session: AnonymousSession() }));
   });

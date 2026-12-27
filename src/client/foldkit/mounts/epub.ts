@@ -611,11 +611,11 @@ export interface EpubMountOptions {
 export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOptions) {
   const live = makeLiveSlot<EpubSession>();
 
-  const onLiveSession = <A>(fallback: A, use: (session: EpubSession) => Promise<A>) =>
+  const onLiveSession = (use: (session: EpubSession) => Promise<void>) =>
     Effect.suspend(() => {
       const session = live.get();
       return session === null
-        ? Effect.succeed(fallback)
+        ? Effect.void
         : // The rejection is the failure. Left to `tryPromise`'s own wrapper the
           // reader reports "An error occurred in Effect.tryPromise", which says
           // nothing about the book that would not open.
@@ -741,13 +741,12 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
     Mount: EpubSource,
     reader,
     turnPage: (direction: "next" | "previous") =>
-      onLiveSession(undefined, (session) => session.turnPage(direction)),
+      onLiveSession((session) => session.turnPage(direction)),
     goTo: (anchor: HighlightAnchor) =>
       anchor.kind === "epub-cfi"
-        ? onLiveSession(undefined, (session) => session.goTo(anchor.value))
+        ? onLiveSession((session) => session.goTo(anchor.value))
         : Effect.void,
-    setFontSize: (points: number) =>
-      onLiveSession(undefined, (session) => session.setFontSize(points)),
+    setFontSize: (points: number) => onLiveSession((session) => session.setFontSize(points)),
     setColors: (colors: EpubColors) =>
       Effect.sync(() => {
         live.get()?.setColors(colors);
@@ -763,7 +762,6 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
       Effect.sync(() => {
         live.get()?.setSearchHighlight(anchor?.kind === "epub-cfi" ? anchor.value : null);
       }),
-    setSpread: (spread: EpubSpread) =>
-      onLiveSession(undefined, (session) => session.setSpread(spread)),
+    setSpread: (spread: EpubSpread) => onLiveSession((session) => session.setSpread(spread)),
   };
 }

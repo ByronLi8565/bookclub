@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, it, vi } from "vitest";
+import { describe, it } from "vitest";
 import { Model, init, loginModalView, type Message } from "../../client/foldkit/application.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const EMAIL = "reader@example.com";
 
@@ -16,13 +16,6 @@ const foldkitLogin = (overrides: Partial<Model>) => {
 };
 
 describe("login modal parity", () => {
-  beforeEach(() => {
-    stubAnimationFrame();
-    // The recording was made with passkey support present, so it is pinned on
-    // here too — jsdom answers no on its own.
-    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() {});
-  });
-
   it("renders the email step", async () => {
     expectRecordedParity("login-email-step", await foldkitLogin({}));
   });

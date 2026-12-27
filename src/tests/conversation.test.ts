@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildConversation } from "../client/logic/notes/conversation.ts";
-import type { Note } from "../shared/types/notes.ts";
-
-function note(over: Partial<Note> & { id: string }): Note {
-  return {
-    seq: 1,
-    sourceId: "book",
-    author: { id: "u-local", name: "local" },
-    parent: null,
-    body: "",
-    highlights: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    editedAt: null,
-    deletedAt: null,
-    version: 1,
-    ...over,
-  };
-}
+import { makeNote as note } from "./fixtures/notes.ts";
 
 describe("buildConversation", () => {
   it("collects top-level notes as roots, oldest first", () => {

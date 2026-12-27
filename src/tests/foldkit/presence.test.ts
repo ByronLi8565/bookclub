@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { Story } from "foldkit/test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   AskToDeleteImage,
   CancelledBookDelete,
@@ -33,7 +33,7 @@ import {
   type PresenceMessage,
   type PresenceRosterContext,
 } from "../../client/foldkit/presence.ts";
-import { renderFoldkit, stubAnimationFrame } from "../parity/render.ts";
+import { renderFoldkit } from "../parity/render.ts";
 import { GroupRole, type GroupSummary, type RosterEntry } from "../../shared/types/groups.ts";
 
 const GROUP_REF = "parity-club-abc123";
@@ -208,11 +208,6 @@ describe("Foldkit presence stories", () => {
 });
 
 describe("Foldkit presence view", () => {
-  beforeEach(stubAnimationFrame);
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("offers the assignable roles for a member whose menu is open", async () => {
     const tree = await render({ ...opened(), openRoleMenuId: "reader-2" });
     const options = [...tree.querySelectorAll('button[role="menuitemradio"]')];

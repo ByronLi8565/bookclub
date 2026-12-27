@@ -5,6 +5,7 @@ import type { Highlight as NoteHighlight } from "../../shared/types/notes.ts";
 import { m } from "foldkit/message";
 import { ts } from "foldkit/schema";
 import { GroupSummary, Membership, RosterEntry } from "../../shared/types/groups.ts";
+import { PublicUser } from "../../shared/http/compatibility.ts";
 import { PasskeyInfo } from "../../shared/types/passkeys.ts";
 import { groupUrlName, publicIdFromGroupUrl } from "../../shared/groupUrls.ts";
 import {
@@ -36,7 +37,7 @@ import { loadingView } from "./loading.ts";
 import { escapeKeyStream, modalView, pressOutsideModalStream } from "./modal.ts";
 import { settingsIconView } from "./icons.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
-import { books } from "../../shared/sources.ts";
+import { books, sourceById } from "../../shared/sources.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { stepExpandedPane } from "../logic/visibility.ts";
 import {
@@ -155,19 +156,13 @@ const { update: updateReader, view: readerView } = reader;
 
 const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";
 
-const SessionUser = Schema.Struct({
-  id: Schema.String,
-  email: Schema.String,
-  name: Schema.String,
-  avatarImageId: Schema.optionalKey(Schema.String),
-});
+const SessionUser = PublicUser;
 export type SessionUser = typeof SessionUser.Type;
 
 export const LoadingSession = ts("LoadingSession");
 export const AnonymousSession = ts("AnonymousSession");
 export const AuthenticatedSession = ts("AuthenticatedSession", { user: SessionUser });
 export const Session = Schema.Union([LoadingSession, AnonymousSession, AuthenticatedSession]);
-export type Session = typeof Session.Type;
 
 /** Which overlay is up: one tagged value for the whole application. */
 export const NoOverlay = ts("NoOverlay");
@@ -191,7 +186,6 @@ export const Overlay = Schema.Union([
   CommandPaletteOverlay,
   InviteOverlay,
 ]);
-export type Overlay = typeof Overlay.Type;
 
 /** Which workspace layout the viewport asks for. The reader and notes sit side
  *  by side on a wide screen and page past each other on a phone. */
@@ -234,7 +228,6 @@ export const infoToast = (title: string, message: string): Toast => ({
 /** Signing in is a two-step form: an email (with an optional password, or a
  *  passkey), then the code that was mailed out if neither shortcut applied. */
 export const LoginStep = Schema.Literals(["email", "code", "done"]);
-export type LoginStep = typeof LoginStep.Type;
 
 export const Model = Schema.Struct({
   route: AppRoute,
@@ -2122,10 +2115,7 @@ const updateSlices = (model: Model, message: Message): Update => {
         model.reader?.sourceId === message.sourceId && model.reader.renamingBook
           ? model.reader.bookTitleDraft.trim()
           : message.title.trim();
-      const currentTitle =
-        model.currentGroup.bookTitles[message.sourceId] ??
-        model.currentGroup.sourceMeta[message.sourceId]?.title ??
-        null;
+      const currentTitle = sourceById(model.currentGroup, message.sourceId)?.title ?? null;
       if (title === "" || title === currentTitle) {
         if (model.reader === null) return [model, []];
         const [cancelled, cancelCommands] = updateReader(model.reader, CancelledBookRename());
@@ -2152,10 +2142,7 @@ const updateSlices = (model: Model, message: Message): Update => {
           currentGroup: message.group,
           reader: {
             ...renamed,
-            title:
-              message.group.bookTitles[model.reader.sourceId] ??
-              message.group.sourceMeta[model.reader.sourceId]?.title ??
-              model.reader.title,
+            title: sourceById(message.group, model.reader.sourceId)?.title ?? model.reader.title,
           },
         },
         renameCommands,
@@ -2440,10 +2427,7 @@ const notesPanelView = (
           }
         : undefined,
       bookTitles: new Map(
-        (group?.sources ?? []).map((id) => [
-          id,
-          group?.bookTitles[id] ?? group?.sourceMeta[id]?.title ?? "Untitled book",
-        ]),
+        (group ? books(group) : []).map(({ id, title }) => [id, title ?? "Untitled book"]),
       ),
     },
     h,

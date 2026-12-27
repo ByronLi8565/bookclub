@@ -74,10 +74,9 @@ export const modalTabsView = <Id extends string, Message>(
   active: Id,
   onChange: (id: Id) => Message,
   h: HtmlBuilder<Message>,
-  className?: string,
 ): Html =>
   h.div(
-    [h.Class(className === undefined ? "pager-tabs" : `pager-tabs ${className}`)],
+    [h.Class("pager-tabs settings-tabs")],
     tabs.map((tab) =>
       h.button(
         [

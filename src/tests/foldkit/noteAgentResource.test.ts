@@ -25,22 +25,12 @@ import {
 import { addNoteOp } from "../../client/logic/notes/noteOps.ts";
 import type { NotePersistence } from "../../client/logic/notes/noteStore.ts";
 import type { StoredNotes } from "../../client/logic/notes/notesCache.ts";
-import { applyOperations, emptyNoteState, type NoteState } from "../../shared/notes/noteState.ts";
+import { applyOperations, emptyNoteState } from "../../shared/notes/noteState.ts";
 import type { NoteChanges, NoteCursor } from "../../shared/notes/noteSync.ts";
 import { NoteRejectionReason, type ApplyOpsResult, type NoteOp } from "../../shared/types/notes.ts";
+import { everything } from "../fixtures/notes.ts";
 
 const author = { id: "reader-1", name: "Reader One" };
-
-/** The server's whole history at `rev`, as a reader with no copy receives it. */
-const everything = (state: NoteState, rev = 1): NoteChanges => ({
-  epoch: "history-1",
-  baseRev: null,
-  rev,
-  notes: state.notes,
-  removedIds: [],
-  appliedOpIds: state.appliedOpIds ?? [],
-  nextSeq: state.nextSeq,
-});
 
 const requirementsFor = (groupId: string): NoteAgentRequirements => ({
   groupId,

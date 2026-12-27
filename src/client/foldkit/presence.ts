@@ -1008,13 +1008,7 @@ export const presenceView = <Message>(
 
   return modalView({ title: "group", className: "modal--invite", onClose: context.onClose }, h, [
     h.div([h.Class("modal-body group-modal-body")], page),
-    modalTabsView(
-      [...PRESENCE_TABS],
-      model.page,
-      (id) => ChangedPresencePage({ page: id }),
-      h,
-      "settings-tabs",
-    ),
+    modalTabsView([...PRESENCE_TABS], model.page, (id) => ChangedPresencePage({ page: id }), h),
   ]);
 };
 

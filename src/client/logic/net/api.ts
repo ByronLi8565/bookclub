@@ -37,10 +37,7 @@ export const SESSION_EXPIRED_EVENT = "bookclub:session-expired";
 
 /** Login refusals belong to the login form; protected-route refusals invalidate the live session. */
 export function reportSessionExpiry(status: number, url: string): void {
-  if (
-    status === 401 &&
-    !new URL(url, "https://bookclub.byron.land").pathname.startsWith("/auth/")
-  ) {
+  if (status === 401 && !new URL(url, NATIVE_API_ORIGIN).pathname.startsWith("/auth/")) {
     globalThis.window?.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
 }

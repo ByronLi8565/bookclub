@@ -53,7 +53,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         const env = yield* CloudflareEnv;
         const { email, code } = payload;
         const auth = yield* authAgent(email);
-        const result = yield* io(() => auth.verifyLogin(email, code, payload.displayName));
+        const result = yield* io(() => auth.verifyLogin(email, code));
         if (!result.ok) return yield* new BadRequest({ error: result.reason });
         const { cookie, token } = yield* io(() => sessionCredentials(env, result.user));
         return HttpApiSchema.withHeaders({

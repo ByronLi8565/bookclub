@@ -1,20 +1,13 @@
 import { Effect } from "effect";
-import { HttpServerResponse } from "effect/unstable/http";
 import { HttpApiBuilder } from "effect/unstable/httpapi";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
-import {
-  BadRequest,
-  Forbidden,
-  NotFound,
-  TooLarge,
-  Unauthenticated,
-} from "../../shared/http/errors.ts";
+import { BadRequest, Forbidden, NotFound, Unauthenticated } from "../../shared/http/errors.ts";
 import { GroupFailureReason } from "../../shared/types/groups.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
-import { avatarScope, getImage, storeImage } from "../services/images.ts";
+import { avatarScope, getImage } from "../services/images.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import { groupAgent, io, myAccount } from "./io.ts";
-import { uploadedFile } from "./uploads.ts";
+import { imageResponse, storedImageUpload } from "./uploads.ts";
 
 /** The kind of a book the caller can read, so a stored position cannot describe another format. */
 const sourceKind = Effect.fn("sourceKind")(function* (groupId: string, sourceId: string) {
@@ -78,21 +71,12 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
     )
     .handle("uploadAvatar", ({ payload }) =>
       Effect.gen(function* () {
-        const env = yield* CloudflareEnv;
         const me = yield* CurrentIdentity;
-        const upload = yield* uploadedFile(payload);
-        const stored = yield* io(() =>
-          storeImage(env, avatarScope(me.id), upload.bytes, upload.contentType),
-        );
-        if (!stored.ok) {
-          return yield* stored.reason === "too_large"
-            ? new TooLarge({ error: stored.reason })
-            : new BadRequest({ error: stored.reason });
-        }
+        const image = yield* storedImageUpload(avatarScope(me.id), payload);
         const auth = yield* myAccount;
-        const user = yield* io(() => auth.setAvatarImageId(stored.image.id));
+        const user = yield* io(() => auth.setAvatarImageId(image.id));
         if (!user) return yield* new Unauthenticated({ error: "unauthenticated" });
-        return stored.image;
+        return image;
       }),
     )
     .handle("setClubProfile", ({ params, payload }) =>
@@ -115,12 +99,7 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
         const env = yield* CloudflareEnv;
         const object = yield* io(() => getImage(env, avatarScope(params.userId), params.imageId));
         if (!object) return yield* new NotFound({ error: "not_found" });
-        return HttpServerResponse.raw(object.body, {
-          headers: {
-            "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
-            "cache-control": "private, max-age=3600",
-          },
-        });
+        return imageResponse(object);
       }),
     ),
 );

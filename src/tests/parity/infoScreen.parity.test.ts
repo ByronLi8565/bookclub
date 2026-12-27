@@ -1,19 +1,17 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, it } from "vitest";
+import { describe, it } from "vitest";
 import {
   InfoModel,
   infoView,
   initialInfoModel,
   type InfoMessage,
 } from "../../client/foldkit/info.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const Close = { _tag: "Close" } as const;
 
 describe("info screen parity", () => {
-  beforeEach(stubAnimationFrame);
-
   it("renders the info page", async () => {
     const foldkit = await renderFoldkit<InfoModel, typeof Close | InfoMessage>({
       Model: InfoModel,

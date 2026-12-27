@@ -62,7 +62,7 @@ scenario(
   `refFor`), while the NoteAgent websocket takes the internal `group.groupId`.
 - **`notes`** (`src/surfaces/notes.ts`): `connect(groupId, identity)` opens an
   authenticated NoteAgent socket and returns a session with `addNote`,
-  `applyOperations`, `notes()`, `presence()`, and `waitForNotes` /
+  `applyOperations`, `notes()`, and `waitForNotes` /
   `waitForPresence` (condition waiters — no sleeps).
 
 ## Targets

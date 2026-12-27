@@ -26,7 +26,7 @@ div.modal-backdrop[role=presentation]
                   "two@example.com"
               div.invite-person-role-control
                 div.book-menu.invite-person-role-dropdown.settings-dropdown
-                  button.invite-person-role.label.settings-action.settings-dropdown-trigger[type=button aria-label=Change role for Reader Two aria-expanded=false title=Change role for Reader Two]
+                  button.invite-person-role.label.settings-action.settings-dropdown-trigger[type=button aria-label=Change role for Reader Two aria-expanded=false aria-haspopup=menu title=Change role for Reader Two]
                     span
                       "member"
                     span.book-menu-arrow[aria-hidden]

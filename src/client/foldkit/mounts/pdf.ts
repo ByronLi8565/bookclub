@@ -358,8 +358,6 @@ function boundingClientRect(rects: readonly DOMRect[]): DOMRect {
   return new DOMRect(left, top, right - left, bottom - top);
 }
 
-const EXCERPT_CONTEXT = 40;
-
 /** Renderer-independent in-page search: the shared text scan, resolved against
  *  captured page geometry into page anchors. Commands call this with the
  *  geometry the Mount has published; it touches no DOM. */
@@ -392,9 +390,7 @@ export function pdfSearchMatches(
             endNode: last.textLayerIndex,
             endOffset: Math.min(last.str.length, end - last.start),
           },
-          excerpt: pageGeom.text
-            .slice(Math.max(0, match.start - EXCERPT_CONTEXT), end + EXCERPT_CONTEXT)
-            .trim(),
+          excerpt: match.excerpt,
         };
       }),
     );

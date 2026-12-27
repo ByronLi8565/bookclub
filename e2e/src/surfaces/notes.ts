@@ -23,8 +23,6 @@ export interface NoteSession {
   notes(): Note[];
   /** Every change the server broadcast to this socket, oldest first. */
   broadcasts(): NoteChanges[];
-  /** Latest presence roster (who else is connected). */
-  presence(): OnlinePeer[];
   /** Author a note via the durable op path; resolves with the server's ack. */
   addNote(sourceId: string, body: string, highlights?: Highlight[]): Promise<AddedNote>;
   /** Send a raw batch of ops (edit/remove/reply/rebind) and get the ack. */
@@ -161,7 +159,6 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
   const session: NoteSession = {
     notes: () => state?.notes ?? [],
     broadcasts: () => broadcasts,
-    presence: () => presence,
 
     async addNote(sourceId, body, highlights = []) {
       const noteId = ulid();

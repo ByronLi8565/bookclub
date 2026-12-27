@@ -3,7 +3,7 @@ import { strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { decode } from "../schema.ts";
 import { noteImageIds } from "../notes/images.ts";
 import { sha256Hex } from "../crypto.ts";
-import { MAX_ARCHIVE_UPLOAD_BYTES } from "../http/uploads.ts";
+import { IMAGE_CONTENT_TYPES, MAX_ARCHIVE_UPLOAD_BYTES } from "../http/uploads.ts";
 import { Note, type Note as NoteType } from "../types/notes.ts";
 import { SourceMeta } from "../types/groups.ts";
 
@@ -11,7 +11,6 @@ export const BOOKCLUB_ARCHIVE_CONTENT_TYPE = "application/vnd.bookclub.backup+zi
 export const BOOKCLUB_ARCHIVE_EXTENSION = ".bookclub";
 const MAX_EXPANDED_ARCHIVE_BYTES = 250 * 1024 * 1024;
 export const MAX_BOOKCLUB_ARCHIVE_ENTRIES = 10_000;
-const IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 export const BookclubArchiveError = {
   InvalidArchive: "invalid_archive",
@@ -292,7 +291,7 @@ export async function decodeBookclubArchive(
       metadata.file !== `images/${metadata.id}.${imageExtension(metadata.contentType)}` ||
       files.has(metadata.file) ||
       imageIds.has(metadata.id) ||
-      !IMAGE_CONTENT_TYPES.has(metadata.contentType) ||
+      !IMAGE_CONTENT_TYPES.includes(metadata.contentType) ||
       !Number.isSafeInteger(metadata.size) ||
       metadata.size < 0 ||
       !/^[a-f0-9]{64}$/u.test(metadata.sha256)

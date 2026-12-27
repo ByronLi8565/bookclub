@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, it, vi } from "vitest";
+import { describe, it } from "vitest";
 import type { GroupSummary, RosterEntry } from "../../shared/types/groups.ts";
 import {
   Model,
@@ -9,7 +9,7 @@ import {
   overlayView,
   type Message,
 } from "../../client/foldkit/application.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const groupRef = "club-alpha";
 const sourceId = "source-1";
@@ -68,11 +68,6 @@ const foldkitPresence = (overrides: Partial<Model>) => {
 };
 
 describe("presence modal parity", () => {
-  beforeEach(() => {
-    stubAnimationFrame();
-    vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 200 })));
-  });
-
   it("renders the people page", async () => {
     expectRecordedParity("presence-people", await foldkitPresence({}));
   });

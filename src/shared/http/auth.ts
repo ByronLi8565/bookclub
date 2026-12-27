@@ -37,11 +37,7 @@ export const AuthHttp = HttpApiGroup.make("auth").add(
     error: [BadRequestError, RateLimitedError, InternalErrorSchema],
   }),
   HttpApiEndpoint.post("verify", "/auth/verify", {
-    payload: Schema.Struct({
-      email: LoginEmail,
-      code: LoginCode,
-      displayName: Schema.optionalKey(Schema.String),
-    }),
+    payload: Schema.Struct({ email: LoginEmail, code: LoginCode }),
     success: SessionWithCookie,
     error: [BadRequestError, InternalErrorSchema],
   }),

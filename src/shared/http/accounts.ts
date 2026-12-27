@@ -5,7 +5,7 @@ import { BookmarksResponse, SetBookmarkRequest } from "../types/bookmarks.ts";
 import { ReadingPositionResponse, SetReadingPositionRequest } from "../types/readingPositions.ts";
 import { SetUserPrefsRequest, UserPrefsResponse } from "../types/userPrefs.ts";
 import { Created, StreamBytes } from "./compatibility.ts";
-import { FileUpload, MAX_IMAGE_UPLOAD_BYTES } from "./uploads.ts";
+import { FileUpload, MAX_IMAGE_UPLOAD_BYTES, StoredImage } from "./uploads.ts";
 import { ImageId, MemberName } from "./fields.ts";
 import { Authentication } from "./middleware.ts";
 import {
@@ -16,8 +16,6 @@ import {
   TooLargeError,
   UnauthenticatedError,
 } from "./errors.ts";
-
-const Image = Schema.Struct({ id: Schema.String, contentType: Schema.String, size: Schema.Number });
 
 const BookErrors = [
   BadRequestError,
@@ -60,7 +58,7 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
     }),
     HttpApiEndpoint.put("uploadAvatar", "/me/avatar", {
       payload: FileUpload(MAX_IMAGE_UPLOAD_BYTES),
-      success: Created(Image),
+      success: Created(StoredImage),
       error: [BadRequestError, UnauthenticatedError, TooLargeError, InternalErrorSchema],
     }),
     HttpApiEndpoint.put("setClubProfile", "/me/clubs/:groupRef/profile", {

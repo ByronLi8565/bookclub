@@ -1,21 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Note } from "../shared/types/notes.ts";
 import type { NoteState } from "../shared/notes/noteState.ts";
 import { applyNoteChanges, diffNotes, type NoteChanges } from "../shared/notes/noteSync.ts";
+import { makeNote } from "./fixtures/notes.ts";
 
-const note = (seq: number, body = `note ${seq}`): Note => ({
-  id: `n${seq}`,
-  seq,
-  sourceId: "source-1",
-  author: { id: "reader", name: "Reader" },
-  parent: null,
-  body,
-  highlights: [],
-  createdAt: "2026-12-01T10:00:00.000Z",
-  editedAt: null,
-  deletedAt: null,
-  version: 1,
-});
+const note = (seq: number, body = `note ${seq}`) => makeNote({ id: `n${seq}`, seq, body });
 
 const held: NoteState = { notes: [note(1), note(2)], nextSeq: 3, appliedOpIds: ["op1", "op2"] };
 const at = (rev: number) => ({ epoch: "history-1", rev });

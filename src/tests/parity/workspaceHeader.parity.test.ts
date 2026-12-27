@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, it } from "vitest";
+import { describe, it } from "vitest";
 import {
   Model,
   init,
   workspaceHeaderView,
   type Message,
 } from "../../client/foldkit/application.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 describe("workspace header parity", () => {
-  beforeEach(stubAnimationFrame);
-
   it("renders the topbar", async () => {
     const peers = [
       { id: "reader-1", name: "Reader One", role: "member" as const },
