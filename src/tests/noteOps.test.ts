@@ -217,7 +217,7 @@ describe("applyOperations", () => {
             opId: "opr",
             kind: "edit",
             noteId: "n2",
-            body: "see @1",
+            body: "see [[1]]",
             at: "2026-01-02T00:00:00.000Z",
           },
         ],
@@ -228,6 +228,9 @@ describe("applyOperations", () => {
         [{ opId: "opd", kind: "remove", noteId: "n1", at: "2026-01-03T00:00:00.000Z" }],
         alice,
       ).state;
+      expect(s.notes.find((note) => note.id === "n1")?.deletedAt, "n1 is a tombstone").toBe(
+        "2026-01-03T00:00:00.000Z",
+      );
       const r = applyOperations(
         s,
         [{ opId: "ope", kind: "edit", noteId: "n1", body: "late", at: "2026-01-04T00:00:00.000Z" }],

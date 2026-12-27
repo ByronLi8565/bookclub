@@ -511,6 +511,7 @@ test("Reader · an EPUB stays inside the reader as the window narrows, in one- a
   page,
 }) => {
   await openBook(page, books.epub);
+  const frame = await epubFrame(page);
   const surface = page.locator(".reader-surface");
   const book = surface.locator(".epub-container");
   const overflow = async (): Promise<number | null> => {
@@ -521,14 +522,23 @@ test("Reader · an EPUB stays inside the reader as the window narrows, in one- a
     return Math.round(left + right);
   };
 
-  for (const width of [1100, 860]) {
+  // At 860px the page is too narrow for two columns, so the two-page setting still shows one.
+  for (const { width, whenTwoPage } of [
+    { width: 1100, whenTwoPage: "spread" },
+    { width: 860, whenTwoPage: "single page" },
+  ]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const layout of ["single page", "spread"]) {
+    for (const layout of ["single page", whenTwoPage]) {
+      await expect
+        .poll(async () => ((await epubPageWidthShare(frame)) < 0.75 ? "spread" : "single page"), {
+          message: `the ${width}px reader shows a ${layout}`,
+          timeout: 30_000,
+        })
+        .toBe(layout);
       await expect
         .poll(overflow, { message: `a ${width}px ${layout} stays inside the reader` })
         .toBeLessThanOrEqual(1);
       await page.keyboard.press("d");
-      await expect(book).toBeVisible();
     }
   }
 });

@@ -1,7 +1,6 @@
 # Writing e2e scenarios
 
-A scenario is ONE user-meaningful product journey, written once against the
-`Target` interface and run on every deployment that supports its capabilities.
+A scenario is ONE user-meaningful product journey, run against the built worker.
 Tests are **black-box**: drive the product only through public surfaces (the
 HTTP API, the NoteAgent websocket, the browser UI). Never import app internals,
 never poke the Durable Object storage, never modify product code — if the product blocks you,
@@ -31,7 +30,7 @@ import { scenario } from "../src/scenario.ts";
 
 scenario(
   "Notes · a member's note reaches another member live, server-stamped",
-  {}, // { timeout?: number; skip?: string (reason — registers as skipped) }
+  {}, // { timeout?: number }
   async (ctx) => {
     const api = ctx.need("api"); // HTTP surface
     const notes = ctx.need("notes"); // NoteAgent websocket surface
@@ -44,11 +43,8 @@ scenario(
 );
 ```
 
-- A scenario declares what it needs by calling `ctx.need(<capability>)`. Asking
-  for a capability the current target can't provide **skips** the test and records
-  the reason in `skipped.json` — there is no `needs` list, the ask IS the
-  declaration. Ask for surfaces at the top of the body, so a skip happens before
-  any real work.
+- A scenario gets its surfaces with `ctx.need("api" | "notes" | "auth")`, at the
+  top of the body.
 - Resources created in a test must be cleaned up with `ctx.onCleanup(...)` (a
   finalizer), not trailing statements — a mid-test failure must not leak state
   into the shared instance.
@@ -65,17 +61,12 @@ scenario(
   `applyOperations`, `notes()`, and `waitForNotes` /
   `waitForPresence` (condition waiters — no sleeps).
 
-## Targets
+## The worker under test
 
-One target today: **`wrangler`** — the built worker under `wrangler dev` on the
-e2e-only `wrangler.e2e.jsonc` (which declares the SQLite exports the agents SDK
-needs locally; it is NEVER deployed). Each run starts from a fresh throwaway
-persist dir. Adding a target = a factory in `src/targets/registry.ts`, a
-`setup/<name>.globalsetup.ts`, and a project in `vitest.config.ts`.
-
-> There is intentionally no `vite`/`dev` target yet. Vite local development
-> inherits the SQLite exports, but this harness still uses a fresh isolated
-> Wrangler target so runs never share developer state.
+Scenarios run against the built worker under `wrangler dev` on the e2e-only
+`wrangler.e2e.jsonc` (which declares the SQLite exports the agents SDK needs
+locally; it is NEVER deployed). Each run starts from a fresh throwaway persist
+dir, so runs never share developer state.
 
 ## Running
 
@@ -89,9 +80,10 @@ E2E_WRANGLER_URL=http://localhost:8842 bun run test:api
 ```
 
 Ports are derived from the checkout path (`src/ports.ts`), so two worktrees
-don't collide; `E2E_WRANGLER_PORT` pins one explicitly. Each run writes
-`runs/<target>/<slug>/result.json` (or `skipped.json`); wrangler's own output
-is captured to `runs/.wrangler/<target>.log`.
+don't collide; `E2E_WRANGLER_PORT` pins one explicitly. A run fails at once if
+something already listens on its port. Wrangler's own output is captured to
+`runs/.wrangler/wrangler.log` (`browser.log` for the browser journeys and the
+whole gate).
 
 ## Browser journeys
 

@@ -90,6 +90,23 @@ describe("Bookclub Worker HttpApi seam", () => {
     await expect(response.json()).resolves.toEqual({ _tag: "BadRequest", error: "weak_password" });
   });
 
+  it("answers a body it cannot decode with a generic invalid request", async () => {
+    const bindings = env("malformed-secret");
+    const token = await mintSessionToken(bindings, user);
+    for (const body of ["{", JSON.stringify({ prefs: "none" })]) {
+      const response = await bookclubHttpFallback.handler(
+        new Request("https://bookclub.test/me/prefs", {
+          method: "PUT",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body,
+        }),
+        bindings,
+      );
+      expect(response.status, body).toBe(400);
+      await expect(response.json(), body).resolves.toEqual({ error: "invalid_request" });
+    }
+  });
+
   it("serves typed preferences and reading positions through the Worker adapter", async () => {
     const bindings = env("account-secret");
     const position = {
