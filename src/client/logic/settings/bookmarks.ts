@@ -20,27 +20,12 @@ const keyFor = (userId: string, groupId: string, sourceId: string): string =>
 const loadAll = (): Record<string, StoredBookmarkType[]> =>
   decode(BookmarkCache, readLocal(STORAGE_KEY)) ?? {};
 
-const saveAll = (bookmarks: Record<string, StoredBookmarkType[]>): void =>
-  writeLocal(STORAGE_KEY, bookmarks);
-
 export function getLocalBookmarks(
   userId: string,
   groupId: string,
   sourceId: string,
 ): StoredBookmarkType[] {
   return loadAll()[keyFor(userId, groupId, sourceId)] ?? [];
-}
-
-function saveLocalBookmarks(
-  userId: string,
-  groupId: string,
-  sourceId: string,
-  bookmarks: StoredBookmarkType[],
-): StoredBookmarkType[] {
-  const all = loadAll();
-  all[keyFor(userId, groupId, sourceId)] = bookmarks;
-  saveAll(all);
-  return bookmarks;
 }
 
 function newer(a: StoredBookmarkType, b: StoredBookmarkType): StoredBookmarkType {
@@ -58,7 +43,9 @@ export function mergeBookmarks(
     const current = byColor.get(bookmark.color);
     byColor.set(bookmark.color, current === undefined ? bookmark : newer(bookmark, current));
   }
-  return saveLocalBookmarks(userId, groupId, sourceId, [...byColor.values()]);
+  const merged = [...byColor.values()];
+  writeLocal(STORAGE_KEY, { ...loadAll(), [keyFor(userId, groupId, sourceId)]: merged });
+  return merged;
 }
 
 function mergeRemoteBookmarks(
