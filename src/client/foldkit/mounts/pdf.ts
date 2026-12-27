@@ -759,6 +759,7 @@ function publishSelection(session: Session): void {
   if (!pane?.textLayer || pane.page === null) return;
 
   const range = expandToWordBoundaries(raw);
+  if (range.toString().trim() === "") return clear();
   const rects = pdfSelectionRects(range, pane.textLayer, pane.inner.getBoundingClientRect());
   if (rects.length === 0) return;
   pane.selection.replaceChildren();

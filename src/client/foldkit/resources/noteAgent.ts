@@ -239,6 +239,7 @@ export const acquireNoteAgent = (
     };
 
     const store = new NoteStore(groupId, author, isOwner, options.persistence);
+    yield* Effect.addFinalizer(() => store.release());
 
     const ingest = (changes: NoteChanges) =>
       store

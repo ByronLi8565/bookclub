@@ -13,6 +13,8 @@ export const StoredNotes = Schema.Struct({
   // Copies saved before the server sent revisions have none, and resync whole.
   cursor: Schema.optionalKey(Schema.NullOr(NoteCursor)),
   pendingOps: Schema.mutable(Schema.Array(NoteOp)),
+  // Copies saved before refused notes were kept have none.
+  failedOps: Schema.optionalKey(Schema.mutable(Schema.Array(NoteOp))),
   updatedAt: Schema.String,
 });
 export interface StoredNotes extends SchemaType<typeof StoredNotes> {}

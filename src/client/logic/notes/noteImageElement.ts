@@ -157,7 +157,8 @@ const defineNoteImageElement = (): CustomElementConstructor =>
         if (!this.#missing.isConnected) this.insertBefore(this.#missing, this.#caption);
       } else {
         this.#missing.remove();
-        if (this.#picture.src !== this.#src) this.#picture.src = this.#src;
+        // The property reads back resolved, so it never equals a relative URL.
+        if (this.#picture.getAttribute("src") !== this.#src) this.#picture.src = this.#src;
         if (!this.#picture.isConnected) this.insertBefore(this.#picture, this.#caption);
       }
 

@@ -4,6 +4,7 @@ import { makeNoteCache } from "../client/logic/notes/notesCache.ts";
 import { NoteStore } from "../client/logic/notes/noteStore.ts";
 import { emptyNoteState } from "../shared/notes/noteState.ts";
 import type { NoteOp } from "../shared/types/notes.ts";
+import { everything } from "./fixtures/notes.ts";
 
 const disk = new Map<string, unknown>();
 
@@ -48,6 +49,100 @@ describe("offline note cache", () => {
     const reopenedB = new NoteStore(groupId, bob, false, cache);
     await Effect.runPromise(reopenedB.hydrate());
     expect(reopenedB.pending().map((op) => op.opId)).toEqual(["Bob's draft"]);
+  });
+
+  const reply = (body: string, parent: string): NoteOp => ({
+    opId: body,
+    noteId: body,
+    kind: "reply",
+    sourceId: "source-1",
+    parent,
+    body,
+    createdAt: "2026-01-02T00:00:00.000Z",
+  });
+
+  const reopened = async (): Promise<NoteStore> => {
+    const store = new NoteStore(groupId, alice, false, cache);
+    await Effect.runPromise(store.hydrate());
+    return store;
+  };
+
+  const refuse = (store: NoteStore, ...opIds: string[]) =>
+    Effect.runPromise(
+      store.settle({
+        appliedOpIds: [],
+        rejectedOps: opIds.map((opId) => ({ opId, reason: "gone" as const })),
+      }),
+    );
+
+  const shown = (store: NoteStore): string[] => store.getView().notes.map((note) => note.body);
+
+  it("keeps a refused reply on screen, marked, across a reload", async () => {
+    const store = await reopened();
+    await Effect.runPromise(store.enqueue(reply("My answer", "deleted-parent")));
+    await refuse(store, "My answer");
+
+    for (const held of [store, await reopened()]) {
+      expect(shown(held)).toEqual(["My answer"]);
+      expect([...held.getView().failedNoteIds]).toEqual(["My answer"]);
+      expect(held.pending(), "it is not sent again").toEqual([]);
+    }
+  });
+
+  it("applies edits to a refused note on this device, and deletes it for good", async () => {
+    const store = await reopened();
+    await Effect.runPromise(store.enqueue(add("Refused")));
+    await Effect.runPromise(store.enqueue(add("Also refused")));
+    await refuse(store, "Refused", "Also refused");
+
+    const edited: NoteOp = {
+      opId: "edit",
+      noteId: "Refused",
+      kind: "edit",
+      body: "Reworded",
+      at: "2026-01-03T00:00:00.000Z",
+    };
+    await Effect.runPromise(store.enqueue(edited));
+    expect(store.pending()).toEqual([]);
+    expect(shown(await reopened())).toEqual(["Reworded", "Also refused"]);
+
+    await Effect.runPromise(
+      store.enqueue({ opId: "remove", noteId: "Refused", kind: "remove", at: edited.at }),
+    );
+    expect(store.pending()).toEqual([]);
+    for (const held of [store, await reopened()]) {
+      expect(shown(held)).toEqual(["Also refused"]);
+      expect([...held.getView().failedNoteIds]).toEqual(["Also refused"]);
+    }
+  });
+
+  it("does not bring back a refused note the reader had already deleted", async () => {
+    const removal: NoteOp = {
+      opId: "remove",
+      noteId: "Refused",
+      kind: "remove",
+      at: "2026-01-03T00:00:00.000Z",
+    };
+    const answered = await reopened();
+    await Effect.runPromise(answered.enqueue(add("Refused")));
+    await Effect.runPromise(answered.enqueue(removal));
+    await Effect.runPromise(
+      answered.settle({
+        appliedOpIds: ["remove"],
+        rejectedOps: [{ opId: "Refused", reason: "gone" }],
+      }),
+    );
+    expect(shown(answered)).toEqual([]);
+
+    const broadcastFirst = await reopened();
+    await Effect.runPromise(broadcastFirst.enqueue(add("Refused")));
+    await Effect.runPromise(broadcastFirst.enqueue(removal));
+    await Effect.runPromise(
+      broadcastFirst.ingestChanges({ ...everything(emptyNoteState()), appliedOpIds: ["remove"] }),
+    );
+    await refuse(broadcastFirst, "Refused");
+    expect(shown(broadcastFirst)).toEqual([]);
+    expect(broadcastFirst.pending()).toEqual([]);
   });
 
   it("recovers a legacy draft only for its owner and prefers that account's next save", async () => {

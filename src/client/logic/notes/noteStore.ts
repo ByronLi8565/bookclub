@@ -3,6 +3,7 @@ import type { ApplyOpsResult, Note, NoteAuthor, NoteOp } from "../../../shared/t
 import {
   applyOperations,
   emptyNoteState,
+  type ApplyContext,
   type NoteState,
 } from "../../../shared/notes/noteState.ts";
 import {
@@ -10,6 +11,7 @@ import {
   type NoteChanges,
   type NoteCursor,
 } from "../../../shared/notes/noteSync.ts";
+import { deletedNoteBody } from "./format.ts";
 import { loadNotes, saveNotes, type StoredNotes } from "./notesCache.ts";
 
 export interface NoteView {
@@ -28,7 +30,58 @@ interface Internal {
   /** Where `snapshot` stands in the server's history; null until it has one. */
   cursor: NoteCursor | null;
   pendingOps: NoteOp[];
+  /** What the server refused. A refused add or reply exists nowhere else, so it
+   *  and the later ops on it are kept until the reader deletes the note. */
   failedOps: NoteOp[];
+}
+
+type OpQueues = Pick<Internal, "pendingOps" | "failedOps">;
+
+const isRefusedNote = (failedOps: readonly NoteOp[], noteId: string): boolean =>
+  failedOps.some((op) => op.noteId === noteId && (op.kind === "add" || op.kind === "reply"));
+
+/** The server never held a refused note, so later ops on it are settled here. */
+const amendRefusedNote = (failedOps: NoteOp[], op: NoteOp): NoteOp[] =>
+  op.kind === "remove"
+    ? failedOps.filter((failed) => failed.noteId !== op.noteId)
+    : [...failedOps, op];
+
+/** Moves each pending op the server has answered out of the queue. */
+function settleOps(
+  { pendingOps, failedOps }: OpQueues,
+  applied: ReadonlySet<string>,
+  rejected: ReadonlySet<string>,
+): OpQueues {
+  let pending: NoteOp[] = [];
+  let failed = failedOps;
+  for (const op of pendingOps) {
+    if (isRefusedNote(failed, op.noteId)) {
+      failed = amendRefusedNote(failed, op);
+    } else if (rejected.has(op.opId)) {
+      failed = [...failed, op];
+    } else if (applied.has(op.opId)) {
+      failed = failed.filter((other) => other.noteId !== op.noteId);
+      // The broadcast of a removal can land before the refusal of the add it
+      // followed, and must not leave that add behind to come back.
+      if (op.kind === "remove") pending = pending.filter((other) => other.noteId !== op.noteId);
+    } else {
+      pending.push(op);
+    }
+  }
+  return { pendingOps: pending, failedOps: failed };
+}
+
+function withRefusedNotes(
+  snapshot: NoteState,
+  refusedOps: readonly NoteOp[],
+  context: ApplyContext,
+): NoteState {
+  return refusedOps.reduce((state, op) => {
+    const replayed = applyOperations(state, [op], context);
+    if (op.kind !== "reply" || replayed.rejectedOps.length === 0) return replayed.state;
+    // A reply is refused because its parent is gone; it shows without one.
+    return applyOperations(state, [{ ...op, kind: "add", highlights: [] }], context).state;
+  }, snapshot);
 }
 
 export interface NotePersistence {
@@ -84,24 +137,31 @@ export class NoteStore {
     const stored = yield* this.persistence
       .load(this.groupId, this.author.id)
       .pipe(Effect.orElseSucceed(() => null));
-    const diverged = this.state.hydrated || this.state.pendingOps.length > 0;
+    const diverged =
+      this.state.hydrated || this.state.pendingOps.length > 0 || this.state.failedOps.length > 0;
     let restored = 0;
     if (stored && stored.userId === this.author.id) {
       const snapshot = this.state.hydrated ? this.state.snapshot : stored.snapshot;
       const cursor = this.state.hydrated ? this.state.cursor : (stored.cursor ?? null);
       const applied = new Set(snapshot.appliedOpIds ?? []);
       const seen = new Set(this.state.pendingOps.map((op) => op.opId));
-      const cachedPending = stored.pendingOps.filter(
-        (op) => !seen.has(op.opId) && !applied.has(op.opId),
+      const cached = settleOps(
+        {
+          pendingOps: stored.pendingOps.filter((op) => !seen.has(op.opId)),
+          failedOps: stored.failedOps ?? [],
+        },
+        applied,
+        new Set(),
       );
-      restored = cachedPending.length;
+      restored = cached.pendingOps.length;
       this.state = {
         ...this.state,
         hydrated: true,
         loaded: true,
         snapshot,
         cursor,
-        pendingOps: [...this.state.pendingOps, ...cachedPending],
+        pendingOps: [...this.state.pendingOps, ...cached.pendingOps],
+        failedOps: [...cached.failedOps, ...this.state.failedOps],
       };
     } else {
       this.state = { ...this.state, hydrated: true, loaded: true };
@@ -119,13 +179,12 @@ export class NoteStore {
       const outcome = applyNoteChanges(this.state.snapshot, this.state.cursor, changes);
       if (outcome.kind !== "applied") return outcome.kind;
       const pendingBefore = this.state.pendingOps.length;
-      const applied = new Set(changes.appliedOpIds);
       this.state = {
         ...this.state,
         hydrated: true,
         snapshot: outcome.state,
         cursor: outcome.cursor,
-        pendingOps: this.state.pendingOps.filter((op) => !applied.has(op.opId)),
+        ...settleOps(this.state, new Set(changes.appliedOpIds), new Set()),
       };
       this.recompute();
       if (this.state.pendingOps.length === pendingBefore) this.persistSoon();
@@ -135,7 +194,10 @@ export class NoteStore {
   );
 
   enqueue = Effect.fn("NoteStore.enqueue")({ self: this }, function* (this: NoteStore, op: NoteOp) {
-    this.state = { ...this.state, pendingOps: [...this.state.pendingOps, op] };
+    const { pendingOps, failedOps } = this.state;
+    this.state = isRefusedNote(failedOps, op.noteId)
+      ? { ...this.state, failedOps: amendRefusedNote(failedOps, op) }
+      : { ...this.state, pendingOps: [...pendingOps, op] };
     this.recompute();
     yield* this.persist();
   });
@@ -143,31 +205,33 @@ export class NoteStore {
   settle = Effect.fn("NoteStore.settle")(
     { self: this },
     function* (this: NoteStore, result: ApplyOpsResult) {
-      const applied = new Set(result.appliedOpIds);
       const rejected = new Set(result.rejectedOps.map((rejection) => rejection.opId));
-      const failed = this.state.pendingOps.filter((op) => rejected.has(op.opId));
       this.state = {
         ...this.state,
-        pendingOps: this.state.pendingOps.filter(
-          (op) => !applied.has(op.opId) && !rejected.has(op.opId),
-        ),
-        failedOps: [...this.state.failedOps, ...failed],
+        ...settleOps(this.state, new Set(result.appliedOpIds), rejected),
       };
       this.recompute();
       yield* this.persist();
     },
   );
 
-  private saveQueued = false;
+  private queuedSave: ReturnType<typeof setTimeout> | null = null;
 
   private persistSoon(): void {
-    if (this.saveQueued) return;
-    this.saveQueued = true;
-    setTimeout(() => {
-      this.saveQueued = false;
+    this.queuedSave ??= setTimeout(() => {
+      this.queuedSave = null;
       Effect.runFork(this.persist());
     }, SERVER_COPY_SAVE_DELAY_MS);
   }
+
+  /** Saves what is still queued now: left to its timer, it could land on top of
+   *  the record of the store that replaces this one. */
+  release = Effect.fn("NoteStore.release")({ self: this }, function* (this: NoteStore) {
+    if (this.queuedSave === null) return;
+    clearTimeout(this.queuedSave);
+    this.queuedSave = null;
+    yield* this.persist();
+  });
 
   private readonly persist = Effect.fn("NoteStore.persist")(
     { self: this },
@@ -178,21 +242,31 @@ export class NoteStore {
         snapshot: this.state.snapshot,
         cursor: this.state.cursor,
         pendingOps: this.state.pendingOps,
+        failedOps: this.refusedOps(),
         updatedAt: new Date().toISOString(),
       };
       yield* this.persistence.save(this.groupId, record).pipe(Effect.ignore);
     },
   );
 
+  private refusedOps(): NoteOp[] {
+    const { failedOps } = this.state;
+    return failedOps.filter((op) => isRefusedNote(failedOps, op.noteId));
+  }
+
   private recompute(): void {
     const { snapshot, pendingOps, failedOps } = this.state;
-    const { state } = applyOperations(snapshot, pendingOps, {
-      author: this.author,
-      isOwner: this.isOwner,
-    });
+    const context = { author: this.author, isOwner: this.isOwner };
+    const { state } = applyOperations(
+      withRefusedNotes(snapshot, this.refusedOps(), context),
+      pendingOps,
+      context,
+    );
     this.view = {
       ready: this.state.hydrated,
-      notes: state.notes,
+      notes: state.notes.map((note) =>
+        note.deletedAt === null ? note : { ...note, body: deletedNoteBody(note.deletedAt) },
+      ),
       pendingNoteIds: new Set(pendingOps.map((op) => op.noteId)),
       failedNoteIds: new Set(failedOps.map((op) => op.noteId)),
     };

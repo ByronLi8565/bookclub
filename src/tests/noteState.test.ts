@@ -181,6 +181,7 @@ describe("removeNote", () => {
     // The original body must be redacted, not just flagged — assert the content
     // is gone rather than matching the tombstone's (editable) placeholder copy.
     expect(tomb.body, "the deleted note's original text is redacted").not.toContain("target");
+    expect(tomb.body, "the server's zone never reaches the reader").toBe("*This note was deleted*");
     expect(tomb.highlights).toEqual([]);
     expect(tomb.version).toBe(2);
   });
