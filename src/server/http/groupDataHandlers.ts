@@ -1,6 +1,6 @@
 import { Effect, type Stream } from "effect";
 import { HttpServerResponse, type Multipart } from "effect/unstable/http";
-import { uploadedFile } from "./uploads.ts";
+import { imageResponse, storedImageUpload, uploadedFile } from "./uploads.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, TooLarge } from "../../shared/http/errors.ts";
 import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
@@ -17,14 +17,7 @@ import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { currentSource, sourceById } from "../../shared/sources.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { storeSource } from "../services/sources.ts";
-import {
-  deleteImages,
-  getImage,
-  imageKey,
-  listImages,
-  putImage,
-  storeImage,
-} from "../services/images.ts";
+import { deleteImages, getImage, imageKey, listImages, putImage } from "../services/images.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import { groupCall, io, noteAgent } from "./io.ts";
 import { resolveGroupAgent } from "./groupLookup.ts";
@@ -104,16 +97,8 @@ export const uploadImage = Effect.fn("GroupData.uploadImage")(function* (
   groupRef: string,
   payload: Upload,
 ) {
-  const env = yield* CloudflareEnv;
   const { groupId, me } = yield* requireAction(groupRef, GroupAction.UploadNoteImage);
-  const upload = yield* uploadedFile(payload);
-  const stored = yield* io(() => storeImage(env, groupId, upload.bytes, upload.contentType, me.id));
-  if (!stored.ok) {
-    return yield* stored.reason === "too_large"
-      ? new TooLarge({ error: stored.reason })
-      : new BadRequest({ error: stored.reason });
-  }
-  return stored.image;
+  return yield* storedImageUpload(groupId, payload, me.id);
 });
 
 export const images = Effect.fn("GroupData.images")(function* (groupRef: string) {
@@ -160,12 +145,7 @@ export const image = Effect.fn("GroupData.image")(function* (groupRef: string, i
   const { groupId } = yield* requireAction(groupRef, GroupAction.ViewClub);
   const object = yield* io(() => getImage(env, groupId, imageId));
   if (!object) return yield* new NotFound({ error: "not_found" });
-  return HttpServerResponse.raw(object.body, {
-    headers: {
-      "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
-      "cache-control": "private, max-age=3600",
-    },
-  });
+  return imageResponse(object);
 });
 
 export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (groupRef: string) {

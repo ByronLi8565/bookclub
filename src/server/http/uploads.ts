@@ -1,7 +1,10 @@
 import { Effect, Option, Stream } from "effect";
-import { Multipart } from "effect/unstable/http";
-import { BadRequest } from "../../shared/http/errors.ts";
+import { HttpServerResponse, Multipart } from "effect/unstable/http";
+import { BadRequest, TooLarge } from "../../shared/http/errors.ts";
 import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
+import { storeImage } from "../services/images.ts";
+import { CloudflareEnv } from "./cloudflare.ts";
+import { io } from "./io.ts";
 
 export interface UploadedFile {
   readonly bytes: ArrayBuffer;
@@ -44,3 +47,30 @@ export const uploadedFile = (
       }),
     ),
   );
+
+/** Stores the uploaded image under `scope`, a Group's id or an account's avatar scope. */
+export const storedImageUpload = Effect.fn("storedImageUpload")(function* (
+  scope: string,
+  payload: Stream.Stream<Multipart.Part, Multipart.MultipartError>,
+  uploadedBy?: string,
+) {
+  const env = yield* CloudflareEnv;
+  const upload = yield* uploadedFile(payload);
+  const stored = yield* io(() =>
+    storeImage(env, scope, upload.bytes, upload.contentType, uploadedBy),
+  );
+  if (!stored.ok) {
+    return yield* stored.reason === "too_large"
+      ? new TooLarge({ error: stored.reason })
+      : new BadRequest({ error: stored.reason });
+  }
+  return stored.image;
+});
+
+export const imageResponse = (object: R2ObjectBody) =>
+  HttpServerResponse.raw(object.body, {
+    headers: {
+      "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
+      "cache-control": "private, max-age=3600",
+    },
+  });
