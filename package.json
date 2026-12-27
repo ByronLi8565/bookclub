@@ -27,6 +27,7 @@
     "@capacitor/filesystem": "^8.1.2",
     "@capacitor/ios": "^8.4.1",
     "@capacitor/preferences": "^8.0.1",
+    "@lexical/history": "^0.45.0",
     "@lexical/markdown": "^0.45.0",
     "@lexical/rich-text": "^0.45.0",
     "@simplewebauthn/browser": "^13.3.0",
