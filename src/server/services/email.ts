@@ -14,7 +14,6 @@ interface EmailEnv {
 }
 
 // Send an email when a provider is configured; otherwise log it (dev fallback).
-// `logLine` is what gets printed when no provider is bound.
 async function sendEmail(
   env: EmailEnv,
   message: { to: string; subject: string; text: string; html: string },

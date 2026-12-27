@@ -6,10 +6,8 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 export function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= (a.codePointAt(i) ?? 0) ^ (b.codePointAt(i) ?? 0);
-  return diff === 0;
+  const encoder = new TextEncoder();
+  return constantTimeEqualBytes(encoder.encode(a), encoder.encode(b));
 }
 
 export function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {

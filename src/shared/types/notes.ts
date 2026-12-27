@@ -1,9 +1,7 @@
 import * as Schema from "effect/Schema";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 export const NoteAuthor = Schema.Struct({ id: Schema.String, name: Schema.String });
-export interface NoteAuthor extends SchemaType<typeof NoteAuthor> {}
+export interface NoteAuthor extends Schema.Schema.Type<typeof NoteAuthor> {}
 
 // The one tag the app gives special meaning: a highlight is a note whose body
 // is just the quoted passage, surfaced with a "highlighted" verb instead of
@@ -21,7 +19,7 @@ export const PdfRect = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
 });
-export interface PdfRect extends SchemaType<typeof PdfRect> {}
+export interface PdfRect extends Schema.Schema.Type<typeof PdfRect> {}
 
 const EpubHighlightAnchor = Schema.Struct({ kind: Schema.tag("epub-cfi"), value: Schema.String });
 const PdfHighlightAnchor = Schema.Struct({
@@ -40,7 +38,7 @@ export const QuoteSelector = Schema.Struct({
   prefix: Schema.String,
   suffix: Schema.String,
 });
-export interface QuoteSelector extends SchemaType<typeof QuoteSelector> {}
+export interface QuoteSelector extends Schema.Schema.Type<typeof QuoteSelector> {}
 
 export const Highlight = Schema.Struct({
   id: Schema.String,
@@ -49,7 +47,7 @@ export const Highlight = Schema.Struct({
   quote: QuoteSelector,
   createdAt: Schema.String,
 });
-export interface Highlight extends SchemaType<typeof Highlight> {}
+export interface Highlight extends Schema.Schema.Type<typeof Highlight> {}
 
 export const Note = Schema.Struct({
   id: Schema.String,
@@ -67,7 +65,7 @@ export const Note = Schema.Struct({
   // existed (and the DO snapshots holding them) keep deserializing untouched.
   tags: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 });
-export interface Note extends SchemaType<typeof Note> {}
+export interface Note extends Schema.Schema.Type<typeof Note> {}
 
 export function epubAnchor(value: string): HighlightAnchor {
   return { kind: "epub-cfi", value };
@@ -130,10 +128,7 @@ export const NoteRejectionReason = { Forbidden: "forbidden", Gone: "gone" } as c
 
 export type NoteRejectionReason = (typeof NoteRejectionReason)[keyof typeof NoteRejectionReason];
 
-const NoteRejectionReasonSchema = Schema.Union([
-  Schema.Literal(NoteRejectionReason.Forbidden),
-  Schema.Literal(NoteRejectionReason.Gone),
-]);
+const NoteRejectionReasonSchema = Schema.Literals(Object.values(NoteRejectionReason));
 
 export const RejectedOp = Schema.Struct({
   opId: Schema.String,
@@ -141,10 +136,10 @@ export const RejectedOp = Schema.Struct({
   // silently dropped, so authored content never disappears without explanation.
   reason: NoteRejectionReasonSchema,
 });
-export interface RejectedOp extends SchemaType<typeof RejectedOp> {}
+export interface RejectedOp extends Schema.Schema.Type<typeof RejectedOp> {}
 
 export const ApplyOpsResult = Schema.Struct({
   appliedOpIds: Schema.mutable(Schema.Array(Schema.String)),
   rejectedOps: Schema.mutable(Schema.Array(RejectedOp)),
 });
-export interface ApplyOpsResult extends SchemaType<typeof ApplyOpsResult> {}
+export interface ApplyOpsResult extends Schema.Schema.Type<typeof ApplyOpsResult> {}

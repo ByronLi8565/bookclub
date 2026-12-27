@@ -13,10 +13,8 @@ import { GroupFailureReason } from "../../shared/types/groups.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { avatarScope, getImage, storeImage } from "../services/images.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
-import { authAgent, groupAgent, io } from "./io.ts";
+import { groupAgent, io, myAccount } from "./io.ts";
 import { uploadedFile } from "./uploads.ts";
-
-const myAccount = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
 
 /** The kind of a book the caller can read, so a stored position cannot describe another format. */
 const sourceKind = Effect.fn("sourceKind")(function* (groupId: string, sourceId: string) {

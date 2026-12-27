@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { HttpApiSchema } from "effect/unstable/httpapi";
-import { ApiErrorReasonSchema, ApiErrorSchema } from "../types/errors.ts";
+import { ApiErrorSchema } from "../types/errors.ts";
 
-const fields = { error: ApiErrorSchema, reason: Schema.optionalKey(ApiErrorReasonSchema) };
+const fields = { error: ApiErrorSchema, reason: Schema.optionalKey(Schema.String) };
 
 export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", fields) {}
 export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()(

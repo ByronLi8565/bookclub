@@ -1,7 +1,5 @@
 /**
- * The registry's Durable Object name, on its own so that reaching for it costs
- * nothing. `GroupRegistry.ts` pulls in the `agents` runtime, whose
- * `cloudflare:`-scheme imports do not resolve outside a Worker — importing that
- * module just to read a string is what forced `backup.ts` to load it lazily.
+ * The registry's Durable Object name, apart from `GroupRegistry.ts` because the
+ * HTTP layer reads it and that module's `agents` runtime does not load outside a Worker.
  */
 export const REGISTRY_ID = "global";

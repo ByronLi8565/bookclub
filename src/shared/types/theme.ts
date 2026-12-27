@@ -1,8 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 export const ThemeId = Schema.Union([
   Schema.Literal("default"),
   Schema.Literal("dark"),
@@ -41,7 +39,7 @@ export const ThemeTokens = Schema.Struct({
   success: Schema.String,
   warning: Schema.String,
 });
-export interface ThemeTokens extends SchemaType<typeof ThemeTokens> {}
+export interface ThemeTokens extends Schema.Schema.Type<typeof ThemeTokens> {}
 
 type BuiltinThemeId = Exclude<ThemeId, "custom">;
 
@@ -117,13 +115,11 @@ export const THEME_LABELS = {
   custom: "Custom",
 } satisfies Record<ThemeId, string>;
 
-export const DEFAULT_THEME_TOKENS: ThemeTokens = THEME_PRESETS.default;
-
 export const Appearance = Schema.Struct({
   themeId: ThemeId,
   customColors: Schema.optionalKey(ThemeTokens),
 });
-export interface Appearance extends SchemaType<typeof Appearance> {}
+export interface Appearance extends Schema.Schema.Type<typeof Appearance> {}
 
 export const DEFAULT_APPEARANCE: Appearance = { themeId: "default" };
 
@@ -131,7 +127,7 @@ export const DEFAULT_APPEARANCE: Appearance = { themeId: "default" };
  *  once they've saved a custom config. */
 export const resolveThemeTokens = (appearance: Appearance): ThemeTokens =>
   appearance.themeId === "custom"
-    ? (appearance.customColors ?? DEFAULT_THEME_TOKENS)
+    ? (appearance.customColors ?? THEME_PRESETS.default)
     : THEME_PRESETS[appearance.themeId];
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u;
@@ -153,10 +149,7 @@ export interface ThemeConfigParseResult {
  * everything else they typed take effect, with the previous value held for
  * whatever line is still wrong.
  */
-export const parseThemeConfig = (
-  text: string,
-  fallback: ThemeTokens = DEFAULT_THEME_TOKENS,
-): ThemeConfigParseResult => {
+export const parseThemeConfig = (text: string, fallback: ThemeTokens): ThemeConfigParseResult => {
   const overrides: Partial<Record<ThemeTokenKey, string>> = {};
   const errors: string[] = [];
   for (const rawLine of text.split("\n")) {

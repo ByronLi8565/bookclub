@@ -1,18 +1,10 @@
 import * as Schema from "effect/Schema";
 import { SourceReadingPosition } from "./readingPositions.ts";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 export const BookmarkColor = Schema.Literals(["red", "blue", "orange", "purple", "green"]);
 export type BookmarkColor = typeof BookmarkColor.Type;
 
-export const BOOKMARK_COLORS: readonly BookmarkColor[] = [
-  "red",
-  "blue",
-  "orange",
-  "purple",
-  "green",
-];
+export const BOOKMARK_COLORS = BookmarkColor.literals;
 
 export const StoredBookmark = Schema.Struct({
   groupId: Schema.String,
@@ -22,7 +14,7 @@ export const StoredBookmark = Schema.Struct({
   updatedAt: Schema.String,
   deletedAt: Schema.NullOr(Schema.String),
 });
-export interface StoredBookmark extends SchemaType<typeof StoredBookmark> {}
+export interface StoredBookmark extends Schema.Schema.Type<typeof StoredBookmark> {}
 
 export const sameBookmark = Schema.toEquivalence(StoredBookmark);
 

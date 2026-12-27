@@ -10,7 +10,7 @@ import type { GroupAgent } from "../state/GroupAgent.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import * as GroupData from "./groupDataHandlers.ts";
 import { ensurePublicUrl, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
-import { authAgent, groupAgent, groupCall, io } from "./io.ts";
+import { groupAgent, groupCall, io, myAccount } from "./io.ts";
 
 const ulid = monotonicFactory();
 
@@ -41,8 +41,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
   handlers
     .handle("list", () =>
       Effect.gen(function* () {
-        const me = yield* CurrentIdentity;
-        const auth = yield* authAgent(me.email);
+        const auth = yield* myAccount;
         const ids = yield* io(() => auth.getGroupIds());
         const entries = yield* Effect.forEach(
           ids,
@@ -134,12 +133,9 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
       }),
     )
     .handle("deleteBook", ({ params }) =>
-      Effect.gen(function* () {
-        const me = yield* CurrentIdentity;
-        const group = yield* resolveGroupAgent(params.groupRef);
-        const result = yield* groupCall(() => group.deleteSource(me.id, params.sourceId));
-        return { group: result.summary };
-      }),
+      changeGroup(params.groupRef, (group, callerId) =>
+        group.deleteSource(callerId, params.sourceId),
+      ),
     )
     .handle("updateBookMetadata", ({ params, payload }) =>
       changeGroup(params.groupRef, (group, callerId) =>

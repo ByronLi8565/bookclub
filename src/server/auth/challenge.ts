@@ -8,7 +8,7 @@ import { signToken, verifyToken } from "./signedToken.ts";
 // scoped to the email that requested it so the verify step can't be replayed
 // against a different account. The signature cannot be revoked, so the account
 // records each challenge it accepts and refuses a second use within the TTL.
-const CHALLENGE_COOKIE = "bc_pk_challenge";
+export const CHALLENGE_COOKIE = "bc_pk_challenge";
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 const ChallengePayloadSchema = Schema.Struct({

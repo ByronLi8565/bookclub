@@ -104,6 +104,7 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     if (this.state.groupId !== "") return { ok: false, reason: GroupFailureReason.Exists };
     const now = new Date().toISOString();
     this.setState({
+      ...this.initialState,
       groupId: this.name,
       name: slugForGroup(displayName),
       publicId,
@@ -112,11 +113,6 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
       members: {
         [owner.id]: { role: GroupRole.Owner, name: owner.name, email: owner.email, joinedAt: now },
       },
-      sources: [],
-      sourceMeta: {},
-      invites: {},
-      openInvite: "",
-      bookTitles: {},
       createdAt: now,
     });
     await this.indexMember(owner);
@@ -228,20 +224,15 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     };
   }
 
-  async setMemberProfile(
-    userId: string,
-    name: string,
-    avatarImageId?: string,
-  ): Promise<RosterEntry | null> {
+  async setMemberProfile(userId: string, name: string, avatarImageId?: string): Promise<void> {
     const member = this.state.members[userId];
-    if (!member) return null;
+    if (!member) return;
     const { avatarImageId: _oldAvatar, ...base } = member;
     const next = avatarImageId ? { ...base, name, avatarImageId } : { ...base, name };
     if (next.name !== member.name || avatarImageId !== member.avatarImageId) {
       this.setState({ ...this.state, members: { ...this.state.members, [userId]: next } });
       await this.projectMember(userId);
     }
-    return rosterEntry(userId, next);
   }
 
   renameGroup(callerId: string, title: string): GroupResult<{ summary: GroupSummary }> {

@@ -20,11 +20,7 @@ export function sourceById(group: GroupSummary, id: string): SourceSummary | nul
   return group.sources.includes(id) ? summaryFor(group, id) : null;
 }
 
-export function currentSourceId(group: GroupSummary): string | null {
-  return group.sources[0] ?? null;
-}
-
 export function currentSource(group: GroupSummary): SourceSummary | null {
-  const id = currentSourceId(group);
+  const id = group.sources[0];
   return id ? summaryFor(group, id) : null;
 }

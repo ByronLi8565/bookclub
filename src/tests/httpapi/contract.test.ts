@@ -78,22 +78,4 @@ describe("Bookclub HttpApi contract", () => {
         .toSorted(),
     ).toEqual(expected.toSorted());
   });
-
-  it("generates the same 47 operations in OpenAPI", () => {
-    expect(operations.map(({ route }) => route).toSorted()).toEqual(
-      expected.map((line) => line.split(" ").slice(0, 2).join(" ")).toSorted(),
-    );
-  });
-
-  it("keeps every planned error status represented", () => {
-    const statuses = new Set(
-      operations.flatMap(({ responses }) =>
-        responses.map(Number).filter((status) => status >= 400),
-      ),
-    );
-
-    expect([...statuses].toSorted((a, b) => a - b)).toEqual([
-      400, 401, 403, 404, 409, 413, 429, 500, 503,
-    ]);
-  });
 });

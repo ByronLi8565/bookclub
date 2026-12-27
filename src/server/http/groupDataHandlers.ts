@@ -6,12 +6,12 @@ import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
   BOOKCLUB_ARCHIVE_EXTENSION,
   BookclubArchiveError,
-  MAX_BOOKCLUB_ARCHIVE_BYTES,
   MAX_BOOKCLUB_ARCHIVE_ENTRIES,
   type BookclubArchiveImage,
   createBookclubArchive,
   decodeBookclubArchive,
 } from "../../shared/backups/bookclubArchive.ts";
+import { MAX_ARCHIVE_UPLOAD_BYTES } from "../../shared/http/uploads.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { currentSource, sourceById } from "../../shared/sources.ts";
@@ -185,7 +185,7 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (group
     if (!object) continue;
     imageBytes += object.size;
     if (
-      imageBytes > MAX_BOOKCLUB_ARCHIVE_BYTES ||
+      imageBytes > MAX_ARCHIVE_UPLOAD_BYTES ||
       state.notes.length + archived.length + 2 > MAX_BOOKCLUB_ARCHIVE_ENTRIES
     ) {
       return yield* tooLarge;

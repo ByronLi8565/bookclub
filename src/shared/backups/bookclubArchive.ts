@@ -3,14 +3,12 @@ import { strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { decode } from "../schema.ts";
 import { noteImageIds } from "../notes/images.ts";
 import { sha256Hex } from "../crypto.ts";
-import { Highlight, Note, type Note as NoteType } from "../types/notes.ts";
+import { MAX_ARCHIVE_UPLOAD_BYTES } from "../http/uploads.ts";
+import { Note, type Note as NoteType } from "../types/notes.ts";
 import { SourceMeta } from "../types/groups.ts";
-
-type SchemaType<S extends Schema.Top> = S["Type"];
 
 export const BOOKCLUB_ARCHIVE_CONTENT_TYPE = "application/vnd.bookclub.backup+zip";
 export const BOOKCLUB_ARCHIVE_EXTENSION = ".bookclub";
-export const MAX_BOOKCLUB_ARCHIVE_BYTES = 100 * 1024 * 1024;
 const MAX_EXPANDED_ARCHIVE_BYTES = 250 * 1024 * 1024;
 export const MAX_BOOKCLUB_ARCHIVE_ENTRIES = 10_000;
 const IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -30,14 +28,14 @@ export const BookclubArchiveClub = Schema.Struct({
   name: Schema.String,
   publicId: Schema.String,
 });
-export interface BookclubArchiveClub extends SchemaType<typeof BookclubArchiveClub> {}
+export interface BookclubArchiveClub extends Schema.Schema.Type<typeof BookclubArchiveClub> {}
 
 export const BookclubArchiveBook = Schema.Struct({
   sourceId: Schema.String,
   title: Schema.NullOr(Schema.String),
   meta: SourceMeta,
 });
-export interface BookclubArchiveBook extends SchemaType<typeof BookclubArchiveBook> {}
+export interface BookclubArchiveBook extends Schema.Schema.Type<typeof BookclubArchiveBook> {}
 
 export interface BookclubArchiveImage {
   id: string;
@@ -46,11 +44,7 @@ export interface BookclubArchiveImage {
   bytes: Uint8Array;
 }
 
-interface ManifestNote extends Omit<NoteType, "body"> {
-  file: string;
-}
-
-interface ManifestImage extends SchemaType<typeof ManifestImage> {}
+interface ManifestImage extends Schema.Schema.Type<typeof ManifestImage> {}
 
 export interface BookclubArchiveData {
   manifest: BookclubArchiveManifest;
@@ -75,20 +69,8 @@ export type DecodeBookclubArchiveResult =
   | { ok: true; value: BookclubArchiveData }
   | { ok: false; error: BookclubArchiveError };
 
-const ManifestNote = Schema.Struct({
-  id: Note.fields.id,
-  seq: Note.fields.seq,
-  sourceId: Note.fields.sourceId,
-  author: Note.fields.author,
-  parent: Note.fields.parent,
-  file: Schema.String,
-  highlights: Schema.mutable(Schema.Array(Highlight)),
-  createdAt: Note.fields.createdAt,
-  editedAt: Note.fields.editedAt,
-  deletedAt: Note.fields.deletedAt,
-  version: Note.fields.version,
-  tags: Note.fields.tags,
-});
+const { body: _body, ...noteFields } = Note.fields;
+const ManifestNote = Schema.Struct({ ...noteFields, file: Schema.String });
 const ManifestImage = Schema.Struct({
   id: Schema.String,
   file: Schema.String,
@@ -107,7 +89,7 @@ export const BookclubArchiveManifest = Schema.Struct({
   notes: Schema.mutable(Schema.Array(ManifestNote)),
   images: Schema.mutable(Schema.Array(ManifestImage)),
 });
-export interface BookclubArchiveManifest extends SchemaType<typeof BookclubArchiveManifest> {}
+export type BookclubArchiveManifest = typeof BookclubArchiveManifest.Type;
 
 function imageExtension(contentType: string): string {
   if (contentType === "image/jpeg") return "jpg";
@@ -140,10 +122,10 @@ export async function createBookclubArchive(
 
   // Images are stored without compression and count towards both size limits.
   let expandedSize = input.images.reduce((size, image) => size + image.bytes.byteLength, 0);
-  if (expandedSize > MAX_BOOKCLUB_ARCHIVE_BYTES) return tooLarge;
+  if (expandedSize > MAX_ARCHIVE_UPLOAD_BYTES) return tooLarge;
 
   const entries: Zippable = {};
-  const notes: ManifestNote[] = [];
+  const notes: BookclubArchiveManifest["notes"] = [];
   for (const note of input.notes.toSorted((a, b) => a.seq - b.seq)) {
     const file = notePath(note);
     const { body, ...metadata } = note;
@@ -183,7 +165,7 @@ export async function createBookclubArchive(
   if (expandedSize + manifestBytes.byteLength > MAX_EXPANDED_ARCHIVE_BYTES) return tooLarge;
   entries["manifest.json"] = manifestBytes;
   const bytes = zipSync(entries, { level: 6 });
-  return bytes.byteLength > MAX_BOOKCLUB_ARCHIVE_BYTES ? tooLarge : { ok: true, value: bytes };
+  return bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES ? tooLarge : { ok: true, value: bytes };
 }
 
 function invalid(error: BookclubArchiveError): DecodeBookclubArchiveResult {
@@ -193,7 +175,7 @@ function invalid(error: BookclubArchiveError): DecodeBookclubArchiveResult {
 export async function decodeBookclubArchive(
   bytes: Uint8Array,
 ): Promise<DecodeBookclubArchiveResult> {
-  if (bytes.byteLength > MAX_BOOKCLUB_ARCHIVE_BYTES) return invalid(BookclubArchiveError.TooLarge);
+  if (bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES) return invalid(BookclubArchiveError.TooLarge);
 
   let limitError: BookclubArchiveError | null = null;
   let entryCount = 0;
@@ -240,9 +222,8 @@ export async function decodeBookclubArchive(
   ) {
     return invalid(BookclubArchiveError.UnsupportedVersion);
   }
-  const decoded = decode(BookclubArchiveManifest, rawManifest);
-  if (!decoded) return invalid(BookclubArchiveError.InvalidArchive);
-  const manifest = decoded;
+  const manifest = decode(BookclubArchiveManifest, rawManifest);
+  if (!manifest) return invalid(BookclubArchiveError.InvalidArchive);
   const manifestSourceIds = manifest.books.map((book) => book.sourceId);
   if (
     !manifest.club.id ||
@@ -269,7 +250,6 @@ export async function decodeBookclubArchive(
   const notes: Note[] = [];
   for (const metadata of manifest.notes) {
     if (
-      !safeArchivePath(metadata.file) ||
       metadata.file !== notePath({ ...metadata, body: "" }) ||
       files.has(metadata.file) ||
       noteIds.has(metadata.id) ||
@@ -309,7 +289,6 @@ export async function decodeBookclubArchive(
   const images: BookclubArchiveImage[] = [];
   for (const metadata of manifest.images) {
     if (
-      !safeArchivePath(metadata.file) ||
       metadata.file !== `images/${metadata.id}.${imageExtension(metadata.contentType)}` ||
       files.has(metadata.file) ||
       imageIds.has(metadata.id) ||

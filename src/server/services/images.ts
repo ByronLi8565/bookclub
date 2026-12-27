@@ -103,10 +103,10 @@ export async function listImages(env: Env, groupId: string): Promise<GroupImageO
 }
 
 export async function deleteImagesForScope(env: Env, scope: string): Promise<void> {
-  let cursor: string | undefined;
-  do {
-    const page = await env.IMAGES.list({ prefix: `${scope}/`, cursor });
-    if (page.objects.length > 0) await env.IMAGES.delete(page.objects.map((object) => object.key));
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  const images = await listImages(env, scope);
+  await deleteImages(
+    env,
+    scope,
+    images.map((image) => image.id),
+  );
 }

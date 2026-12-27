@@ -6,13 +6,10 @@ export type SourceKind = typeof SourceKind.Type;
 export const EPUB_CONTENT_TYPE = "application/epub+zip";
 const PDF_CONTENT_TYPE = "application/pdf";
 
-export interface SourceRef {
+export interface SourceSummary {
   id: string;
   kind: SourceKind;
   contentType: string;
-}
-
-export interface SourceSummary extends SourceRef {
   title: string | null;
   size: number;
 }
@@ -29,10 +26,6 @@ export function sourceKindFor(contentType: string | null, filename?: string): So
 
 export function contentTypeFor(kind: SourceKind): string {
   return kind === "epub" ? EPUB_CONTENT_TYPE : PDF_CONTENT_TYPE;
-}
-
-export function extensionFor(kind: SourceKind): string {
-  return kind === "epub" ? "epub" : "pdf";
 }
 
 export function sniffSourceKind(bytes: ArrayBuffer): SourceKind | null {

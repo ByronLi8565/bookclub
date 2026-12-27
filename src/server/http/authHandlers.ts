@@ -9,17 +9,16 @@ import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
 import { BadRequest, Forbidden, NotFound, RateLimited } from "../../shared/http/errors.ts";
-import { challengeCookie, readChallenge } from "../auth/challenge.ts";
+import { CHALLENGE_COOKIE, challengeCookie, readChallenge } from "../auth/challenge.ts";
 import { clearedCookie, publicUser, sessionCredentials } from "../auth/cookies.ts";
 import { RP_NAME, rpConfig, toStoredCredential, toWebAuthnCredential } from "../auth/webauthn.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import type { AuthFailureReason } from "../state/AuthAgent.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
-import { authAgent, io } from "./io.ts";
+import { authAgent, io, myAccount } from "./io.ts";
 
 const encoder = new TextEncoder();
 const rawJson = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
-const myAccount = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
 const relyingParty = Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
   rpConfig(request.originalUrl),
 );
@@ -140,11 +139,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
             requireUserVerification: false,
           }),
         ).pipe(Effect.option);
-        if (
-          verification._tag === "None" ||
-          !verification.value.verified ||
-          !verification.value.registrationInfo
-        )
+        if (verification._tag === "None" || !verification.value.verified)
           return rawJson({ error: "verification_failed" }, 400);
         yield* io(() =>
           auth.addCredential(
@@ -216,7 +211,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         if (!user) return rawJson({ error: "no_user" }, 400);
         const { cookie, token } = yield* io(() => sessionCredentials(env, user));
         return rawJson({ user: publicUser(user), token }).pipe(
-          HttpServerResponse.setCookieUnsafe("bc_pk_challenge", "", {
+          HttpServerResponse.setCookieUnsafe(CHALLENGE_COOKIE, "", {
             httpOnly: true,
             secure: true,
             sameSite: "lax",

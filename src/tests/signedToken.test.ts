@@ -15,7 +15,7 @@ const BAD_SESSION =
 const BAD_CHALLENGE =
   "eyJlbWFpbCI6MSwiY2hhbGxlbmdlIjoiY2hhbC0xMjMiLCJleHAiOjE3MDAwMDAzMDAwMDB9.Alf5G091-sPpgtXDBmU2nJgqJCEqGAslyCoC33vRIcc";
 
-const requestWith = (token: string) => `bc_pk_challenge=${token}`;
+const requestWith = (token: string) => `other=1; bc_pk_challenge=${token}`;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -58,6 +58,9 @@ describe("signed token compatibility", () => {
       expect(await readChallenge(requestWith(token), SECRET)).toBeNull();
     }
     expect(await verifySession(SESSION, "other-secret")).toBeNull();
+    expect(await readChallenge(requestWith(CHALLENGE), "other-secret")).toBeNull();
+    expect(await readChallenge(undefined, SECRET)).toBeNull();
+    expect(await readChallenge("bc_session=abc", SECRET)).toBeNull();
   });
 
   it("propagates key import failures through both public verification paths", async () => {

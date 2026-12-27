@@ -2,7 +2,8 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../server/env.ts";
 import { mintSessionToken } from "../../server/auth/cookies.ts";
 import { bookclubHttpFallback } from "../../server/http/live.ts";
-import { DEFAULT_USER_PREFS } from "../../shared/types/userPrefs.ts";
+import type { StoredReadingPosition } from "../../shared/types/readingPositions.ts";
+import { DEFAULT_USER_PREFS, type UserPrefs } from "../../shared/types/userPrefs.ts";
 
 // The `agents` SDK resolves Durable Object stubs through a module-level
 // `getAgentByName` that every server handler imports directly, so there is no
@@ -12,15 +13,18 @@ import { DEFAULT_USER_PREFS } from "../../shared/types/userPrefs.ts";
 const agents = vi.hoisted(() => new Map<string, object>());
 // oxlint-disable-next-line anti-slop/no-module-mocking
 vi.mock("agents", () => ({
-  // `async` is load-bearing here, not stylistic: account handlers' `attempt`
-  // trusts its callback to already return a Promise rather than wrapping it,
-  // so a synchronous stub would throw at runtime even though nothing awaits.
-  // oxlint-disable-next-line require-await
-  getAgentByName: async (_namespace: DurableObjectNamespace, name: string) => agents.get(name),
+  getAgentByName: (_namespace: DurableObjectNamespace, name: string) => agents.get(name),
 }));
 
 const env = (secret: string): Env =>
   Object.assign(Object.create(null), { SESSION_HMAC_SECRET: secret });
+const user = {
+  id: "user-1",
+  email: "reader@example.com",
+  displayName: "Reader",
+  groupIds: [],
+  createdAt: "2026-08-15T00:00:00.000Z",
+};
 const API_PREFIXES = ["/auth", "/me", "/users", "/groups", "/admin"] as const;
 
 afterAll(bookclubHttpFallback.dispose);
@@ -28,13 +32,7 @@ afterAll(bookclubHttpFallback.dispose);
 describe("Bookclub Worker HttpApi seam", () => {
   it("does not authenticate structured HTTP with a query token", async () => {
     const bindings = env("query-token-secret");
-    const token = await mintSessionToken(bindings, {
-      id: "user-1",
-      email: "reader@example.com",
-      displayName: "Reader",
-      groupIds: [],
-      createdAt: "2026-08-15T00:00:00.000Z",
-    });
+    const token = await mintSessionToken(bindings, user);
 
     agents.set("reader@example.com", { getPrefs: () => DEFAULT_USER_PREFS });
     const byQuery = await bookclubHttpFallback.handler(
@@ -74,13 +72,7 @@ describe("Bookclub Worker HttpApi seam", () => {
 
   it("answers a malformed field with the code its endpoint documents", async () => {
     const bindings = env("field-secret");
-    const token = await mintSessionToken(bindings, {
-      id: "user-1",
-      email: "reader@example.com",
-      displayName: "Reader",
-      groupIds: [],
-      createdAt: "2026-08-15T00:00:00.000Z",
-    });
+    const token = await mintSessionToken(bindings, user);
     const response = await bookclubHttpFallback.handler(
       new Request("https://bookclub.test/me/password", {
         method: "PUT",
@@ -95,13 +87,6 @@ describe("Bookclub Worker HttpApi seam", () => {
 
   it("serves typed preferences and reading positions through the Worker adapter", async () => {
     const bindings = env("account-secret");
-    const user = {
-      id: "user-1",
-      email: "reader@example.com",
-      displayName: "Reader",
-      groupIds: [],
-      createdAt: "2026-08-15T00:00:00.000Z",
-    };
     const position = {
       kind: "epub" as const,
       cfi: "epubcfi(/6/2)",
@@ -110,22 +95,13 @@ describe("Bookclub Worker HttpApi seam", () => {
       sourceId: "source-1",
       updatedAt: "2026-08-15T00:00:00.000Z",
     };
-    // Every stub method below is `async` for the same load-bearing reason as
-    // `getAgentByName` above — see its comment.
     agents.set(user.email, {
-      // oxlint-disable-next-line require-await
-      getPrefs: async () => DEFAULT_USER_PREFS,
-      // oxlint-disable-next-line require-await
-      setPrefs: async () => DEFAULT_USER_PREFS,
-      // oxlint-disable-next-line require-await
-      getReadingPosition: async () => position,
-      // oxlint-disable-next-line require-await
-      setReadingPosition: async () => position,
+      getPrefs: () => DEFAULT_USER_PREFS,
+      setPrefs: (prefs: UserPrefs) => prefs,
+      getReadingPosition: () => position,
+      setReadingPosition: (next: StoredReadingPosition) => next,
     });
-    agents.set("group-1", {
-      // oxlint-disable-next-line require-await
-      memberSourceKind: async () => ({ ok: true, kind: "epub" }),
-    });
+    agents.set("group-1", { memberSourceKind: () => ({ ok: true, kind: "epub" }) });
     const token = await mintSessionToken(bindings, user);
     const request = (path: string, init?: RequestInit) =>
       bookclubHttpFallback.handler(
@@ -136,26 +112,48 @@ describe("Bookclub Worker HttpApi seam", () => {
         bindings,
       );
 
+    const changedPrefs: UserPrefs = {
+      ...DEFAULT_USER_PREFS,
+      reader: { ...DEFAULT_USER_PREFS.reader, smartArrows: "off" },
+    };
+    const movedPosition = { ...position, percentage: 0.5 };
+
     const getPrefs = await request("/me/prefs");
     const setPrefs = await request("/me/prefs", {
       method: "PUT",
-      body: JSON.stringify({ prefs: DEFAULT_USER_PREFS }),
+      body: JSON.stringify({ prefs: changedPrefs }),
     });
     const getPosition = await request(
       `/me/reading-position?groupId=${position.groupId}&sourceId=${position.sourceId}`,
     );
     const setPosition = await request("/me/reading-position", {
       method: "PUT",
-      body: JSON.stringify({ groupId: position.groupId, sourceId: position.sourceId, position }),
+      body: JSON.stringify({
+        groupId: position.groupId,
+        sourceId: position.sourceId,
+        position: movedPosition,
+      }),
     });
 
     expect([getPrefs.status, setPrefs.status, getPosition.status, setPosition.status]).toEqual([
       200, 200, 200, 200,
     ]);
     await expect(getPrefs.json()).resolves.toEqual({ prefs: DEFAULT_USER_PREFS });
-    await expect(setPrefs.json()).resolves.toEqual({ prefs: DEFAULT_USER_PREFS });
+    await expect(setPrefs.json()).resolves.toEqual({ prefs: changedPrefs });
     await expect(getPosition.json()).resolves.toEqual({ position });
-    await expect(setPosition.json()).resolves.toEqual({ position });
+    await expect(setPosition.json()).resolves.toEqual({ position: movedPosition });
+  });
+
+  it("lets the native app's origin through its preflight", async () => {
+    const response = await bookclubHttpFallback.handler(
+      new Request("https://bookclub.test/me/prefs", {
+        method: "OPTIONS",
+        headers: { origin: "capacitor://localhost", "access-control-request-method": "GET" },
+      }),
+      env("preflight-secret"),
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe("capacitor://localhost");
   });
 
   it("authenticates before decoding protected account input", async () => {

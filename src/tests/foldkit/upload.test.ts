@@ -47,7 +47,7 @@ const unreadable: InspectedBook = {
   health: {
     status: "error",
     capabilities: null,
-    issues: [{ code: "no_text_layer", message: "This PDF has no text layer.", page: null }],
+    issues: [{ code: "no_text_layer", message: "This PDF has no text layer." }],
   },
 };
 

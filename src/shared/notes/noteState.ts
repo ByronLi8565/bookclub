@@ -12,8 +12,6 @@ import { NoteRejectionReason } from "../types/notes.ts";
 import { extractReferences } from "../references.ts";
 import { isReservedTag, normalizeTags } from "./tags.ts";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 export const NoteState = Schema.Struct({
   notes: Schema.mutable(Schema.Array(Note)),
   nextSeq: Schema.Number,
@@ -27,7 +25,7 @@ export const NoteState = Schema.Struct({
   // bound can never cause data loss or duplication.
   appliedOpIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 });
-export interface NoteState extends SchemaType<typeof NoteState> {}
+export interface NoteState extends Schema.Schema.Type<typeof NoteState> {}
 
 export interface NoteStamp {
   id(): string;
@@ -322,15 +320,6 @@ function applyOp(state: NoteState, op: NoteOp, ctx: ApplyContext): OpOutcome {
   }
 }
 
-function rememberOp(state: NoteState, opId: string): NoteState {
-  const ring = state.appliedOpIds ?? [];
-  const next = ring.includes(opId) ? ring : [...ring, opId];
-  return {
-    ...state,
-    appliedOpIds: next.length > APPLIED_OP_RING ? next.slice(next.length - APPLIED_OP_RING) : next,
-  };
-}
-
 // Fold a batch of ops into state in order, idempotently. Returns the new state
 // plus the per-op disposition. Ops already present in the applied-op ring, or
 // that resolve to a safe no-op, are reported as applied so the client prunes
@@ -341,8 +330,8 @@ export function applyOperations(
   ops: readonly NoteOp[],
   ctx: ApplyContext,
 ): { state: NoteState } & ApplyOpsResult {
-  let next: NoteState = { ...state, appliedOpIds: state.appliedOpIds ?? [] };
-  const knownOpIds = new Set(next.appliedOpIds);
+  let next = state;
+  const knownOpIds = new Set(state.appliedOpIds ?? []);
   const appliedOpIds: string[] = [];
   const rejectedOps: RejectedOp[] = [];
 
@@ -357,10 +346,13 @@ export function applyOperations(
       continue;
     }
     if (outcome.kind === "applied") next = outcome.state;
-    next = rememberOp(next, op.opId);
     knownOpIds.add(op.opId);
     appliedOpIds.push(op.opId);
   }
 
-  return { state: next, appliedOpIds, rejectedOps };
+  return {
+    state: { ...next, appliedOpIds: [...knownOpIds].slice(-APPLIED_OP_RING) },
+    appliedOpIds,
+    rejectedOps,
+  };
 }

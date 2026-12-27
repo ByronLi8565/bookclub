@@ -10,7 +10,7 @@ next.
   and typed handlers. Hono, the legacy route modules, `src/server/http.ts`, and
   `src/server/workflows/` are deleted; `src/server/worker.ts` is 26 lines.
 - `nativeCors` is the single CORS owner: `live.ts` applies `NativeCorsLayer` globally, and
-  `e2e/scenarios/http-protocol.test.ts` proves the preflight contract against a booted worker.
+  `src/tests/httpapi/workerSeam.test.ts` proves the Worker handler answers a native preflight.
 - **All four byte uploads** — book, note image, backup restore, avatar — declare a multipart-stream
   payload on the contract and run through the generated client. No raw-body upload path remains.
 - **The Foldkit client is split by concern**: `application.ts` (session, account, groups, routing),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HIGHLIGHT_TAG, type Note } from "../shared/types/notes.ts";
+import { epubAnchor, HIGHLIGHT_TAG, type Note } from "../shared/types/notes.ts";
 import { blockquote, highlightMark, noteSnippet, noteTitle } from "../client/logic/notes/format.ts";
 
 function note(over: Partial<Note>): Note {
@@ -25,6 +25,19 @@ describe("noteSnippet", () => {
   });
 
   it("falls back to the anchored quote, then the bare seq", () => {
+    const highlight = {
+      id: "h1",
+      sourceId: "book",
+      anchor: epubAnchor("cfi"),
+      quote: {
+        type: "TextQuoteSelector" as const,
+        exact: "Call me Ishmael.",
+        prefix: "",
+        suffix: "",
+      },
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    expect(noteSnippet(note({ seq: 5, highlights: [highlight] }))).toBe("Call me Ishmael.");
     expect(noteSnippet(note({ seq: 5 }))).toBe("#5");
   });
 

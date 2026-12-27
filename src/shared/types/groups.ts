@@ -2,8 +2,6 @@ import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import { SourceKind } from "./sources.ts";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 export const GroupRole = {
   Owner: "owner",
   Admin: "admin",
@@ -13,12 +11,7 @@ export const GroupRole = {
 
 export type GroupRole = (typeof GroupRole)[keyof typeof GroupRole];
 
-export const GroupRoleSchema = Schema.Union([
-  Schema.Literal(GroupRole.Owner),
-  Schema.Literal(GroupRole.Admin),
-  Schema.Literal(GroupRole.Member),
-  Schema.Literal(GroupRole.Visitor),
-]);
+export const GroupRoleSchema = Schema.Literals(Object.values(GroupRole));
 
 export const GroupFailureReason = {
   Exists: "exists",
@@ -44,7 +37,7 @@ export const SourceMeta = Schema.Struct({
   addedBy: Schema.String,
 });
 
-export interface SourceMeta extends SchemaType<typeof SourceMeta> {}
+export interface SourceMeta extends Schema.Schema.Type<typeof SourceMeta> {}
 
 const MAX_AUTHOR_LENGTH = 200;
 
@@ -68,7 +61,7 @@ export const BookMetadataPatchSchema = Schema.Struct({
   }),
 );
 
-export interface BookMetadataPatch extends SchemaType<typeof BookMetadataPatchSchema> {}
+export interface BookMetadataPatch extends Schema.Schema.Type<typeof BookMetadataPatchSchema> {}
 
 export const GroupSummary = Schema.Struct({
   groupId: Schema.String,
@@ -82,14 +75,14 @@ export const GroupSummary = Schema.Struct({
   memberCount: Schema.Number,
 });
 
-export interface GroupSummary extends SchemaType<typeof GroupSummary> {}
+export interface GroupSummary extends Schema.Schema.Type<typeof GroupSummary> {}
 
 export const Membership = Schema.Struct({
   isMember: Schema.Boolean,
   role: Schema.NullOr(GroupRoleSchema),
 });
 
-export interface Membership extends SchemaType<typeof Membership> {}
+export interface Membership extends Schema.Schema.Type<typeof Membership> {}
 
 export const RosterEntry = Schema.Struct({
   id: Schema.String,
@@ -99,4 +92,4 @@ export const RosterEntry = Schema.Struct({
   avatarImageId: Schema.optionalKey(Schema.String),
 });
 
-export interface RosterEntry extends SchemaType<typeof RosterEntry> {}
+export interface RosterEntry extends Schema.Schema.Type<typeof RosterEntry> {}

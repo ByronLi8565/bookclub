@@ -20,9 +20,7 @@ const annotatedFailure = (issue: SchemaIssue.Issue): ApiFailure | undefined => {
 };
 
 const failureResponse = ({ _tag, error, reason }: ApiFailure) =>
-  HttpServerResponse.jsonUnsafe(reason === undefined ? { _tag, error } : { _tag, error, reason }, {
-    status: FAILURE_STATUS[_tag],
-  });
+  HttpServerResponse.jsonUnsafe({ _tag, error, reason }, { status: FAILURE_STATUS[_tag] });
 
 /** A malformed field answers with the status and `error` code its endpoint documents,
  *  rather than the bare 400 a decode failure otherwise renders as. HttpApi raises

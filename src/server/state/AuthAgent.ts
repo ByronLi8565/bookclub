@@ -181,8 +181,8 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return { ok: true, user };
   }
 
-  devLogin(email: string, displayName?: string): User {
-    const user = this.upsertUser(email, displayName);
+  devLogin(email: string): User {
+    const user = this.upsertUser(email);
     this.setState({ ...this.state, user, pending: null });
     return user;
   }
@@ -231,15 +231,6 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     });
   }
 
-  getClubProfile(groupId: string): { displayName: string; avatarImageId?: string } | null {
-    const user = this.state.user;
-    if (!user) return null;
-    const displayName = user.clubDisplayNames?.[groupId] ?? user.displayName;
-    return user.avatarImageId
-      ? { displayName, avatarImageId: user.avatarImageId }
-      : { displayName };
-  }
-
   async setClubDisplayName(groupId: string, displayName: string): Promise<User | null> {
     const user = this.state.user;
     if (!user) return null;
@@ -257,11 +248,11 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     await this.reconcile("projectProfile", groupIds, async () => {
       await Promise.all(
         groupIds.map(async (groupId) => {
-          const profile = this.getClubProfile(groupId);
-          const userId = this.state.user?.id;
-          if (!profile || !userId) return;
+          const user = this.state.user;
+          if (!user) return;
+          const name = user.clubDisplayNames?.[groupId] ?? user.displayName;
           const group = await getAgentByName(this.env.GroupAgent, groupId);
-          await group.setMemberProfile(userId, profile.displayName, profile.avatarImageId);
+          await group.setMemberProfile(user.id, name, user.avatarImageId);
         }),
       );
     });
@@ -394,9 +385,8 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   }
 
   setPrefs(prefs: UserPrefs): UserPrefs {
-    const merged = mergeUserPrefs(prefs);
-    this.setState({ ...this.state, prefs: merged });
-    return merged;
+    this.setState({ ...this.state, prefs });
+    return prefs;
   }
 
   getReadingPosition(groupId: string, sourceId: string): StoredReadingPosition | null {

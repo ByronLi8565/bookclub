@@ -3,14 +3,6 @@ import { HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi";
 import { BadRequestError, ForbiddenError, InternalErrorSchema, NotFoundError } from "./errors.ts";
 import { Administration } from "./middleware.ts";
 
-const BackupResult = Schema.Struct({
-  key: Schema.String,
-  takenAt: Schema.String,
-  groups: Schema.Number,
-  notes: Schema.Number,
-  auth: Schema.Number,
-  pruned: Schema.Number,
-});
 const RestoreResult = Schema.Struct({
   key: Schema.String,
   takenAt: Schema.String,
@@ -18,6 +10,7 @@ const RestoreResult = Schema.Struct({
   notes: Schema.Number,
   auth: Schema.Number,
 });
+const BackupResult = Schema.Struct({ ...RestoreResult.fields, pruned: Schema.Number });
 
 export const AdminHttp = HttpApiGroup.make("admin")
   .add(
