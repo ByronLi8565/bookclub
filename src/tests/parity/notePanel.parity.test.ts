@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 import { blockquote } from "../../client/logic/notes/format.ts";
 import {
   FocusedNoteHighlight,
@@ -10,7 +10,7 @@ import {
   type NotesMessage,
 } from "../../client/foldkit/notes.ts";
 import { avatarFor, highlight, notes, rootNote, viewer } from "./notesFixture.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const sourceId = rootNote.sourceId;
 const groupRef = "club-alpha";
@@ -45,7 +45,6 @@ describe("note panel parity", () => {
   afterAll(() => {
     process.env.TZ = originalTimezone;
   });
-  beforeEach(stubAnimationFrame);
 
   it("renders the thread", async () => {
     expectRecordedParity("notes-thread", await foldkitPanel(ready));
@@ -59,10 +58,7 @@ describe("note panel parity", () => {
   });
 
   it("renders the loading panel", async () => {
-    expectRecordedParity(
-      "notes-loading",
-      await foldkitPanel({ ...initialNotesModel(), ready: false }),
-    );
+    expectRecordedParity("notes-loading", await foldkitPanel(initialNotesModel()));
   });
 
   it("opens the composer on a quoted passage", async () => {

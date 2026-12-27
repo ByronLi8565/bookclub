@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   Model as AppModel,
   accountSectionView,
@@ -13,7 +13,7 @@ import {
   settingsView,
   type SettingsMessage,
 } from "../../client/foldkit/settings.ts";
-import { expectRecordedParity, renderFoldkit, stubAnimationFrame } from "./parity.ts";
+import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const Close = { _tag: "Close" } as const;
 
@@ -25,11 +25,6 @@ const book = {
 };
 
 describe("settings modal parity", () => {
-  beforeEach(() => {
-    stubAnimationFrame();
-    localStorage.clear();
-  });
-
   it("renders the reader page", async () => {
     const foldkit = await renderFoldkit<SettingsModel, typeof Close | SettingsMessage>({
       Model: SettingsModel,

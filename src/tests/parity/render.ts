@@ -3,16 +3,6 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import type { Schema } from "effect";
 import { vi } from "vitest";
 
-/** jsdom has no frame loop, and Foldkit's runtime schedules its first paint on
- *  one. */
-export const stubAnimationFrame = (): void => {
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
-    setTimeout(() => {
-      callback(performance.now());
-    }, 0),
-  );
-};
-
 const detach = (html: string): HTMLElement => {
   const holder = document.createElement("div");
   holder.innerHTML = html;
