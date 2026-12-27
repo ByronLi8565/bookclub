@@ -28,13 +28,6 @@ export const resolveGroupAgent = Effect.fn("resolveGroupAgent")(function* (group
   return yield* groupAgent(groupId);
 });
 
-export const resolveGroup = Effect.fn("resolveGroup")(function* (groupRef: string) {
-  const group = yield* resolveGroupAgent(groupRef);
-  const summary = yield* io(() => group.getSummary());
-  if (!summary) return yield* new NotFound({ error: "not_found" });
-  return { group, summary };
-});
-
 /** Clubs created before public URLs existed receive one the first time they are listed. */
 export const ensurePublicUrl = Effect.fn("ensurePublicUrl")(function* (
   group: DurableObjectStub<GroupAgent>,

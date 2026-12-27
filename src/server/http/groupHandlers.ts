@@ -2,34 +2,25 @@ import { Effect } from "effect";
 import { HttpServerRequest } from "effect/unstable/http";
 import { HttpApiBuilder } from "effect/unstable/httpapi";
 import { monotonicFactory } from "ulidx";
-import { groupUrlName } from "../../shared/groupUrls.ts";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
 import { NotFound } from "../../shared/http/errors.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
-import type { GroupSummary } from "../../shared/types/groups.ts";
 import { sendInvite } from "../services/email.ts";
 import type { GroupAgent } from "../state/GroupAgent.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import * as GroupData from "./groupDataHandlers.ts";
-import {
-  ensurePublicUrl,
-  reservePublicId,
-  resolveGroup,
-  resolveGroupAgent,
-} from "./groupLookup.ts";
+import { ensurePublicUrl, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
 import { authAgent, groupAgent, groupCall, io } from "./io.ts";
 
 const ulid = monotonicFactory();
 
 const groupInviteUrl = (
   request: HttpServerRequest.HttpServerRequest,
-  group: GroupSummary,
-  token: string,
-  sourceId?: string,
+  invite: { clubRef: string; token: string; sourceId: string | null },
 ): string => {
-  const query = new URLSearchParams({ invite: token });
-  if (sourceId !== undefined && group.sources.includes(sourceId)) query.set("book", sourceId);
-  return new URL(`/clubs/${groupUrlName(group)}?${query}`, request.originalUrl).href;
+  const query = new URLSearchParams({ invite: invite.token });
+  if (invite.sourceId !== null) query.set("book", invite.sourceId);
+  return new URL(`/clubs/${invite.clubRef}?${query}`, request.originalUrl).href;
 };
 
 /** Runs a member's change against the club behind `groupRef` and answers with the new summary. */
@@ -85,11 +76,11 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const { group, summary } = yield* resolveGroup(params.groupRef);
-        const { token } = yield* groupCall(() =>
-          query.rotate === "1" ? group.rotateOpenInvite(me.id) : group.ensureOpenInvite(me.id),
+        const group = yield* resolveGroupAgent(params.groupRef);
+        const invite = yield* groupCall(() =>
+          group.openInvite(me.id, query.rotate === "1", query.sourceId),
         );
-        return { token, link: groupInviteUrl(request, summary, token, query.sourceId) };
+        return { token: invite.token, link: groupInviteUrl(request, invite) };
       }),
     )
     .handle("rename", ({ params, payload }) =>
@@ -110,10 +101,11 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
         const env = yield* CloudflareEnv;
         const me = yield* CurrentIdentity;
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const { group, summary } = yield* resolveGroup(params.groupRef);
-        const { token } = yield* groupCall(() => group.invite(me.id, payload.email));
-        const link = groupInviteUrl(request, summary, token, payload.sourceId);
-        yield* io(() => sendInvite(env, payload.email, summary.displayName, link));
+        const group = yield* resolveGroupAgent(params.groupRef);
+        const invite = yield* groupCall(() => group.invite(me.id, payload.email, payload.sourceId));
+        yield* io(() =>
+          sendInvite(env, payload.email, invite.displayName, groupInviteUrl(request, invite)),
+        );
       }),
     )
     .handle("setMemberRole", ({ params, payload }) =>

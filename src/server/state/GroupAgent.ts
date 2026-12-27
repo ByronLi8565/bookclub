@@ -9,7 +9,7 @@ import {
   type RosterEntry,
   type SourceMeta,
 } from "../../shared/types/groups.ts";
-import { slugForGroup } from "../../shared/groupUrls.ts";
+import { groupUrlName, slugForGroup } from "../../shared/groupUrls.ts";
 import { canonicalEmail } from "../../shared/email.ts";
 import { deleteImagesForScope } from "../services/images.ts";
 import { REGISTRY_ID } from "./registryId.ts";
@@ -22,6 +22,13 @@ export interface Member {
   email: string;
   joinedAt: string;
   avatarImageId?: string;
+}
+
+interface InviteLink {
+  token: string;
+  clubRef: string;
+  displayName: string;
+  sourceId: string | null;
 }
 
 interface Invite {
@@ -133,20 +140,20 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
       : { ok: false, reason: GroupFailureReason.Forbidden };
   }
 
-  invite(callerId: string, email: string): GroupResult<{ token: string }> {
+  invite(callerId: string, email: string, sourceId?: string): GroupResult<InviteLink> {
     const guard = this.requireAction(callerId, GroupAction.InviteMember);
     if (!guard.ok) return guard;
 
     const normalized = canonicalEmail(email);
     const existing = Object.entries(this.state.invites).find(([, inv]) => inv.email === normalized);
-    if (existing) return { ok: true, token: existing[0] };
+    if (existing) return this.inviteLink(existing[0], sourceId);
 
     const t = token();
     this.setState({
       ...this.state,
       invites: { ...this.state.invites, [t]: { email: normalized, createdAt: Date.now() } },
     });
-    return { ok: true, token: t };
+    return this.inviteLink(t, sourceId);
   }
 
   async redeem(t: string, user: Identity): Promise<GroupResult<{ summary: GroupSummary }>> {
@@ -169,19 +176,24 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return { ok: true, summary: this.summary() };
   }
 
-  ensureOpenInvite(callerId: string): GroupResult<{ token: string }> {
+  openInvite(callerId: string, rotate: boolean, sourceId?: string): GroupResult<InviteLink> {
     const guard = this.requireAction(callerId, GroupAction.InviteMember);
     if (!guard.ok) return guard;
-    if (this.state.openInvite === "") this.setState({ ...this.state, openInvite: token() });
-    return { ok: true, token: this.state.openInvite };
+    if (rotate || this.state.openInvite === "") {
+      this.setState({ ...this.state, openInvite: token() });
+    }
+    return this.inviteLink(this.state.openInvite, sourceId);
   }
 
-  rotateOpenInvite(callerId: string): GroupResult<{ token: string }> {
-    const guard = this.requireAction(callerId, GroupAction.InviteMember);
-    if (!guard.ok) return guard;
-    const t = token();
-    this.setState({ ...this.state, openInvite: t });
-    return { ok: true, token: t };
+  private inviteLink(inviteToken: string, sourceId?: string): GroupResult<InviteLink> {
+    const { displayName, name, publicId, sources } = this.state;
+    return {
+      ok: true,
+      token: inviteToken,
+      clubRef: groupUrlName({ slug: name || slugForGroup(displayName), publicId: publicId ?? "" }),
+      displayName,
+      sourceId: sourceId !== undefined && sources?.includes(sourceId) ? sourceId : null,
+    };
   }
 
   roster(): RosterEntry[] {
