@@ -61,6 +61,29 @@ export function mergeBookmarks(
   return saveLocalBookmarks(userId, groupId, sourceId, [...byColor.values()]);
 }
 
+function mergeRemoteBookmarks(
+  userId: string,
+  groupId: string,
+  sourceId: string,
+  incoming: readonly StoredBookmarkType[],
+  acknowledged?: StoredBookmarkType,
+): StoredBookmarkType[] {
+  const local = getLocalBookmarks(userId, groupId, sourceId);
+  const accepted = incoming.filter((saved) => {
+    const cached = local.find(({ color }) => color === saved.color);
+    if (!cached) return true;
+    if (sameBookmark(cached, saved)) return false;
+    const savedAt = Date.parse(saved.updatedAt);
+    const cachedAt = Date.parse(cached.updatedAt);
+    // A reply can settle a tie only for the exact local edit that was sent.
+    return (
+      savedAt > cachedAt ||
+      (savedAt === cachedAt && acknowledged !== undefined && sameBookmark(cached, acknowledged))
+    );
+  });
+  return accepted.length === 0 ? local : mergeBookmarks(userId, groupId, sourceId, accepted);
+}
+
 export function setLocalBookmark(input: {
   userId: string;
   groupId: string;
@@ -93,10 +116,9 @@ export const restoreBookmarksWith = Effect.fn("Bookmarks.restoreWith")(function*
   groupId: string,
   sourceId: string,
 ): Effect.fn.Return<StoredBookmarkType[], never> {
-  const local = getLocalBookmarks(userId, groupId, sourceId);
   return yield* transport.fetch(groupId, sourceId).pipe(
-    Effect.map((remote) => mergeBookmarks(userId, groupId, sourceId, remote)),
-    Effect.orElseSucceed(() => local),
+    Effect.map((remote) => mergeRemoteBookmarks(userId, groupId, sourceId, remote)),
+    Effect.orElseSucceed(() => getLocalBookmarks(userId, groupId, sourceId)),
   );
 });
 
@@ -112,23 +134,18 @@ export const syncBookmarksWith = Effect.fn("Bookmarks.syncWith")(function* <E>(
   syncingKeys.add(key);
   return yield* Effect.gen(function* () {
     const remote = yield* transport.fetch(groupId, sourceId).pipe(Effect.orElseSucceed(() => []));
-    const current = getLocalBookmarks(userId, groupId, sourceId);
+    const current = mergeRemoteBookmarks(userId, groupId, sourceId, remote);
     const pending = current.filter((bookmark) => {
       const saved = remote.find(({ color }) => color === bookmark.color);
       return !saved || (newer(bookmark, saved) === bookmark && !sameBookmark(bookmark, saved));
     });
-    // Preserve local edits on timestamp ties until a write answers with the server's winner.
-    const settled = remote.filter((saved) => {
-      const cached = current.find(({ color }) => color === saved.color);
-      return !cached || newer(cached, saved) === saved;
-    });
-    if (settled.length > 0) mergeBookmarks(userId, groupId, sourceId, settled);
+    if (pending.length === 0) return current;
     yield* Effect.forEach(
       pending,
       (bookmark) =>
         transport.push(bookmark).pipe(
           Effect.tap((saved) =>
-            Effect.sync(() => mergeBookmarks(userId, groupId, sourceId, saved)),
+            Effect.sync(() => mergeRemoteBookmarks(userId, groupId, sourceId, saved, bookmark)),
           ),
           Effect.orElseSucceed(() => []),
         ),
