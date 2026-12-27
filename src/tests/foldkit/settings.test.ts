@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { Story } from "foldkit/test";
-import { beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_USER_PREFS } from "../../shared/types/userPrefs.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { THEME_PRESETS, serializeThemeConfig } from "../../shared/types/theme.ts";
+import { DEFAULT_USER_PREFS, SetUserPrefsRequest } from "../../shared/types/userPrefs.ts";
 import {
   ApplyTheme,
   RememberUserPrefs,
@@ -12,6 +13,7 @@ import {
   BACKUP_INPUT_ID,
   CancelledBackupRestore,
   cachedUserPrefs,
+  ChangedCustomThemeConfig,
   ChangedDisplayName,
   ChoseAvatarPhoto,
   ChoseOpeningPosition,
@@ -19,6 +21,7 @@ import {
   ChoseRestoreFile,
   ChoseSettingsCategory,
   ChoseSmartArrows,
+  ChoseTheme,
   ConfirmedBackupDownload,
   ConfirmedBackupRestore,
   CompletedSettingsAction,
@@ -41,23 +44,54 @@ import {
   SelectedAvatarImage,
   SelectedBackupFile,
   SettingsModel,
+  SubmittedCustomThemeConfig,
   SubmittedDisplayName,
   ToggledSettingsDropdown,
   ToggledShowAvatars,
   UploadAvatarImage,
   UploadedAvatar,
+  backupControlsView,
   canSaveDisplayName,
   initialSettingsModel,
   restorePreviewSummary,
   updateSettings,
+  type SettingsGroupRef,
+  type SettingsMessage,
 } from "../../client/foldkit/settings.ts";
+import { rememberSessionUser } from "../../client/foldkit/offlineCache.ts";
+import { renderFoldkit } from "../parity/render.ts";
 import type { ClubProfile } from "../../shared/types/profiles.ts";
 
 const profile: ClubProfile = { id: "reader-1", displayName: "Reader" };
 
-const book = { groupId: "group-1" };
+const groupId = "group-1";
 
 const groupRef = "parity-club-abc123";
+
+/** The generated client resolves `fetch` once and holds it, so one stub that
+ *  delegates to a swappable answer is what lets each test choose one. */
+let respond: (request: Request) => Promise<Response> = () =>
+  Promise.reject(new TypeError("Failed to fetch"));
+vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) =>
+  respond(new Request(new URL(url, "http://localhost"), init)),
+);
+
+/** Runs a Message and everything it sets off, the way the runtime would. */
+const settle = async (
+  model: SettingsModel,
+  ...messages: readonly SettingsMessage[]
+): Promise<SettingsModel> => {
+  let current = model;
+  for (const message of messages) {
+    const [next, commands] = updateSettings(current, message);
+    current = next;
+    for (const command of commands) {
+      const effect: Effect.Effect<SettingsMessage> = command.effect;
+      current = await settle(current, await Effect.runPromise(effect));
+    }
+  }
+  return current;
+};
 
 describe("Foldkit settings stories", () => {
   it("opens on a hydrated prefs load and keeps a serializable Model", () => {
@@ -133,8 +167,8 @@ describe("Foldkit settings stories", () => {
       Story.given(initialSettingsModel()),
       Story.message(ChangedDisplayName({ value: "  Nick  " })),
       Story.model((model) => expect(model.displayName).toBe("  Nick  ")),
-      Story.message(SubmittedDisplayName({ groupId: book.groupId, displayName: "  Nick  " })),
-      Story.Command.expectExact(SaveClubProfile({ groupId: book.groupId, displayName: "Nick" })),
+      Story.message(SubmittedDisplayName({ groupId, displayName: "  Nick  " })),
+      Story.Command.expectExact(SaveClubProfile({ groupId, displayName: "Nick" })),
       Story.model((model) => expect(model.savingName).toBe(true)),
       Story.Command.resolve(
         SaveClubProfile,
@@ -179,19 +213,19 @@ describe("Foldkit settings stories", () => {
     Story.story(
       updateSettings,
       Story.given(initialSettingsModel()),
-      Story.message(RequestedBackupDownload({ groupRef })),
-      Story.Command.expectExact(PrepareGroupBackup({ groupRef })),
+      Story.message(RequestedBackupDownload({ groupId, groupRef })),
+      Story.Command.expectExact(PrepareGroupBackup({ groupId, groupRef })),
       Story.model((model) => expect(model.backupBusy).toBe("download")),
       Story.Command.resolve(
         PrepareGroupBackup,
-        ArmedBackupDownloadMessage({ name: "notes.bookclub", size: 1536 }),
+        ArmedBackupDownloadMessage({ groupId, name: "notes.bookclub", size: 1536 }),
       ),
       Story.model((model) => {
         expect(model.backupBusy).toBeNull();
-        expect(model.armedDownload).toEqual({ name: "notes.bookclub", size: 1536 });
+        expect(model.armedDownload).toEqual({ groupId, name: "notes.bookclub", size: 1536 });
       }),
-      Story.message(ConfirmedBackupDownload()),
-      Story.Command.expectExact(SaveGroupBackupFile()),
+      Story.message(ConfirmedBackupDownload({ groupId })),
+      Story.Command.expectExact(SaveGroupBackupFile({ groupId })),
       Story.Command.resolve(SaveGroupBackupFile, SavedBackupDownload({ name: "notes.bookclub" })),
       Story.model((model) => {
         expect(model.armedDownload).toBeNull();
@@ -209,11 +243,12 @@ describe("Foldkit settings stories", () => {
       Story.message(ChoseRestoreFile()),
       Story.Command.expectExact(OpenSettingsFilePicker({ inputId: BACKUP_INPUT_ID })),
       Story.Command.resolve(OpenSettingsFilePicker, CompletedSettingsAction()),
-      Story.message(SelectedBackupFile({ groupId: book.groupId, file })),
+      Story.message(SelectedBackupFile({ groupId, file })),
       Story.Command.expectExact(PreviewBackupArchive),
       Story.Command.resolve(
         PreviewBackupArchive,
         PreviewedBackup({
+          groupId,
           clubName: "Parity Club",
           notes: 3,
           images: 1,
@@ -221,8 +256,8 @@ describe("Foldkit settings stories", () => {
         }),
       ),
       Story.model((model) => expect(model.restorePreview?.notes).toBe(3)),
-      Story.message(ConfirmedBackupRestore({ groupRef })),
-      Story.Command.expectExact(RestoreGroupBackup({ groupRef })),
+      Story.message(ConfirmedBackupRestore({ groupId, groupRef })),
+      Story.Command.expectExact(RestoreGroupBackup({ groupId, groupRef })),
       Story.Command.resolve(RestoreGroupBackup, RestoredBackup({ notes: 3, images: 1 })),
       Story.model((model) => {
         expect(model.restorePreview).toBeNull();
@@ -242,6 +277,7 @@ describe("Foldkit settings stories", () => {
         ...initialSettingsModel(),
         backupBusy: "restore",
         restorePreview: {
+          groupId,
           clubName: "Parity Club",
           notes: 3,
           images: 1,
@@ -298,10 +334,10 @@ describe("Foldkit settings stories", () => {
   it("counts what a restore would bring back in words that agree with the numbers", () => {
     const createdAt = "2026-08-15T00:00:00.000Z";
     expect(
-      restorePreviewSummary({ clubName: "Parity Club", notes: 3, images: 1, createdAt }),
+      restorePreviewSummary({ groupId, clubName: "Parity Club", notes: 3, images: 1, createdAt }),
     ).toContain("Parity Club · 3 notes · 1 image · ");
     expect(
-      restorePreviewSummary({ clubName: "Parity Club", notes: 1, images: 0, createdAt }),
+      restorePreviewSummary({ groupId, clubName: "Parity Club", notes: 1, images: 0, createdAt }),
     ).toContain("Parity Club · 1 note · 0 images · ");
   });
 });
@@ -334,5 +370,180 @@ describe("preferences outlive the round trip that shares them", () => {
 
   it("falls back to the defaults when nothing was stored", () => {
     expect(cachedUserPrefs()).toEqual(DEFAULT_USER_PREFS);
+  });
+});
+
+describe("preferences shared through the account", () => {
+  const server = { online: true, prefs: DEFAULT_USER_PREFS };
+
+  beforeEach(() => {
+    localStorage.clear();
+    rememberSessionUser({ id: "reader-1", email: "reader@example.com", name: "Reader" });
+    server.online = true;
+    server.prefs = DEFAULT_USER_PREFS;
+    respond = async (request) => {
+      if (!server.online) throw new TypeError("Failed to fetch");
+      if (request.method !== "GET") {
+        server.prefs = Schema.decodeUnknownSync(SetUserPrefsRequest)(await request.json()).prefs;
+      }
+      return Response.json({ prefs: server.prefs });
+    };
+  });
+
+  const smartArrows = (value: "off" | "smooth" | "instant") => ({
+    ...DEFAULT_USER_PREFS,
+    reader: { ...DEFAULT_USER_PREFS.reader, smartArrows: value },
+  });
+
+  it.each([
+    ["settings are opened again", (model: SettingsModel) => model],
+    ["the app starts again", () => initialSettingsModel()],
+  ])("sends a change made offline once %s", async (_, resume) => {
+    server.online = false;
+    const offline = await settle(initialSettingsModel(), ChoseSmartArrows({ value: "off" }));
+    const stillOffline = await settle(resume(offline), OpenedSettings());
+    expect(stillOffline.prefs.reader.smartArrows).toBe("off");
+
+    server.online = true;
+    const online = await settle(resume(stillOffline), OpenedSettings());
+    expect(online.prefs.reader.smartArrows).toBe("off");
+    expect(cachedUserPrefs().reader.smartArrows).toBe("off");
+    expect(server.prefs.reader.smartArrows).toBe("off");
+
+    // Nothing is left unsent, so another device is heard again.
+    server.prefs = smartArrows("smooth");
+    const later = await settle(online, OpenedSettings());
+    expect(later.prefs.reader.smartArrows).toBe("smooth");
+    expect(cachedUserPrefs().reader.smartArrows).toBe("smooth");
+  });
+
+  it("does not save one reader's offline change to the next reader's account", async () => {
+    server.online = false;
+    const first = await settle(initialSettingsModel(), ChoseSmartArrows({ value: "off" }));
+
+    server.online = true;
+    server.prefs = smartArrows("smooth");
+    rememberSessionUser({ id: "reader-2", email: "second@example.com", name: "Second" });
+    const second = await settle(first, OpenedSettings());
+    expect(second.prefs.reader.smartArrows).toBe("smooth");
+    expect(server.prefs.reader.smartArrows).toBe("smooth");
+
+    rememberSessionUser({ id: "reader-1", email: "reader@example.com", name: "Reader" });
+    await settle(second, OpenedSettings());
+    expect(server.prefs.reader.smartArrows).toBe("off");
+  });
+
+  it("keeps the reader's own colors while a preset is showing", async () => {
+    const mine = { ...THEME_PRESETS.dark, background: "#123456" };
+    const preset = await settle(
+      initialSettingsModel(),
+      ChoseTheme({ themeId: "custom" }),
+      ChangedCustomThemeConfig({ value: serializeThemeConfig(mine) }),
+      SubmittedCustomThemeConfig(),
+      ChoseTheme({ themeId: "sepia" }),
+    );
+    expect(document.documentElement.style.getPropertyValue("--color-background")).toBe(
+      THEME_PRESETS.sepia.background,
+    );
+
+    const back = await settle(preset, ChoseTheme({ themeId: "custom" }));
+    expect(back.prefs.appearance).toEqual({ themeId: "custom", customColors: mine });
+    expect(back.customThemeDraft).toBe(serializeThemeConfig(mine));
+
+    await settle(back, ChoseTheme({ themeId: "sepia" }));
+    const reloaded = await settle(initialSettingsModel(), ChoseTheme({ themeId: "custom" }));
+    expect(reloaded.prefs.appearance.customColors).toEqual(mine);
+
+    await settle(reloaded, ChoseTheme({ themeId: "sepia" }));
+    localStorage.removeItem("bookclub.userPrefs:v1");
+    const elsewhere = await settle(
+      initialSettingsModel(),
+      OpenedSettings(),
+      ChoseTheme({ themeId: "custom" }),
+    );
+    expect(elsewhere.prefs.appearance.customColors).toEqual(mine);
+  });
+
+  it("starts a first customization from the preset that is showing", async () => {
+    const custom = await settle(
+      initialSettingsModel(),
+      ChoseTheme({ themeId: "sepia" }),
+      ChoseTheme({ themeId: "custom" }),
+    );
+    expect(custom.prefs.appearance.customColors).toEqual(THEME_PRESETS.sepia);
+  });
+
+  it.each([
+    ["the theme changes", ChoseTheme({ themeId: "dark" })],
+    ["the account's copy arrives", LoadedUserPrefs({ prefs: DEFAULT_USER_PREFS, revision: 2 })],
+  ])("drops the errors of a config that is no longer in the field when %s", async (_, message) => {
+    const mistyped = await settle(
+      initialSettingsModel(),
+      ChoseTheme({ themeId: "custom" }),
+      ChangedCustomThemeConfig({ value: "foo: #fff" }),
+      SubmittedCustomThemeConfig(),
+    );
+    expect(mistyped.customThemeErrors).toEqual(['Unknown color name "foo"']);
+
+    expect((await settle(mistyped, message)).customThemeErrors).toEqual([]);
+  });
+});
+
+describe("a backup belongs to the club it was armed in", () => {
+  const here: SettingsGroupRef = { groupId: "group-1", slug: "here", publicId: "abc123" };
+  const elsewhere: SettingsGroupRef = { groupId: "group-2", slug: "else", publicId: "def456" };
+
+  const controls = (model: SettingsModel, group: SettingsGroupRef) =>
+    renderFoldkit<SettingsModel, SettingsMessage>({
+      Model: SettingsModel,
+      model,
+      view: (current, h) => backupControlsView(current, group, h),
+    });
+  const enabledButtons = (tree: HTMLElement) =>
+    [...tree.querySelectorAll<HTMLButtonElement>("button:enabled")].map(
+      (button) => button.textContent,
+    );
+
+  it("offers a prepared download only there, and saves it only from there", async () => {
+    respond = () => Promise.resolve(new Response("archive"));
+    const armed = await settle(
+      initialSettingsModel(),
+      RequestedBackupDownload({ groupId: here.groupId, groupRef }),
+    );
+
+    expect((await controls(armed, here)).querySelector("dialog")).not.toBeNull();
+    const other = await controls(armed, elsewhere);
+    expect(other.querySelector("dialog")).toBeNull();
+    expect(enabledButtons(other)).toEqual(["Backup notes", "Restore notes"]);
+
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      },
+    );
+    Object.assign(URL, { createObjectURL: () => "blob:backup", revokeObjectURL: () => {} });
+    const refused = await settle(armed, ConfirmedBackupDownload({ groupId: elsewhere.groupId }));
+    expect(refused.notice?.tone).toBe("error");
+    expect(saved).toEqual([]);
+
+    await settle(armed, ConfirmedBackupDownload({ groupId: here.groupId }));
+    expect(saved).toEqual(["notes.bookclub"]);
+  });
+
+  it("offers a previewed restore only there", async () => {
+    const [previewed] = updateSettings(
+      initialSettingsModel(),
+      PreviewedBackup({
+        groupId: here.groupId,
+        clubName: "Here",
+        notes: 3,
+        images: 1,
+        createdAt: "2026-08-15T00:00:00.000Z",
+      }),
+    );
+
+    expect((await controls(previewed, here)).textContent).toContain("Restore exactly");
+    expect((await controls(previewed, elsewhere)).textContent).not.toContain("Restore exactly");
   });
 });
