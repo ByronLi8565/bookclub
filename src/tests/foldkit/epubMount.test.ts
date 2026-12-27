@@ -32,6 +32,14 @@ const dorianBytes = (): ArrayBuffer => {
   return bytes.buffer;
 };
 
+/** File names sit uncompressed in the zip, so an equally long new name leaves an
+ *  intact archive whose package document points at files that are not there. */
+const dorianRenaming = (from: string, to: string): ArrayBuffer => {
+  const archive = Buffer.from(dorianBytes()).toString("latin1").replaceAll(from, to);
+  const bytes = new Uint8Array(Buffer.from(archive, "latin1"));
+  return bytes.buffer;
+};
+
 const A_PLACE: EpubPlace = {
   spineIndex: 3,
   cfi: "epubcfi(/6/8!/4/2/2)",
@@ -229,7 +237,7 @@ const openFake = (loadSource = () => Promise.resolve(dorianBytes())) => {
   return { fake, adapter, handle: startReader(adapter) };
 };
 
-const openRealSession = () => {
+const openRealSession = (onHighlightClick: (id: string) => void = () => {}) => {
   const element = document.createElement("div");
   document.body.appendChild(element);
   return epubJsEngine({
@@ -238,7 +246,7 @@ const openRealSession = () => {
     spread: "auto",
     fontSizePoints: 16,
     colors: { background: "#fff", text: "#000", link: "#00f" },
-    onHighlightClick: () => {},
+    onHighlightClick,
   });
 };
 
@@ -521,6 +529,72 @@ describe("EPUB Foldkit Mount", () => {
       .filter((reason) => /reading '(package|navigation|spine|opened|packaging)'/u.test(reason));
     expect(strandedReads).toEqual([]);
   }, 10_000);
+
+  it("opens the next section when the one it aimed for is missing from the archive", async () => {
+    const adapter = makeEpubMount({
+      loadSource: () =>
+        Promise.resolve(dorianRenaming("epub/text/chapter-1.xhtml", "epub/text/chapter-X.xhtml")),
+    });
+    const handle = startReader(adapter);
+
+    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a:The Picture of Dorian Gray"), {
+      timeout: 5_000,
+    });
+    handle.dispose();
+  }, 10_000);
+
+  it("opens a book whose contents file is missing from the archive", async () => {
+    const adapter = makeEpubMount({
+      loadSource: () => Promise.resolve(dorianRenaming("epub/toc.xhtml", "epub/gone.html")),
+    });
+    const handle = startReader(adapter);
+
+    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a:The Picture of Dorian Gray"), {
+      timeout: 5_000,
+    });
+    handle.dispose();
+  }, 10_000);
+
+  it("reports a book whose every section is missing from the archive", async () => {
+    const adapter = makeEpubMount({
+      loadSource: () => Promise.resolve(dorianRenaming("epub/text/", "epub/gone/")),
+    });
+    const handle = startReader(adapter);
+
+    await vi.waitFor(
+      () => expect(log()).toContain("FailedEpubLoad:a:No displayable section found in epub"),
+      { timeout: 5_000 },
+    );
+    expect(log()).not.toContain("OpenedEpub");
+    handle.dispose();
+  }, 10_000);
+
+  it("keeps a passage painted while any highlight on it remains", async () => {
+    const clicked: string[] = [];
+    const session = await openRealSession((id) => void clicked.push(id));
+    const cfi = "epubcfi(/6/8!/4/2/2)";
+    let marks: (() => void)[] = [];
+    const view = {
+      index: 3,
+      highlight: (_cfi: string, _data: unknown, click: () => void) => void marks.push(click),
+      unhighlight: () => void marks.pop(),
+    };
+    Object.defineProperty(session.book.rendition, "views", { value: () => [view] });
+
+    session.syncHighlights([
+      { id: "a", cfi },
+      { id: "b", cfi },
+    ]);
+    expect(marks).toHaveLength(1);
+    session.syncHighlights([{ id: "b", cfi }]);
+    expect(marks).toHaveLength(1);
+    marks[0]?.();
+    expect(clicked).toEqual(["b"]);
+
+    session.syncHighlights([]);
+    expect(marks).toEqual([]);
+    session.destroy();
+  });
 
   it("ignores a page turn before epub.js has installed its manager", async () => {
     const session = await openRealSession();

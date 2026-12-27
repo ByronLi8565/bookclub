@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   ChangedReaderLayout,
@@ -8,6 +9,7 @@ import {
   IdentifiedReaderSession,
   ChangedBookmarkColor,
   ClosedReaderMenus,
+  ClosedReaderSearch,
   JumpedToBookmarkColor,
   PressedBookmarkButton,
   RequestedReaderSearch,
@@ -23,6 +25,7 @@ import {
   SteppedReaderZoom,
   browserReaderEnvironment,
   makeReaderSlice,
+  makeReaderSubscriptions,
   openReader,
   stepChrome,
   type ReaderMessage,
@@ -208,6 +211,36 @@ describe("reader bookmarks", () => {
     expect(commandNames(removeCommands)).toEqual(["SaveReaderBookmark"]);
   });
 
+  it("removes a bookmark without waiting on the account", async () => {
+    const offline = makeReaderSlice({
+      ...browserReaderEnvironment,
+      bookmarks: {
+        restore: () => Effect.never,
+        sync: () => Effect.never,
+        set: ({ color, deleted }) =>
+          Effect.succeed([{ ...red, color, deletedAt: deleted ? red.updatedAt : null }]),
+      },
+    });
+    const [, [save]] = offline.update({ ...placed, bookmarks: [red] }, RemovedBookmark());
+    if (save === undefined) throw new Error("no bookmark command");
+
+    const saved = await Effect.runPromise(
+      save.effect.pipe(
+        Effect.timeoutOrElse({
+          duration: "100 millis",
+          orElse: () => Effect.succeed("still waiting"),
+        }),
+      ),
+    );
+    expect(saved).toEqual(
+      RestoredReaderBookmarks({
+        ...account,
+        sourceId: "source-1",
+        bookmarks: [{ ...red, deletedAt: red.updatedAt }],
+      }),
+    );
+  });
+
   it("recognizes an EPUB text anchor anywhere in the current page or spread", () => {
     const anchored = {
       ...red,
@@ -312,6 +345,35 @@ describe("reader search state", () => {
 
     expect(afterLateResult.searchQuery).toBe("picture");
     expect(afterLateResult.searchStatus).toBe("idle");
+  });
+
+  it("stays on the reader's page when a closed search finishes late", () => {
+    const [typed] = update(epubReader, ChangedReaderSearch({ query: "portrait" }));
+    const [searching] = update({ ...typed, searchOpen: true }, RequestedReaderSearch());
+    const [closed] = update(searching, ClosedReaderSearch());
+
+    const matches = [{ anchor: highlight.anchor, excerpt: "the portrait" }];
+    expect(update(closed, SearchedReader({ query: "portrait", matches }))).toEqual([closed, []]);
+    expect(update(closed, FailedReaderSearch({ query: "portrait" }))).toEqual([closed, []]);
+  });
+});
+
+describe("reader subscriptions", () => {
+  it("listens for a selection's dismissal only while there is one", () => {
+    const { readerSelectionDismissal } = makeReaderSubscriptions(
+      (reader: ReaderWorkspace | null) => reader,
+    );
+    const selection = {
+      anchor: highlight.anchor,
+      quote: { type: "TextQuoteSelector" as const, exact: "yellow", prefix: "", suffix: "" },
+      point: { x: 0, y: 0 },
+    };
+    const selecting = (reader: ReaderWorkspace | null) =>
+      readerSelectionDismissal.modelToDependencies(reader);
+
+    expect(selecting(null)).toEqual({ selecting: false });
+    expect(selecting(epubReader)).toEqual({ selecting: false });
+    expect(selecting({ ...epubReader, selection })).toEqual({ selecting: true });
   });
 });
 

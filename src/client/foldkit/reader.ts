@@ -749,7 +749,7 @@ export type ReaderUpdate = readonly [
  *  their imperative library handles inside their own Mounts; the backend
  *  translates shared reader intentions into those renderer-specific actions. */
 export interface ReaderBackend<Mount> {
-  search(query: string): Effect.Effect<readonly (typeof ReaderSearchMatch.Type)[], never>;
+  search(query: string): Effect.Effect<readonly (typeof ReaderSearchMatch.Type)[], unknown>;
   turnPage(
     direction: "next" | "previous",
     zoomPercent: number,
@@ -941,7 +941,9 @@ export const makeReaderSubscriptions = <Model>(
     readerSelectionDismissal: entry(
       { selecting: Schema.Boolean },
       {
-        modelToDependencies: (model) => ({ selecting: modelToReader(model)?.selection !== null }),
+        modelToDependencies: (model) => ({
+          selecting: (modelToReader(model)?.selection ?? null) !== null,
+        }),
         dependenciesToStream: ({ selecting }) =>
           Stream.when(
             Subscription.fromEventFilterMap<PointerEvent, ReaderMessage>({
@@ -1190,14 +1192,14 @@ export const makeReaderSlice = ({
     },
     messages: [RestoredReaderBookmarks],
     execute: ({ oldColor, newColor, position, ...scope }) => {
-      const remove =
+      const removed =
         oldColor === null
-          ? Effect.succeed([])
+          ? Effect.succeed<StoredBookmark[]>([])
           : bookmarks.set({ ...scope, position, color: oldColor, deleted: true });
-      return remove.pipe(
-        Effect.flatMap(() =>
+      return removed.pipe(
+        Effect.flatMap((remaining) =>
           newColor === null
-            ? bookmarks.restore(scope)
+            ? Effect.succeed(remaining)
             : bookmarks.set({ ...scope, position, color: newColor, deleted: false }),
         ),
         Effect.map((stored) => RestoredReaderBookmarks({ ...scope, bookmarks: stored })),
@@ -1395,7 +1397,9 @@ export const makeReaderSlice = ({
               [SearchReader({ query: reader.searchQuery, kind: reader.kind })],
             ];
       case "SearchedReader":
-        if (reader.searchQuery !== message.query) return [reader, []];
+        // A closed or replaced search is not waiting for these any more.
+        if (reader.searchStatus !== "searching" || reader.searchQuery !== message.query)
+          return [reader, []];
         return message.matches[0] === undefined
           ? [{ ...reader, searchMatches: [], searchStatus: "complete", activeSearchMatch: 0 }, []]
           : [
@@ -1409,7 +1413,7 @@ export const makeReaderSlice = ({
               [GoToSearchMatch({ match: message.matches[0], kind: reader.kind })],
             ];
       case "FailedReaderSearch":
-        return reader.searchQuery === message.query
+        return reader.searchStatus === "searching" && reader.searchQuery === message.query
           ? [{ ...reader, searchMatches: [], searchStatus: "failed", activeSearchMatch: 0 }, []]
           : [reader, []];
       case "SelectedSearchMatch": {
