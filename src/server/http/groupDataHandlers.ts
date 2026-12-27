@@ -7,6 +7,8 @@ import {
   BOOKCLUB_ARCHIVE_EXTENSION,
   BookclubArchiveError,
   MAX_BOOKCLUB_ARCHIVE_BYTES,
+  MAX_BOOKCLUB_ARCHIVE_ENTRIES,
+  type BookclubArchiveImage,
   createBookclubArchive,
   decodeBookclubArchive,
 } from "../../shared/backups/bookclubArchive.ts";
@@ -171,25 +173,32 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (group
   const summary = yield* requireSummary(groupRef, GroupAction.ManageBackups);
   const notes = yield* noteAgent(summary.groupId);
   const state = yield* io(() => notes.exportState());
+  const tooLarge = new TooLarge({ error: "too_large" });
+  if (state.notes.length + 1 > MAX_BOOKCLUB_ARCHIVE_ENTRIES) return yield* tooLarge;
   const imageIds = new Set(state.notes.flatMap((note) => [...noteImageIds(note.body)]));
   // A note can outlive an image that was deleted underneath it; the backup
   // keeps every note and simply has no bytes for that image.
-  const archived = yield* Effect.forEach([...imageIds], (id) =>
-    Effect.gen(function* () {
-      const object = yield* io(() => getImage(env, summary.groupId, id));
-      if (!object) return [];
-      return [
-        {
-          id,
-          contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
-          uploadedBy: object.customMetadata?.uploadedBy ?? null,
-          bytes: new Uint8Array(yield* io(() => object.arrayBuffer())),
-        },
-      ];
-    }),
-  );
+  const archived: BookclubArchiveImage[] = [];
+  let imageBytes = 0;
+  for (const id of imageIds) {
+    const object = yield* io(() => getImage(env, summary.groupId, id));
+    if (!object) continue;
+    imageBytes += object.size;
+    if (
+      imageBytes > MAX_BOOKCLUB_ARCHIVE_BYTES ||
+      state.notes.length + archived.length + 2 > MAX_BOOKCLUB_ARCHIVE_ENTRIES
+    ) {
+      return yield* tooLarge;
+    }
+    archived.push({
+      id,
+      contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
+      uploadedBy: object.customMetadata?.uploadedBy ?? null,
+      bytes: new Uint8Array(yield* io(() => object.arrayBuffer())),
+    });
+  }
   const createdAt = new Date().toISOString();
-  const bytes = yield* io(() =>
+  const archive = yield* io(() =>
     createBookclubArchive({
       createdAt,
       club: { id: summary.groupId, name: summary.displayName, publicId: summary.publicId },
@@ -200,14 +209,12 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (group
         meta: summary.sourceMeta[sourceId],
       })),
       notes: state.notes,
-      images: archived.flat(),
+      images: archived,
     }),
   );
-  if (bytes.byteLength > MAX_BOOKCLUB_ARCHIVE_BYTES) {
-    return yield* new TooLarge({ error: "too_large" });
-  }
+  if (!archive.ok) return yield* tooLarge;
   const timestamp = createdAt.replaceAll(":", "-").replace(".", "-");
-  return HttpServerResponse.uint8Array(bytes, {
+  return HttpServerResponse.uint8Array(archive.value, {
     contentType: BOOKCLUB_ARCHIVE_CONTENT_TYPE,
     headers: {
       "content-disposition": `attachment; filename="${summary.slug}-${timestamp}${BOOKCLUB_ARCHIVE_EXTENSION}"`,

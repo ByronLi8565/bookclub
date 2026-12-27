@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import {
   BookclubArchiveError,
+  MAX_BOOKCLUB_ARCHIVE_ENTRIES,
   createBookclubArchive,
   decodeBookclubArchive,
   type CreateBookclubArchiveInput,
@@ -66,9 +67,15 @@ function source(): CreateBookclubArchiveInput {
   };
 }
 
+async function exportArchive(input: CreateBookclubArchiveInput): Promise<Uint8Array> {
+  const archive = await createBookclubArchive(input);
+  if (!archive.ok) throw new Error(archive.error);
+  return archive.value;
+}
+
 describe(".bookclub archives", () => {
   it("round-trips Markdown bodies, note metadata, and images", async () => {
-    const archive = await createBookclubArchive(source());
+    const archive = await exportArchive(source());
     const decoded = await decodeBookclubArchive(archive);
     expect(decoded.ok).toBe(true);
     if (!decoded.ok) return;
@@ -84,7 +91,7 @@ describe(".bookclub archives", () => {
   });
 
   it("rejects an unsupported format version", async () => {
-    const archive = await createBookclubArchive(source());
+    const archive = await exportArchive(source());
     const files = unzipSync(archive);
     const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
     manifest.version = 2;
@@ -94,11 +101,44 @@ describe(".bookclub archives", () => {
   });
 
   it("rejects archives with missing referenced images", async () => {
-    const archive = await createBookclubArchive(source());
+    const archive = await exportArchive(source());
     const files = unzipSync(archive);
     delete files[`images/${IMAGE_ID}.webp`];
     const decoded = await decodeBookclubArchive(zipSync(files));
     expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.MissingEntry });
+  });
+
+  it("rejects an export whose notes, images, and manifest exceed the import entry limit", async () => {
+    const input = source();
+    const [note] = input.notes;
+    input.notes = Array.from({ length: MAX_BOOKCLUB_ARCHIVE_ENTRIES - 2 }, (_, index) => ({
+      ...note,
+      id: `note-${index + 1}`,
+      seq: index + 1,
+    }));
+    input.nextSeq = input.notes.length + 2;
+    expect((await decodeBookclubArchive(await exportArchive(input))).ok).toBe(true);
+
+    input.notes.push({ ...note, id: "extra-note", seq: input.notes.length + 1 });
+    expect(await createBookclubArchive(input)).toEqual({
+      ok: false,
+      error: BookclubArchiveError.TooLarge,
+    });
+  });
+
+  it("rejects images whose stored bytes alone exceed the ZIP size limit", async () => {
+    const input = source();
+    const [image] = input.images;
+    const bytes = new Uint8Array(1024 * 1024);
+    input.images = Array.from({ length: 101 }, (_, index) => ({
+      ...image,
+      id: `image-${index}`,
+      bytes,
+    }));
+    expect(await createBookclubArchive(input)).toEqual({
+      ok: false,
+      error: BookclubArchiveError.TooLarge,
+    });
   });
 
   it("rejects unsafe ZIP paths", async () => {

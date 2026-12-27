@@ -12,7 +12,7 @@ export const BOOKCLUB_ARCHIVE_CONTENT_TYPE = "application/vnd.bookclub.backup+zi
 export const BOOKCLUB_ARCHIVE_EXTENSION = ".bookclub";
 export const MAX_BOOKCLUB_ARCHIVE_BYTES = 100 * 1024 * 1024;
 const MAX_EXPANDED_ARCHIVE_BYTES = 250 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES = 10_000;
+export const MAX_BOOKCLUB_ARCHIVE_ENTRIES = 10_000;
 const IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 export const BookclubArchiveError = {
@@ -66,6 +66,10 @@ export interface CreateBookclubArchiveInput {
   notes: NoteType[];
   images: BookclubArchiveImage[];
 }
+
+type CreateBookclubArchiveResult =
+  | { ok: true; value: Uint8Array }
+  | { ok: false; error: typeof BookclubArchiveError.TooLarge };
 
 export type DecodeBookclubArchiveResult =
   | { ok: true; value: BookclubArchiveData }
@@ -128,16 +132,27 @@ function safeArchivePath(path: string): boolean {
 
 export async function createBookclubArchive(
   input: CreateBookclubArchiveInput,
-): Promise<Uint8Array> {
+): Promise<CreateBookclubArchiveResult> {
+  const tooLarge = { ok: false, error: BookclubArchiveError.TooLarge } as const;
+  if (input.notes.length + input.images.length + 1 > MAX_BOOKCLUB_ARCHIVE_ENTRIES) {
+    return tooLarge;
+  }
+
+  // Images are stored without compression and count towards both size limits.
+  let expandedSize = input.images.reduce((size, image) => size + image.bytes.byteLength, 0);
+  if (expandedSize > MAX_BOOKCLUB_ARCHIVE_BYTES) return tooLarge;
+
   const entries: Zippable = {};
-  const notes = input.notes
-    .toSorted((a, b) => a.seq - b.seq)
-    .map((note) => {
-      const file = notePath(note);
-      const { body, ...metadata } = note;
-      entries[file] = strToU8(body);
-      return { ...metadata, file };
-    });
+  const notes: ManifestNote[] = [];
+  for (const note of input.notes.toSorted((a, b) => a.seq - b.seq)) {
+    const file = notePath(note);
+    const { body, ...metadata } = note;
+    const bodyBytes = strToU8(body);
+    expandedSize += bodyBytes.byteLength;
+    if (expandedSize > MAX_EXPANDED_ARCHIVE_BYTES) return tooLarge;
+    entries[file] = bodyBytes;
+    notes.push({ ...metadata, file });
+  }
   const images = await Promise.all(
     input.images
       .toSorted((a, b) => a.id.localeCompare(b.id))
@@ -164,8 +179,11 @@ export async function createBookclubArchive(
     notes,
     images,
   };
-  entries["manifest.json"] = strToU8(JSON.stringify(manifest, null, 2));
-  return zipSync(entries, { level: 6 });
+  const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
+  if (expandedSize + manifestBytes.byteLength > MAX_EXPANDED_ARCHIVE_BYTES) return tooLarge;
+  entries["manifest.json"] = manifestBytes;
+  const bytes = zipSync(entries, { level: 6 });
+  return bytes.byteLength > MAX_BOOKCLUB_ARCHIVE_BYTES ? tooLarge : { ok: true, value: bytes };
 }
 
 function invalid(error: BookclubArchiveError): DecodeBookclubArchiveResult {
@@ -186,7 +204,10 @@ export async function decodeBookclubArchive(
       filter: (entry) => {
         entryCount += 1;
         expandedSize += entry.originalSize;
-        if (entryCount > MAX_ARCHIVE_ENTRIES || expandedSize > MAX_EXPANDED_ARCHIVE_BYTES) {
+        if (
+          entryCount > MAX_BOOKCLUB_ARCHIVE_ENTRIES ||
+          expandedSize > MAX_EXPANDED_ARCHIVE_BYTES
+        ) {
           limitError = BookclubArchiveError.TooLarge;
           throw new Error(BookclubArchiveError.TooLarge);
         }
