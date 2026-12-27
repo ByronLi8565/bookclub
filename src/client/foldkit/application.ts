@@ -388,6 +388,7 @@ export const RequestedBookRename = m("RequestedBookRename", {
 });
 export const RenamedBook = m("RenamedBook", { group: GroupSummary });
 export const RestoredSelectedSource = m("RestoredSelectedSource", {
+  groupId: Schema.String,
   sourceId: Schema.NullOr(Schema.String),
 });
 export const RememberedSelectedSource = m("RememberedSelectedSource");
@@ -668,6 +669,7 @@ export const RestoreSelectedSource = Command.define("RestoreSelectedSource", {
   execute: ({ groupId }) =>
     Effect.sync(() =>
       RestoredSelectedSource({
+        groupId,
         sourceId: globalThis.localStorage?.getItem(selectedSourceKey(groupId)) ?? null,
       }),
     ),
@@ -1388,17 +1390,22 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Update =
 const reconcileReaderIdentity = ([model, commands]: Update): Update => {
   const { reader: currentReader, currentGroup, session } = model;
   if (currentReader === null) return [model, commands];
+  const eligible =
+    currentGroup !== null &&
+    session._tag === "AuthenticatedSession" &&
+    model.membership?.isMember === true;
   if (
-    currentGroup === null ||
-    session._tag !== "AuthenticatedSession" ||
-    model.membership?.isMember !== true
+    eligible &&
+    currentReader.userId === session.user.id &&
+    currentReader.groupId === currentGroup.groupId
   ) {
+    return [model, commands];
+  }
+  // The membership flag can describe the account that loaded the roster.
+  if (!eligible || !model.members.some((member) => member.id === session.user.id)) {
     if (currentReader.userId === null) return [model, commands];
     const [cleared] = updateReader(currentReader, ClearedReaderIdentity());
     return [{ ...model, reader: cleared }, commands];
-  }
-  if (currentReader.userId === session.user.id && currentReader.groupId === currentGroup.groupId) {
-    return [model, commands];
   }
   const [identified, identifyCommands] = updateReader(
     currentReader,
@@ -1728,10 +1735,20 @@ const updateSlices = (model: Model, message: Message): Update => {
       const signingIn = model.overlay._tag === "LoginOverlay";
       const sameReader =
         model.session._tag === "AuthenticatedSession" && model.session.user.id === message.user.id;
+      const clubToRefresh =
+        !sameReader &&
+        model.route._tag === "Club" &&
+        model.currentGroup !== null &&
+        (model.session._tag === "AuthenticatedSession" ||
+          !model.members.some((member) => member.id === message.user.id))
+          ? model.route.groupRef
+          : null;
       return [
         {
           ...model,
           session: AuthenticatedSession({ user: message.user }),
+          membership: clubToRefresh === null ? model.membership : null,
+          members: clubToRefresh === null ? model.members : [],
           // The clubs this device already knows about paint now rather than
           // when the network answers, and remain the answer if it never does.
           groups:
@@ -1750,6 +1767,7 @@ const updateSlices = (model: Model, message: Message): Update => {
         },
         [
           LoadGroups({ userId: message.user.id }),
+          ...(clubToRefresh === null ? [] : [LoadGroup({ groupRef: clubToRefresh })]),
           LoadUserPrefs({ revision: model.settings.prefsRevision }),
           ...(signingIn ? [CloseLoginAfterSuccess()] : []),
         ],
@@ -2084,7 +2102,7 @@ const updateSlices = (model: Model, message: Message): Update => {
         : [{ ...model, clubError: message.reason, currentGroup: null, reader: null }, []];
     case "RestoredSelectedSource": {
       const group = model.currentGroup;
-      if (group === null) return [model, []];
+      if (group?.groupId !== message.groupId) return [model, []];
       const stored =
         message.sourceId !== null && group.sources.includes(message.sourceId)
           ? message.sourceId

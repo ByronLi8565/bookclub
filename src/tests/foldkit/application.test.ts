@@ -21,6 +21,7 @@ import {
   RenamedGroup,
   JoinedGroup,
   SelectedBook,
+  RestoredSelectedSource,
   ChangedNewGroupName,
   CreateGroup,
   CreatedGroup,
@@ -428,6 +429,22 @@ describe("the reader follows the reader's preferences", () => {
   });
 });
 
+it("does not restore the last book from a club the reader left", () => {
+  const [opened] = update(inClub(), SelectedBook({ sourceId: "source-1" }));
+  const [late, commands] = update(
+    opened,
+    RestoredSelectedSource({ groupId: "other-club", sourceId: "source-2" }),
+  );
+  expect(late.reader).toBe(opened.reader);
+  expect(commands).toEqual([]);
+
+  const [restored] = update(
+    opened,
+    RestoredSelectedSource({ groupId: club.groupId, sourceId: "source-2" }),
+  );
+  expect(restored.reader?.sourceId).toBe("source-2");
+});
+
 describe("private reader state", () => {
   const scope = { userId: reader.id, groupId: club.groupId, sourceId: "source-1" };
   const position = { kind: "pdf" as const, page: 5, scrollRatio: 0, zoom: 100, percentage: 0.4 };
@@ -458,6 +475,34 @@ describe("private reader state", () => {
     expect(update(signedOut, RequestedPositionSync())[1]).toEqual([]);
     const [late] = update(signedOut, RestoredReaderBookmarks({ ...scope, bookmarks: [bookmark] }));
     expect(late.reader?.bookmarks).toEqual([]);
+  });
+
+  it("requires a fresh club response before restoring for a different account", () => {
+    const [opened] = update(inClub(), SelectedBook({ sourceId: scope.sourceId }));
+    const replacement = { ...reader, id: "reader-2" };
+
+    const [changed, commands] = update(opened, LoadedSession({ user: replacement }));
+    expect(changed.reader?.userId).toBeNull();
+    expect(commands.map(({ name }) => name)).toContain("LoadGroup");
+    expect(commands.map(({ name }) => name)).not.toContain("RestoreReaderPosition");
+
+    const groupReply = {
+      groupRef: "club-alpha",
+      group: club,
+      membership: { isMember: true, role: "owner" as const },
+    };
+    const [stale] = update(
+      changed,
+      LoadedGroup({ ...groupReply, members: [{ ...reader, role: "owner" }] }),
+    );
+    expect(stale.reader?.userId).toBeNull();
+
+    const [confirmed, restores] = update(
+      stale,
+      LoadedGroup({ ...groupReply, members: [{ ...replacement, role: "owner" }] }),
+    );
+    expect(confirmed.reader?.userId).toBe(replacement.id);
+    expect(restores.map(({ name }) => name)).toContain("RestoreReaderPosition");
   });
 
   it("does not keep syncing when a club refresh reports lost membership", () => {
