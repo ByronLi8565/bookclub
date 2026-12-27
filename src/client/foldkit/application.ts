@@ -179,7 +179,6 @@ export const UploadOverlay = ts("UploadOverlay");
 export const CommandPaletteOverlay = ts("CommandPaletteOverlay");
 export const InviteOverlay = ts("InviteOverlay", {
   groupRef: Schema.String,
-  displayName: Schema.String,
   sourceId: Schema.optionalKey(Schema.String),
 });
 export const Overlay = Schema.Union([
@@ -984,9 +983,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       keywords: ["invite link", "share"],
       message: OpenedOverlay({
         overlay: InviteOverlay(
-          model.reader === null
-            ? { groupRef, displayName: group.displayName }
-            : { groupRef, displayName: group.displayName, sourceId: model.reader.sourceId },
+          model.reader === null ? { groupRef } : { groupRef, sourceId: model.reader.sourceId },
         ),
       }),
     });
@@ -2204,18 +2201,9 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [{ ...model, newPassword: message.password }, []];
     case "SignedOut":
       return [
-        {
-          ...model,
-          // Signing out leaves you on the clubs card as an anonymous reader,
-          // not staring at the form you just left.
-          session: AnonymousSession(),
-          groups: [],
-          groupsStatus: "idle",
-          accountPasskeys: [],
-          hasPassword: false,
-          accountSecurityStatus: "idle",
-          accountBusy: false,
-        },
+        // Signing out leaves you on the clubs card as an anonymous reader, not
+        // staring at the form you just left.
+        { ...updateSlices(model, NoSession())[0], accountBusy: false },
         [PushUrl({ href: hrefFor(Home()) })],
       ];
     case "RequestedSignOut":
@@ -2759,6 +2747,33 @@ const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): H
         [value],
       );
 
+const backToClubs = (className: string, h: HtmlBuilder<Message>): Html =>
+  h.a([h.Class(className), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")], ["\u2039"]);
+
+const settingsButton = (className: string, h: HtmlBuilder<Message>): Html =>
+  h.button(
+    [
+      h.Type("button"),
+      h.Class(`${className} icon-button`),
+      h.AriaLabel("settings"),
+      h.Title("Settings"),
+      h.OnClick(InvokedUserCommand({ id: "app.settings" })),
+    ],
+    [settingsIconView(h)],
+  );
+
+const infoButton = (className: string, h: HtmlBuilder<Message>): Html =>
+  h.button(
+    [
+      h.Type("button"),
+      h.Class(className),
+      h.AriaLabel("open info"),
+      h.Title("About & release log"),
+      h.OnClick(InvokedUserCommand({ id: "app.info" })),
+    ],
+    ["i"],
+  );
+
 export const workspaceHeaderView = (
   model: Model,
   displayName: string,
@@ -2767,32 +2782,11 @@ export const workspaceHeaderView = (
   h.header(
     [h.Class("topbar")],
     [
-      h.a(
-        [h.Class("topbar-home"), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")],
-        ["\u2039"],
-      ),
+      backToClubs("topbar-home", h),
       renamableTitle(model, displayName, h),
       presenceIndicatorView(model.notes.peers.length, InvokedUserCommand({ id: "club.people" }), h),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("settings-button icon-button"),
-          h.AriaLabel("settings"),
-          h.Title("Settings"),
-          h.OnClick(InvokedUserCommand({ id: "app.settings" })),
-        ],
-        [settingsIconView(h)],
-      ),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("workspace-info-button"),
-          h.AriaLabel("open info"),
-          h.Title("About & release log"),
-          h.OnClick(InvokedUserCommand({ id: "app.info" })),
-        ],
-        ["i"],
-      ),
+      settingsButton("settings-button", h),
+      infoButton("workspace-info-button", h),
     ],
   );
 
@@ -2823,29 +2817,9 @@ const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
     [h.Class("home-top-buttons")],
     [
       ...(model.session._tag === "AuthenticatedSession"
-        ? [
-            h.button(
-              [
-                h.Type("button"),
-                h.Class("home-settings-button icon-button"),
-                h.AriaLabel("settings"),
-                h.Title("Settings"),
-                h.OnClick(InvokedUserCommand({ id: "app.settings" })),
-              ],
-              [settingsIconView(h)],
-            ),
-          ]
+        ? [settingsButton("home-settings-button", h)]
         : []),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("home-info-button"),
-          h.AriaLabel("open info"),
-          h.Title("About & release log"),
-          h.OnClick(InvokedUserCommand({ id: "app.info" })),
-        ],
-        ["i"],
-      ),
+      infoButton("home-info-button", h),
     ],
   );
 
@@ -2886,12 +2860,6 @@ const loginCorner = (model: Model, h: HtmlBuilder<Message>): Html =>
           ],
   );
 
-const backToClubs = (h: HtmlBuilder<Message>): Html =>
-  h.a(
-    [h.Class("home-back"), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")],
-    ["\u2039"],
-  );
-
 const clubList = (model: Model, h: HtmlBuilder<Message>): Html =>
   model.session._tag === "LoadingSession"
     ? loadingView(h, "loading--home-clubs")
@@ -2907,23 +2875,18 @@ const clubList = (model: Model, h: HtmlBuilder<Message>): Html =>
                   : "no clubs yet \u2014 create one above",
               ],
             )
-        : model.groupsStatus === "loading"
+        : model.groupsStatus === "loading" || model.groupsStatus === "failed"
           ? h.div(
               [h.Class("home-club-results")],
               [
                 clubListItems(model, h),
-                h.span([h.Class("home-clubs-status"), h.Role("status")], ["refreshing clubs…"]),
+                h.span(
+                  [h.Class("home-clubs-status"), h.Role("status")],
+                  [model.groupsStatus === "loading" ? "refreshing clubs…" : "showing saved clubs"],
+                ),
               ],
             )
-          : model.groupsStatus === "failed"
-            ? h.div(
-                [h.Class("home-club-results")],
-                [
-                  clubListItems(model, h),
-                  h.span([h.Class("home-clubs-status"), h.Role("status")], ["showing saved clubs"]),
-                ],
-              )
-            : clubListItems(model, h)
+          : clubListItems(model, h)
       : h.span([h.Class("home-existing-label")], ["sign in to see your clubs"]);
 
 const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -2940,12 +2903,7 @@ const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
               h.Class("login-link plain-button"),
               h.Title("Invite people"),
               h.OnClick(
-                OpenedOverlay({
-                  overlay: InviteOverlay({
-                    groupRef: groupUrlName(group),
-                    displayName: group.displayName,
-                  }),
-                }),
+                OpenedOverlay({ overlay: InviteOverlay({ groupRef: groupUrlName(group) }) }),
               ),
             ],
             ["invite"],
@@ -3266,14 +3224,14 @@ export const accountSectionView = (model: Model, h: HtmlBuilder<Message>): Html[
 /** A club that cannot be shown, on the same card the clubs list lives on. */
 const clubMessageView = (h: HtmlBuilder<Message>, title: string, body: string): Html =>
   homeCard(h, [
-    backToClubs(h),
+    backToClubs("home-back", h),
     h.div([h.Class("home-main")], [h.h1([h.Class("home-title")], [title]), h.p([], [body])]),
   ]);
 
 /** A club with no book yet: the one place a book gets added from. */
 const noBookView = (group: GroupSummary, h: HtmlBuilder<Message>): Html =>
   homeCard(h, [
-    backToClubs(h),
+    backToClubs("home-back", h),
     h.div(
       [h.Class("home-main")],
       [
@@ -3385,7 +3343,7 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
     );
   }
   const group = model.currentGroup;
-  if (group === null || group.publicId !== groupRef.slice(groupRef.lastIndexOf("-") + 1)) {
+  if (group === null || !routeShowsClub(model, group.publicId)) {
     return workspaceLoadingView(model, h);
   }
   if (model.membership !== null && !model.membership.isMember) {
