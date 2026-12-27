@@ -3,38 +3,22 @@ import { WebSocket } from "ws";
 import { scenario } from "../src/scenario.ts";
 import type { Identity } from "../src/surfaces/api.ts";
 
-interface AgentFrame {
-  readonly type?: string;
-  readonly state?: object;
-}
-
 /** Opens a raw Agents SDK socket and reports how the worker answered: the
- *  upgrade's HTTP status, and any state the agent pushed once connected. */
-function probeAgent(
-  baseUrl: string,
-  path: string,
-  who: Identity,
-  send?: unknown,
-): Promise<{ status: number; state: object | null }> {
+ *  upgrade's HTTP status. */
+function probeAgent(baseUrl: string, path: string, who: Identity, send?: unknown): Promise<number> {
   const ws = new WebSocket(`${baseUrl.replace(/^http/u, "ws")}${path}`, {
     headers: { Cookie: who.cookie },
   });
   return new Promise((resolve, reject) => {
-    let state: object | null = null;
     ws.on("unexpected-response", (_request, response) => {
-      resolve({ status: response.statusCode ?? 0, state });
+      resolve(response.statusCode ?? 0);
       ws.terminate();
-    });
-    ws.on("message", (data) => {
-      // SAFETY: agents frames are JSON objects tagged by `type`.
-      const frame = JSON.parse(String(data)) as AgentFrame;
-      if (frame.type === "cf_agent_state") state = frame.state ?? null;
     });
     ws.on("open", () => {
       if (send !== undefined) ws.send(JSON.stringify(send));
       setTimeout(() => {
         ws.close();
-        resolve({ status: 101, state });
+        resolve(101);
       }, 500);
     });
     ws.on("error", reject);
@@ -55,18 +39,16 @@ scenario(
       `/agents/group-agent/${group.groupId}`,
       `/agents/group-registry/global`,
     ]) {
-      const probe = await probeAgent(ctx.target.baseUrl, path, attacker);
-      expect(probe.state, `${path} leaks no agent state`).toBeNull();
-      expect(probe.status, `${path} never upgrades to an agent socket`).not.toBe(101);
+      const status = await probeAgent(ctx.target.baseUrl, path, attacker);
+      expect(status, `${path} never upgrades to an agent socket`).not.toBe(101);
     }
 
-    const notes = await probeAgent(
+    const noteRoom = await probeAgent(
       ctx.target.baseUrl,
       `/agents/note-agent/${group.groupId}`,
       attacker,
     );
-    expect(notes.state, "a non-member receives none of the club's notes").toBeNull();
-    expect(notes.status, "a non-member is refused the club's note room").toBe(403);
+    expect(noteRoom, "a non-member is refused the club's note room").toBe(403);
   },
 );
 

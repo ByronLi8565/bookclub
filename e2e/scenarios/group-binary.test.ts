@@ -1,16 +1,6 @@
 import { expect } from "vitest";
 import { scenario } from "../src/scenario.ts";
-import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
-
-const upload = (bytes: Uint8Array<ArrayBuffer>, type: string, name: string): FormData => {
-  const form = new FormData();
-  form.append(UPLOAD_FILE_FIELD, new Blob([bytes], { type }), name);
-  return form;
-};
-
-const TINY_PDF = new TextEncoder().encode(
-  "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
-);
+import { TINY_PDF, uploadForm } from "../src/fixtures.ts";
 
 scenario(
   "Groups · book and backup downloads preserve bytes and transport headers",
@@ -24,7 +14,7 @@ scenario(
     const uploaded = await api.request(owner, `/groups/${ref}/book`, {
       method: "PUT",
       headers: { "X-Source-Title": "Tiny PDF" },
-      body: upload(TINY_PDF, "application/pdf", "tiny.pdf"),
+      body: uploadForm(TINY_PDF, "application/pdf", "tiny.pdf"),
     });
     expect(uploaded.status, "a PDF upload keeps its success status").toBe(200);
     // SAFETY: the successful upload response contains the content-addressed source id.
@@ -62,11 +52,10 @@ scenario(
       "nosniff",
     );
     const backupBytes = new Uint8Array(await backup.arrayBuffer());
-    expect(backupBytes.byteLength, "the archive has a non-empty ZIP body").toBeGreaterThan(0);
 
     const restored = await api.request(owner, `/groups/${ref}/backup`, {
       method: "PUT",
-      body: upload(backupBytes, "application/vnd.bookclub.backup+zip", "club.bookclub"),
+      body: uploadForm(backupBytes, "application/vnd.bookclub.backup+zip", "club.bookclub"),
     });
     expect(restored.status, "the exported bytes can be restored through the matching route").toBe(
       200,

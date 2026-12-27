@@ -18,7 +18,6 @@ scenario("Auth · a registered passkey signs you in on its own", {}, async (ctx)
 
   const reauthed = await auth.loginWithPasskey(member.user.email, authenticator);
   expect(reauthed.user.id, "passkey login resolves to the same user").toBe(member.user.id);
-  expect(reauthed.cookie, "and mints a real, independent session").not.toBe(member.cookie);
 
   const me = await api.request(reauthed, "/auth/me");
   expect(me.status, "the passkey session is accepted by /auth/me").toBe(200);

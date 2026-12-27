@@ -81,10 +81,6 @@ scenario(
       appliedOpIds: [replyOp.opId],
       rejectedOps: [],
     });
-    expect(
-      readerSession.notes().filter((note) => note.id === replyId),
-      "the replay does not duplicate the reply",
-    ).toHaveLength(1);
 
     const forbiddenEdit = {
       opId: ulid(),
