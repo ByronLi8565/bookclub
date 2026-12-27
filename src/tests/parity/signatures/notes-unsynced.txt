@@ -58,7 +58,7 @@ aside.note-panel
                       "2"
                     button.quote.truncate[type=button title=Jump to highlight]
                       "Reader Two replied Aug 14, 7:01 PM"
-                    span.note-sync.note-sync--failed[title=This change couldn't sync and was skipped]
+                    span.note-sync.note-sync--failed[title=This couldn't sync, so others can't see it]
                       "⚠ unsynced"
                     button.reply[type=button aria-label=reply title=Reply]
                       "↩"

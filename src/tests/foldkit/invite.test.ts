@@ -59,7 +59,7 @@ const render = async (model: InviteModel): Promise<HTMLElement> => {
       init: () => [model, []],
       update: (current) => [current, []],
       // Closing is the host's message; the test only needs one that type-checks.
-      view: (current, h) => inviteView(current, { group, onClose: FailedInvite() }, h),
+      view: (current, h) => inviteView(current, { group, onClose: FailedInvite({ groupRef }) }, h),
       devTools: false,
       slow: false,
     }),
@@ -99,7 +99,7 @@ describe("Foldkit invite stories", () => {
       Story.message(SubmittedInvite({ groupRef, sourceId })),
       Story.model((model) => expect(model.busy).toBe(true)),
       Story.Command.expectExact(SendInvite({ groupRef, email: "reader@bookclub.test", sourceId })),
-      Story.Command.resolve(SendInvite, SentInvite({ email: "reader@bookclub.test" })),
+      Story.Command.resolve(SendInvite, SentInvite({ groupRef, email: "reader@bookclub.test" })),
       Story.model((model) => {
         expect(model.email).toBe("");
         expect(model.busy).toBe(false);
@@ -113,12 +113,23 @@ describe("Foldkit invite stories", () => {
       Story.given(loaded()),
       Story.message(ChangedInviteEmail({ email: "reader@bookclub.test" })),
       Story.message(SubmittedInvite({ groupRef })),
-      Story.Command.resolve(SendInvite, FailedInvite()),
+      Story.Command.resolve(SendInvite, FailedInvite({ groupRef })),
       Story.model((model) => {
         expect(model.email).toBe("reader@bookclub.test");
         expect(model.busy).toBe(false);
       }),
     );
+  });
+
+  it("keeps an address being typed when another club's invite settles late", () => {
+    const typing = { ...loaded(), email: "reader@bookclub.test", busy: true };
+    const elsewhere = "other-club-xyz789";
+    for (const late of [
+      SentInvite({ groupRef: elsewhere, email: "friend@bookclub.test" }),
+      FailedInvite({ groupRef: elsewhere }),
+    ]) {
+      expect(updateInvite(typing, late)).toEqual([typing, []]);
+    }
   });
 
   it("says Copied for a beat and then stops saying it", () => {

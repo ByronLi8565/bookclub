@@ -345,7 +345,7 @@ export const StartedCreatingClub = m("StartedCreatingClub");
 export const CancelledCreatingClub = m("CancelledCreatingClub");
 export const FailedCreateGroup = m("FailedCreateGroup", { error: Schema.String });
 export const JoinedGroup = m("JoinedGroup", { group: GroupSummary });
-export const FailedJoin = m("FailedJoin");
+export const FailedJoin = m("FailedJoin", { groupRef: Schema.String });
 export const RequestedUrl = m("RequestedUrl", { href: Schema.String });
 export const LeftForExternalUrl = m("LeftForExternalUrl", { href: Schema.String });
 export const LeftTheApp = m("LeftTheApp");
@@ -869,7 +869,7 @@ export const JoinGroup = Command.define("JoinGroup", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.join({ params: { groupRef }, payload: { token } })),
       Effect.map(({ group }) => JoinedGroup({ group })),
-      Effect.catch(() => Effect.succeed(FailedJoin())),
+      Effect.catch(() => Effect.succeed(FailedJoin({ groupRef }))),
     ),
 });
 
@@ -1265,7 +1265,7 @@ const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
           { ...model, notes },
           errorToast(
             "Some changes couldn't sync",
-            "A note was edited or removed by someone else. Your change to it was skipped.",
+            "A note you changed was edited or removed by someone else. Notes marked unsynced are only on this device.",
           ),
         )
       : [{ ...model, notes }, []];
@@ -2289,8 +2289,17 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [model, [LoadExternalUrl({ href: message.href })]];
     case "LeftTheApp":
       return [model, []];
-    case "FailedJoin":
-      return withToast(model, errorToast("Invite failed", "That invite link isn't valid."));
+    case "FailedJoin": {
+      const [told, toastCommands] = withToast(
+        model,
+        errorToast("Invite failed", "That invite link isn't valid."),
+      );
+      // The club was held back until the invite settled, so it is asked for again.
+      return model.route._tag === "Club" &&
+        routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
+        ? [told, [...toastCommands, LoadGroup({ groupRef: model.route.groupRef })]]
+        : [told, toastCommands];
+    }
     case "FailedClientCommand":
       return withToast(model, errorToast("Something went wrong", message.message));
     case "CompletedPasskeyRegistration":

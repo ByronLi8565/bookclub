@@ -896,7 +896,7 @@ const noteCardHtml = <Message>(
                         ),
                         h.Title(
                           sync === "failed"
-                            ? "This change couldn't sync and was skipped"
+                            ? "This couldn't sync, so others can't see it"
                             : "Not yet synced — will send when you reconnect",
                         ),
                       ],

@@ -47,8 +47,8 @@ export const SubmittedInvite = m("SubmittedInvite", {
   groupRef: Schema.String,
   sourceId: Schema.optionalKey(Schema.String),
 });
-export const SentInvite = m("SentInvite", { email: Schema.String });
-export const FailedInvite = m("FailedInvite");
+export const SentInvite = m("SentInvite", { groupRef: Schema.String, email: Schema.String });
+export const FailedInvite = m("FailedInvite", { groupRef: Schema.String });
 export const CopiedInviteLink = m("CopiedInviteLink");
 export const MarkedInviteLinkCopied = m("MarkedInviteLinkCopied");
 export const FailedInviteLinkCopy = m("FailedInviteLinkCopy");
@@ -135,8 +135,8 @@ export const SendInvite = Command.define("SendInvite", {
           payload: sourceId === undefined ? { email } : { email, sourceId },
         }),
       ),
-      Effect.as(SentInvite({ email })),
-      Effect.catch(() => Effect.succeed(FailedInvite())),
+      Effect.as(SentInvite({ groupRef, email })),
+      Effect.catch(() => Effect.succeed(FailedInvite({ groupRef }))),
     ),
 });
 
@@ -198,9 +198,11 @@ export const updateInvite = (
           ]
         : [model, []];
     case "SentInvite":
-      return [{ ...model, email: "", busy: false }, []];
+      return message.groupRef === model.groupRef
+        ? [{ ...model, email: "", busy: false }, []]
+        : [model, []];
     case "FailedInvite":
-      return [{ ...model, busy: false }, []];
+      return message.groupRef === model.groupRef ? [{ ...model, busy: false }, []] : [model, []];
     case "FailedInviteLinkRotation":
       return message.groupRef === model.groupRef
         ? [{ ...model, rotating: false }, []]

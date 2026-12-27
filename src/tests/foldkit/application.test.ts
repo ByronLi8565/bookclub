@@ -18,6 +18,7 @@ import {
   RenamedBook,
   ReplaceUrl,
   RenamedGroup,
+  FailedJoin,
   JoinGroup,
   JoinedGroup,
   SaveParsedBookTitle,
@@ -791,6 +792,27 @@ describe("signing in on a club's own page", () => {
       Story.Command.resolve(JoinGroup, JoinedGroup({ group: club })),
       Story.Command.resolve(ReplaceUrl, LeftTheApp()),
     );
+  });
+
+  it("shows the club as closed, not loading forever, when the invite is refused", () => {
+    const [signedIn] = update(
+      visiting(`/clubs/${groupRef}?invite=spent`),
+      LoadedSession({ user: reader }),
+    );
+    const asVisitor = LoadedGroup({
+      groupRef,
+      group: club,
+      membership: { isMember: false, role: null },
+      members: [],
+    });
+    const [joining] = update(signedIn, asVisitor);
+    const [refused, commands] = update(joining, FailedJoin({ groupRef }));
+    expect(refused.toasts.at(-1)?.title).toBe("Invite failed");
+    expect(commandNames(commands)).toContain(LoadGroup.name);
+
+    const [closed, afterwards] = update(refused, asVisitor);
+    expect(closed.currentGroup).toEqual(club);
+    expect(commandNames(afterwards)).not.toContain(JoinGroup.name);
   });
 
   it("asks for the club only once when the reader was already signed in", () => {
