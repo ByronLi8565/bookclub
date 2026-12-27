@@ -13,7 +13,7 @@ div.modal-backdrop[role=presentation]
               "Page layout"
           div.settings-item-control
             div.book-menu.settings-dropdown
-              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader page layout aria-expanded=false title=Reader page layout]
+              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader page layout aria-expanded=false aria-haspopup=menu title=Reader page layout]
                 span
                   "Single page"
                 span.book-menu-arrow[aria-hidden]
@@ -26,7 +26,7 @@ div.modal-backdrop[role=presentation]
               "Arrow keys try to scroll before turning page."
           div.settings-item-control
             div.book-menu.settings-dropdown
-              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader smart arrow keys aria-expanded=false title=Reader smart arrow keys]
+              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader smart arrow keys aria-expanded=false aria-haspopup=menu title=Reader smart arrow keys]
                 span
                   "Instant"
                 span.book-menu-arrow[aria-hidden]
@@ -36,7 +36,7 @@ div.modal-backdrop[role=presentation]
             h2.settings-item-head
               "Theme"
           div.theme-swatch-grid[role=radiogroup aria-label=Theme]
-            button.is-active.theme-swatch[type=button role=radio title=Default]
+            button.is-active.theme-swatch[type=button role=radio aria-checked title=Default]
               span.theme-swatch-preview[aria-hidden]
                 span.theme-swatch-chip
                 span.theme-swatch-chip
@@ -44,7 +44,7 @@ div.modal-backdrop[role=presentation]
                 span.theme-swatch-chip
               span.theme-swatch-label
                 "Default"
-            button.theme-swatch[type=button role=radio title=Dark]
+            button.theme-swatch[type=button role=radio aria-checked=false title=Dark]
               span.theme-swatch-preview[aria-hidden]
                 span.theme-swatch-chip
                 span.theme-swatch-chip
@@ -52,7 +52,7 @@ div.modal-backdrop[role=presentation]
                 span.theme-swatch-chip
               span.theme-swatch-label
                 "Dark"
-            button.theme-swatch[type=button role=radio title=Sepia]
+            button.theme-swatch[type=button role=radio aria-checked=false title=Sepia]
               span.theme-swatch-preview[aria-hidden]
                 span.theme-swatch-chip
                 span.theme-swatch-chip
@@ -60,7 +60,7 @@ div.modal-backdrop[role=presentation]
                 span.theme-swatch-chip
               span.theme-swatch-label
                 "Sepia"
-            button.theme-swatch[type=button role=radio title=Paper]
+            button.theme-swatch[type=button role=radio aria-checked=false title=Paper]
               span.theme-swatch-preview[aria-hidden]
                 span.theme-swatch-chip
                 span.theme-swatch-chip
@@ -68,7 +68,7 @@ div.modal-backdrop[role=presentation]
                 span.theme-swatch-chip
               span.theme-swatch-label
                 "Paper"
-            button.theme-swatch[type=button role=radio title=Low contrast]
+            button.theme-swatch[type=button role=radio aria-checked=false title=Low contrast]
               span.theme-swatch-preview[aria-hidden]
                 span.theme-swatch-chip
                 span.theme-swatch-chip
@@ -76,7 +76,7 @@ div.modal-backdrop[role=presentation]
                 span.theme-swatch-chip
               span.theme-swatch-label
                 "Low contrast"
-            button.theme-swatch[type=button role=radio title=Custom]
+            button.theme-swatch[type=button role=radio aria-checked=false title=Custom]
               span.theme-swatch-preview[aria-hidden]
                 span.theme-swatch-chip
                 span.theme-swatch-chip
