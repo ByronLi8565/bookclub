@@ -2,7 +2,7 @@
 // oxlint-disable no-underscore-dangle
 
 import { Effect, Fiber, Stream } from "effect";
-import { $createParagraphNode, $createTextNode, $getRoot, type LexicalEditor } from "lexical";
+import { $getRoot, REDO_COMMAND, UNDO_COMMAND, type LexicalCommand } from "lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NOTE_EDITOR_INPUT_CLASS,
@@ -16,6 +16,7 @@ import {
   NOTE_IMAGE_TAG,
   type NoteImageWidget,
 } from "../../client/logic/notes/noteImageElement.ts";
+import { attachedEditor, writeBody, type LexicalHost } from "./noteEditorSupport.ts";
 
 interface EditorArgs {
   initialBody: string;
@@ -32,10 +33,6 @@ const defaultArgs: EditorArgs = {
   imageUrlBase: "/groups/g1/images",
   extractHashtags: false,
 };
-
-interface LexicalHost {
-  __lexicalEditor?: LexicalEditor;
-}
 
 const mountEditor = (element: Element, args: Partial<typeof defaultArgs> = {}) => {
   const messages: NoteEditorMessage[] = [];
@@ -66,27 +63,6 @@ const pasteInto = (element: Element, files: readonly File[]): (() => boolean) =>
   return () => event.defaultPrevented;
 };
 
-const attachedEditor = (element: Element): LexicalEditor => {
-  // SAFETY: Lexical stores the attached editor on its root element; absence is handled below.
-  const editor = (element as LexicalHost).__lexicalEditor;
-  if (!editor) throw new Error("no editor attached to the mounted element");
-  return editor;
-};
-
-const writeBody = (editor: LexicalEditor, text: string): void => {
-  editor.update(
-    () => {
-      const root = $getRoot();
-      root.clear();
-      const paragraph = $createParagraphNode();
-      paragraph.append($createTextNode(text));
-      root.append(paragraph);
-      paragraph.selectEnd();
-    },
-    { discrete: true },
-  );
-};
-
 describe("Lexical Mount", () => {
   let element: HTMLElement;
 
@@ -107,7 +83,7 @@ describe("Lexical Mount", () => {
     const mounted = mountEditor(element, { initialBody: "> quoted\n\nplain body" });
 
     await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
-    expect(mounted.drafts().at(-1)).toMatchObject({ body: "> quoted\n\nplain body", imageIds: [] });
+    expect(mounted.drafts().at(-1)).toMatchObject({ body: "> quoted\n\nplain body" });
     expect(element.classList.contains(NOTE_EDITOR_INPUT_CLASS)).toBe(true);
     expect(element.getAttribute("contenteditable")).toBe("true");
 
@@ -118,15 +94,12 @@ describe("Lexical Mount", () => {
     const imageId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
     const mounted = mountEditor(element, { initialBody: `[[image:${imageId}:50]]` });
     await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
-    expect(mounted.drafts().at(-1)).toMatchObject({
-      body: `[[image:${imageId}:50]]`,
-      imageIds: [imageId],
-    });
+    expect(mounted.drafts().at(-1)).toMatchObject({ body: `[[image:${imageId}:50]]` });
 
     writeBody(attachedEditor(element), "an edited note");
 
     await vi.waitFor(() =>
-      expect(mounted.drafts().at(-1)).toMatchObject({ body: "an edited note", imageIds: [] }),
+      expect(mounted.drafts().at(-1)).toMatchObject({ body: "an edited note" }),
     );
 
     await mounted.release();
@@ -246,22 +219,15 @@ describe("Lexical Mount", () => {
     await mounted.release();
   });
 
-  it("removes an image from the document and reports the upload it left behind", async () => {
+  it("removes an image from the document", async () => {
     const imageId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
     const mounted = mountEditor(element, { initialBody: `[[image:${imageId}]]` });
     await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
 
     emitFromWidget(widgetIn(element), NOTE_IMAGE_REMOVED, { imageId });
 
-    await vi.waitFor(() =>
-      expect(
-        mounted.messages.some(
-          (message) => message._tag === "RemovedNoteImage" && message.imageId === imageId,
-        ),
-      ).toBe(true),
-    );
-    expect(element.querySelector(NOTE_IMAGE_TAG)).toBeNull();
-    expect(mounted.drafts().at(-1)).toMatchObject({ body: "", imageIds: [] });
+    await vi.waitFor(() => expect(element.querySelector(NOTE_IMAGE_TAG)).toBeNull());
+    await vi.waitFor(() => expect(mounted.drafts().at(-1)).toMatchObject({ body: "" }));
 
     await mounted.release();
   });
@@ -317,6 +283,90 @@ describe("Lexical Mount", () => {
     // Retrying puts it back in flight rather than leaving it marked failed.
     expect(widgetIn(element).status).toBe("uploading");
 
+    await mounted.release();
+  });
+
+  const command = async (name: LexicalCommand<void>): Promise<void> => {
+    // oxlint-disable-next-line unicorn/no-useless-undefined
+    attachedEditor(element).dispatchCommand(name, undefined);
+    await Promise.resolve();
+  };
+
+  const text = () => attachedEditor(element).read(() => $getRoot().getTextContent());
+
+  it("undoes and redoes what the reader wrote, but never the text it opened with", async () => {
+    const mounted = mountEditor(element, { initialBody: "the posted words" });
+    await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
+    writeBody(attachedEditor(element), "a rewrite");
+
+    await command(UNDO_COMMAND);
+    expect(text()).toBe("the posted words");
+    await command(UNDO_COMMAND);
+    expect(text()).toBe("the posted words");
+    await command(REDO_COMMAND);
+    expect(text()).toBe("a rewrite");
+
+    await mounted.release();
+  });
+
+  it("starts each draft with its own undo history", async () => {
+    const first = mountEditor(element, { initialBody: "first draft" });
+    await vi.waitFor(() => expect(first.drafts()).not.toHaveLength(0));
+    writeBody(attachedEditor(element), "first draft, edited");
+    await first.release();
+    const second = mountEditor(element, { initialBody: "second draft" });
+    await vi.waitFor(() => expect(second.drafts()).not.toHaveLength(0));
+
+    await command(UNDO_COMMAND);
+
+    expect(text()).toBe("second draft");
+    await second.release();
+  });
+
+  it("undoes past a hashtag that was taken out of the text", async () => {
+    const mounted = mountEditor(element, { initialBody: "before", extractHashtags: true });
+    await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
+    writeBody(attachedEditor(element), "a thought ##idea ");
+    await vi.waitFor(() => expect(text()).toBe("a thought "));
+
+    await command(UNDO_COMMAND);
+
+    expect(text()).toBe("before");
+    await mounted.release();
+  });
+
+  it("brings back an image as it now is, not as it was mid-upload", async () => {
+    const imageId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const mounted = mountEditor(element);
+    await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
+    vi.stubGlobal("URL", { ...URL, createObjectURL: () => "blob:preview", revokeObjectURL() {} });
+    await Effect.runPromise(noteEditor.insertPendingImage("token-3", imageFile()));
+    writeBody(attachedEditor(element), "the picture is gone");
+    await Effect.runPromise(noteEditor.resolvePendingImage("token-3", imageId));
+
+    await command(UNDO_COMMAND);
+
+    await vi.waitFor(() =>
+      expect(mounted.drafts().at(-1)).toMatchObject({
+        body: `[[image:${imageId}]]`,
+        unresolvedImages: 0,
+      }),
+    );
+    expect(widgetIn(element).src).toBe(`/groups/g1/images/${imageId}`);
+
+    await mounted.release();
+  });
+
+  it("keeps an image whose upload lands after the composer was re-seeded", async () => {
+    const imageId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const mounted = mountEditor(element, { initialBody: "> another passage" });
+    await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
+
+    await Effect.runPromise(noteEditor.resolvePendingImage("earlier-token", imageId));
+
+    await vi.waitFor(() =>
+      expect(mounted.drafts().at(-1)?.body).toBe(`> another passage\n\n[[image:${imageId}]]`),
+    );
     await mounted.release();
   });
 });

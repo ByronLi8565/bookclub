@@ -3,9 +3,15 @@ import { Command } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import { createKeyedLazy, type Html, type HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
+import { afterPaint } from "foldkit/render";
 import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
-import { isHiddenTag, isReservedTag, normalizeTag } from "../../shared/notes/tags.ts";
+import {
+  isHiddenTag,
+  isReservedTag,
+  normalizeTag,
+  processNoteHashtags,
+} from "../../shared/notes/tags.ts";
 import {
   HIGHLIGHT_TAG,
   Highlight,
@@ -45,7 +51,6 @@ import {
   FailedNoteEditor,
   NoteDraftEditor,
   PastedNoteImage,
-  RemovedNoteImage,
   RetriedNoteImage,
   noteEditor,
 } from "./mounts/lexical.ts";
@@ -80,7 +85,10 @@ export const NotesModel = Schema.Struct({
   draftTags: Schema.Array(Schema.String),
   draftHighlights: Schema.Array(Highlight),
   focusedNoteId: Schema.NullOr(Schema.String),
-  draftImageIds: Schema.Array(Schema.String),
+  /** Images uploaded for this draft, whether or not it still shows them. They
+   *  are the only ones it may delete: an image the edited note arrived with
+   *  belongs to that note, and never appears here. */
+  uploadedImageIds: Schema.Array(Schema.String),
   /** Images in the editor whose upload has not settled. */
   unresolvedImages: Schema.Number,
   /** The club whose draft the editor is holding, learned from the editor
@@ -123,13 +131,16 @@ export const AttachedNoteHighlight = m("AttachedNoteHighlight", { highlight: Hig
 export const FocusedNoteHighlight = m("FocusedNoteHighlight", {
   highlightId: Schema.NullOr(Schema.String),
 });
+/** An operation the composer did not write, such as a highlight. */
 export const SubmittedNoteOperation = m("SubmittedNoteOperation", { op: NoteOp });
+export const SubmittedNoteDraft = m("SubmittedNoteDraft", { op: NoteOp });
 export const UploadedNoteImage = m("UploadedNoteImage", {
   token: Schema.String,
   imageId: Schema.String,
 });
 export const FailedNoteImageUpload = m("FailedNoteImageUpload", { token: Schema.String });
 export const CompletedImageAction = m("CompletedImageAction");
+export const CompletedNoteScroll = m("CompletedNoteScroll");
 export const StartedNoteReply = m("StartedNoteReply", { noteId: Schema.String });
 export const RemovedNoteDraftTag = m("RemovedNoteDraftTag", { tag: Schema.String });
 export const AskedNoteDelete = m("AskedNoteDelete", { noteId: Schema.String });
@@ -151,9 +162,11 @@ export const NotesMessage = Schema.Union([
   AttachedNoteHighlight,
   FocusedNoteHighlight,
   SubmittedNoteOperation,
+  SubmittedNoteDraft,
   UploadedNoteImage,
   FailedNoteImageUpload,
   CompletedImageAction,
+  CompletedNoteScroll,
   StartedNoteReply,
   RemovedNoteDraftTag,
   AskedNoteDelete,
@@ -168,7 +181,6 @@ export const NotesMessage = Schema.Union([
   ToggledNoteFilterMode,
   ClearedNoteFilters,
   RetriedNoteImage,
-  RemovedNoteImage,
   ConnectedNoteAgent,
   FailedNoteAgentConnection,
   ReleasedNoteAgent,
@@ -272,8 +284,8 @@ export const MarkNoteImageFailed = Command.define("MarkNoteImageFailed", {
     noteEditor.failPendingImage(token).pipe(Effect.as(CompletedImageAction())),
 });
 
-/** An image dropped from the draft is deleted rather than left behind for a
- *  note that never arrives. */
+/** An image uploaded for a draft is deleted rather than left behind for a note
+ *  that never arrives. */
 export const DiscardNoteImage = Command.define("DiscardNoteImage", {
   args: { groupRef: Schema.String, imageId: Schema.String },
   messages: [CompletedImageAction],
@@ -282,6 +294,30 @@ export const DiscardNoteImage = Command.define("DiscardNoteImage", {
       Effect.flatMap((client) => client.groups.deleteImage({ params: { groupRef, imageId } })),
       Effect.as(CompletedImageAction()),
       Effect.catch(() => Effect.succeed(CompletedImageAction())),
+    ),
+});
+
+/**
+ * Moves only the list. `scrollIntoView` would also scroll the clipped
+ * containers around it, which drags a hidden notes pane over the book.
+ */
+export const ScrollToNote = Command.define("ScrollToNote", {
+  args: { seq: Schema.Number },
+  messages: [CompletedNoteScroll],
+  execute: ({ seq }) =>
+    afterPaint.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          const note = document.getElementById(`note-${seq}`);
+          const panel = note?.closest(".note-panel");
+          if (!note || !panel) return;
+          const noteBox = note.getBoundingClientRect();
+          const panelBox = panel.getBoundingClientRect();
+          const above = Math.max(0, (panelBox.height - noteBox.height) / 2);
+          panel.scrollBy({ top: noteBox.top - panelBox.top - above, behavior: "smooth" });
+        }),
+      ),
+      Effect.as(CompletedNoteScroll()),
     ),
 });
 
@@ -296,7 +332,7 @@ export const initialNotesModel = (): NotesModel => ({
   draftTags: [],
   draftHighlights: [],
   focusedNoteId: null,
-  draftImageIds: [],
+  uploadedImageIds: [],
   unresolvedImages: 0,
   groupRef: null,
   uploadingImageTokens: [],
@@ -316,16 +352,15 @@ const withoutUpload = (model: NotesModel, token: string): readonly string[] =>
 
 const opBody = (op: NoteOp): string => ("body" in op && typeof op.body === "string" ? op.body : "");
 
-/** Uploads that the draft is no longer carrying are deleted rather than left
- *  behind for a note that never arrives. */
-const discardDraftImages = (
-  model: NotesModel,
-  keptImageIds: readonly string[],
-): readonly NotesCommand[] => {
+/** Clears away the draft's uploads, except those `keptBody` carries or a posted
+ *  note shows: an image can be copied out of the draft into another tab's note. */
+const discardDraftUploads = (model: NotesModel, keptBody: string): readonly NotesCommand[] => {
   const groupRef = model.groupRef;
   if (groupRef === null) return [];
-  const kept = new Set(keptImageIds);
-  return model.draftImageIds
+  const kept = new Set(
+    [keptBody, ...model.notes.map((note) => note.body)].flatMap((body) => [...noteImageIds(body)]),
+  );
+  return model.uploadedImageIds
     .filter((imageId) => !kept.has(imageId))
     .map((imageId) => DiscardNoteImage({ groupRef, imageId }));
 };
@@ -335,7 +370,8 @@ const clearComposer = (model: NotesModel): NotesModel => ({
   draft: "",
   draftTags: [],
   draftHighlights: [],
-  draftImageIds: [],
+  uploadedImageIds: [],
+  uploadingImageTokens: [],
   unresolvedImages: 0,
   composerGeneration: model.composerGeneration + 1,
   editingNoteId: null,
@@ -343,7 +379,7 @@ const clearComposer = (model: NotesModel): NotesModel => ({
   composing: false,
 });
 
-const withTags = (existing: readonly string[], added: readonly string[]): readonly string[] => [
+const withTags = (existing: readonly string[], added: readonly string[]): string[] => [
   ...new Set([...existing, ...added]),
 ];
 
@@ -364,7 +400,36 @@ const editOperation = (note: Note, body: string, tags: readonly string[]): NoteO
  * identity has to come from where it points rather than from the id.
  */
 const anchorKey = (anchor: HighlightAnchor): string =>
-  anchor.kind === "epub-cfi" ? `epub:${anchor.value}` : `pdf:${anchor.page}`;
+  anchor.kind === "epub-cfi"
+    ? `epub:${anchor.value}`
+    : `pdf:${anchor.page}:${JSON.stringify(anchor.rects)}`;
+
+const quoteOf = (highlight: Highlight): string => blockquote(highlight.quote.exact);
+
+const attachHighlight = (model: NotesModel, highlight: Highlight): NotesModel => {
+  const reseeded = { ...model, composerGeneration: model.composerGeneration + 1 };
+  // Neither an edit nor a reply can carry a highlight, so there the passage
+  // joins the text as a quote.
+  if (model.editingNoteId !== null || model.replyingToNoteId !== null) {
+    const text = model.draft.trimEnd();
+    return { ...reseeded, draft: `${text === "" ? "" : `${text}\n\n`}${quoteOf(highlight)}\n\n` };
+  }
+  const composing = { ...model, composing: true };
+  const key = anchorKey(highlight.anchor);
+  if (model.draftHighlights.some(({ anchor }) => anchorKey(anchor) === key)) return composing;
+  // The composer holds one passage, so a second selection takes the place of
+  // the first and leaves what the reader wrote under it.
+  const replaced = model.draftHighlights
+    .map(quoteOf)
+    .find((quote) => model.draft.startsWith(quote));
+  const written = model.draft.slice(replaced?.length ?? 0).trimStart();
+  return {
+    ...reseeded,
+    composing: true,
+    draft: `${quoteOf(highlight)}\n\n${written}`,
+    draftHighlights: [highlight],
+  };
+};
 
 export type NotesCommand =
   | ReturnType<typeof EnqueueNoteOperation>
@@ -372,7 +437,8 @@ export type NotesCommand =
   | ReturnType<typeof ShowPendingNoteImage>
   | ReturnType<typeof ResolveNoteImage>
   | ReturnType<typeof MarkNoteImageFailed>
-  | ReturnType<typeof DiscardNoteImage>;
+  | ReturnType<typeof DiscardNoteImage>
+  | ReturnType<typeof ScrollToNote>;
 
 export const updateNotes = (
   model: NotesModel,
@@ -380,12 +446,11 @@ export const updateNotes = (
 ): readonly [NotesModel, readonly NotesCommand[]] => {
   switch (message._tag) {
     case "CancelledNoteComposer":
-      // Uploads the abandoned draft was holding have no note to belong to.
-      return [clearComposer(model), discardDraftImages(model, [])];
+      return [clearComposer(model), discardDraftUploads(model, "")];
     case "StartedNoteReply":
       return [
         { ...clearComposer(model), replyingToNoteId: message.noteId },
-        discardDraftImages(model, []),
+        discardDraftUploads(model, ""),
       ];
     case "RemovedNoteDraftTag":
       return [{ ...model, draftTags: model.draftTags.filter((tag) => tag !== message.tag) }, []];
@@ -398,15 +463,12 @@ export const updateNotes = (
         { ...model, confirmingDeleteNoteId: null },
         [EnqueueNoteOperation({ op: removeNoteOp(message.noteId) })],
       ];
-    case "FollowedNoteReference":
-      return [
-        {
-          ...model,
-          focusedNoteId:
-            model.notes.find((note) => note.seq === message.seq)?.id ?? model.focusedNoteId,
-        },
-        [],
-      ];
+    case "FollowedNoteReference": {
+      const target = model.notes.find((note) => note.seq === message.seq);
+      return target === undefined
+        ? [model, []]
+        : [{ ...model, focusedNoteId: target.id }, [ScrollToNote({ seq: target.seq })]];
+    }
     case "ChangedNotesScope":
       return [{ ...model, scope: message.scope }, []];
     case "ChangedNoteFilterInput":
@@ -449,24 +511,19 @@ export const updateNotes = (
     case "StartedNoteEdit":
       return [
         {
-          ...model,
+          ...clearComposer(model),
           draft: message.body,
           draftTags: message.tags,
           draftHighlights: message.highlights,
-          draftImageIds: [],
-          composerGeneration: model.composerGeneration + 1,
           editingNoteId: message.noteId,
-          replyingToNoteId: null,
-          composing: false,
         },
-        [],
+        discardDraftUploads(model, ""),
       ];
     case "ChangedNoteDraft":
       return [
         {
           ...model,
           draft: message.body,
-          draftImageIds: message.imageIds,
           unresolvedImages: message.unresolvedImages,
           groupRef: message.groupRef,
         },
@@ -492,13 +549,22 @@ export const updateNotes = (
         [UploadNoteImage({ groupRef: message.groupRef, token: message.token, file: message.file })],
       ];
     case "UploadedNoteImage":
+      // The draft this was pasted into is gone, so nothing will ever show it.
+      if (!model.uploadingImageTokens.includes(message.token)) {
+        return [
+          model,
+          model.groupRef === null
+            ? []
+            : [DiscardNoteImage({ groupRef: model.groupRef, imageId: message.imageId })],
+        ];
+      }
       // The editor holds the image already, so settling the upload is a write
       // to the node rather than a rebuild of the composer.
       return [
         {
           ...model,
           uploadingImageTokens: withoutUpload(model, message.token),
-          draftImageIds: [...model.draftImageIds, message.imageId],
+          uploadedImageIds: [...model.uploadedImageIds, message.imageId],
         },
         [ResolveNoteImage({ token: message.token, imageId: message.imageId })],
       ];
@@ -507,55 +573,34 @@ export const updateNotes = (
         { ...model, uploadingImageTokens: withoutUpload(model, message.token) },
         [MarkNoteImageFailed({ token: message.token })],
       ];
-    case "RemovedNoteImage":
-      return [
-        {
-          ...model,
-          draftImageIds: model.draftImageIds.filter((id) => id !== message.imageId),
-          uploadingImageTokens: withoutUpload(model, message.token),
-        },
-        message.imageId === ""
-          ? []
-          : [DiscardNoteImage({ groupRef: message.groupRef, imageId: message.imageId })],
-      ];
     case "CompletedImageAction":
+    case "CompletedNoteScroll":
       return [model, []];
     case "AttachedNoteHighlight":
-      // React carries the passage into the composer as a blockquote and keeps
-      // the highlight itself out of sight, so a second selection replaces the
-      // first rather than stacking beside it.
-      return model.draftHighlights.some(
-        (highlight) => anchorKey(highlight.anchor) === anchorKey(message.highlight.anchor),
-      )
-        ? [{ ...model, composing: true }, []]
-        : [
-            {
-              ...model,
-              composing: true,
-              draft: `${blockquote(message.highlight.quote.exact)}\n\n`,
-              draftHighlights: [message.highlight],
-              composerGeneration: model.composerGeneration + 1,
-            },
-            [],
-          ];
+      return [attachHighlight(model, message.highlight), []];
     case "FocusedNoteHighlight": {
       // The reader points at a highlight; the note that carries it is the one
       // the list should be showing.
       const focused =
         message.highlightId === null
-          ? null
-          : (model.notes.find((note) =>
+          ? undefined
+          : model.notes.find((note) =>
               note.highlights.some((highlight) => highlight.id === message.highlightId),
-            )?.id ?? null);
-      return [{ ...model, focusedNoteId: focused }, []];
+            );
+      return [
+        { ...model, focusedNoteId: focused?.id ?? null },
+        focused ? [ScrollToNote({ seq: focused.seq })] : [],
+      ];
     }
     case "SubmittedNoteOperation":
+      return [model, [EnqueueNoteOperation({ op: message.op })]];
+    case "SubmittedNoteDraft":
       return [
         clearComposer(model),
         [
           EnqueueNoteOperation({ op: message.op }),
           // Images the reader took back out before posting are not kept.
-          ...discardDraftImages(model, [...noteImageIds(opBody(message.op))]),
+          ...discardDraftUploads(model, opBody(message.op)),
         ],
       ];
     case "ChangedNoteAgentPresence":
@@ -1035,8 +1080,17 @@ export const notesView = <Message>(
   const drafting = model.composing || model.draft !== "" || model.draftHighlights.length > 0;
   const composing = drafting && model.editingNoteId === null && model.replyingToNoteId === null;
 
-  const composerView = (label: string, op: NoteOp, target: string): Html =>
-    h.div(
+  const composerView = (
+    label: string,
+    operation: (body: string, tags: string[]) => NoteOp,
+    target: string,
+  ): Html => {
+    // The editor leaves a hashtag alone while the reader may still be typing
+    // it, so one that ends the note is only taken here.
+    const { body, tags } = extractTags
+      ? processNoteHashtags(model.draft)
+      : { body: model.draft, tags: [] };
+    return h.div(
       [h.Class("note-editor")],
       [
         ...(!showTags || visibleTags(model.draftTags).length === 0
@@ -1078,8 +1132,10 @@ export const notesView = <Message>(
                 h.Title(`${label} (⌘↵)`),
                 // An image that has not settled carries no id to write into the
                 // note, so the draft waits for it either way.
-                h.Disabled(!canWrite || model.draft.trim() === "" || model.unresolvedImages > 0),
-                h.OnClick(SubmittedNoteOperation({ op })),
+                h.Disabled(!canWrite || body.trim() === "" || model.unresolvedImages > 0),
+                h.OnClick(
+                  SubmittedNoteDraft({ op: operation(body, withTags(model.draftTags, tags)) }),
+                ),
               ],
               [label],
             ),
@@ -1091,6 +1147,7 @@ export const notesView = <Message>(
         ),
       ],
     );
+  };
 
   const withAvatar = (note: Note, content: Html): Html =>
     withAvatarHtml(note.id, avatarFor?.(note.author) ?? null, content, h);
@@ -1118,7 +1175,7 @@ export const notesView = <Message>(
             ),
             composerView(
               "Save",
-              editOperation(note, model.draft, model.draftTags),
+              (body, tags) => editOperation(note, body, tags),
               `edit:${note.id}`,
             ),
           ],
@@ -1148,7 +1205,7 @@ export const notesView = <Message>(
       !deleted && model.replyingToNoteId === note.id
         ? composerView(
             "Reply",
-            addReplyOp(note.sourceId, note.id, model.draft, [...model.draftTags]),
+            (body, tags) => addReplyOp(note.sourceId, note.id, body, tags),
             `reply:${note.id}`,
           )
         : null,
@@ -1180,7 +1237,7 @@ export const notesView = <Message>(
   const freeformTag = normalizeTag(model.filterInput);
 
   const enteredFilter = (key: string): Option.Option<NotesMessage> => {
-    if (key !== "Enter") return Option.none();
+    if (key !== "Enter" || model.filterInput.trim() === "") return Option.none();
     const first = suggestions[0];
     if (first !== undefined) return Option.some(AddedNoteFilterTerm({ term: first.term }));
     return freeformTag === null
@@ -1368,12 +1425,7 @@ export const notesView = <Message>(
                   [
                     composerView(
                       "Publish",
-                      addNoteOp(
-                        sourceId,
-                        model.draft,
-                        [...model.draftHighlights],
-                        [...model.draftTags],
-                      ),
+                      (body, tags) => addNoteOp(sourceId, body, [...model.draftHighlights], tags),
                       "compose",
                     ),
                   ],

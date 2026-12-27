@@ -1,4 +1,5 @@
 // oxlint-disable no-underscore-dangle
+import { createEmptyHistoryState, registerHistory } from "@lexical/history";
 import {
   $convertFromMarkdownString,
   $convertToMarkdownString,
@@ -23,9 +24,10 @@ import {
   $getSelection,
   $isRangeSelection,
   $nodesOfType,
-  CLEAR_HISTORY_COMMAND,
   createEditor,
   DecoratorNode,
+  HISTORIC_TAG,
+  HISTORY_MERGE_TAG,
   TextNode,
   type EditorConfig,
   type EditorState,
@@ -39,7 +41,6 @@ import {
   DEFAULT_NOTE_IMAGE_WIDTH,
   IMAGE_BLOCK_PATTERN,
   noteImageBlock,
-  noteImageIds,
   parseNoteImageBlock,
 } from "../../../shared/notes/images.ts";
 import {
@@ -65,7 +66,6 @@ export const ChangedNoteDraft = m("ChangedNoteDraft", {
    *  posted while any are outstanding, because they carry no id to write. */
   unresolvedImages: Schema.Number,
   body: Schema.String,
-  imageIds: Schema.Array(Schema.String),
 });
 
 export const ExtractedNoteDraftTags = m("ExtractedNoteDraftTags", {
@@ -92,20 +92,12 @@ export const RetriedNoteImage = m("RetriedNoteImage", {
   file: FoldkitFile.File,
 });
 
-/** An image left the document, so whatever was uploaded for it is now unused. */
-export const RemovedNoteImage = m("RemovedNoteImage", {
-  groupRef: Schema.String,
-  imageId: Schema.String,
-  token: Schema.String,
-});
-
 export type NoteEditorMessage =
   | typeof ChangedNoteDraft.Type
   | typeof ExtractedNoteDraftTags.Type
   | typeof FailedNoteEditor.Type
   | typeof PastedNoteImage.Type
-  | typeof RetriedNoteImage.Type
-  | typeof RemovedNoteImage.Type;
+  | typeof RetriedNoteImage.Type;
 
 const NoteEditorArgs = {
   initialBody: Schema.String,
@@ -118,6 +110,8 @@ type NoteEditorArgs = Schema.Schema.Type<Schema.Struct<typeof NoteEditorArgs>>;
 
 export const NOTE_EDITOR_INPUT_CLASS = "note-editor-input";
 const HASHTAG_UPDATE_TAG = "note-hashtag";
+/** Typing within this many milliseconds of the last change undoes with it. */
+const UNDO_GROUPING_MS = 300;
 const IMAGE_URL_BASE_THEME_KEY = "noteImageUrlBase";
 
 type SerializedNoteImageNode = SerializedLexicalNode & { imageId: string; width: number };
@@ -239,27 +233,16 @@ class NoteImageNode extends DecoratorNode<null> {
     return this.getLatest().__token;
   }
 
-  getPreviewUrl(): string {
-    return this.getLatest().__previewUrl;
-  }
-
   setWidth(width: number): void {
     this.getWritable().__width = clampNoteImageWidth(width);
   }
 
-  setUploaded(imageId: string): void {
+  setUpload({ imageId, status, previewUrl }: NoteImageUpload): void {
+    if (this.getStatus() === status && this.getImageId() === imageId) return;
     const writable = this.getWritable();
     writable.__imageId = imageId;
-    writable.__status = "ready";
-    writable.__previewUrl = "";
-  }
-
-  setFailed(): void {
-    this.getWritable().__status = "failed";
-  }
-
-  setUploading(): void {
-    this.getWritable().__status = "uploading";
+    writable.__status = status;
+    writable.__previewUrl = previewUrl;
   }
 }
 
@@ -342,9 +325,7 @@ const registerDraftPublisher = (
     const signature = `${unresolvedImages}:${body}`;
     if (signature === published) return;
     published = signature;
-    publish(
-      ChangedNoteDraft({ groupRef, body, imageIds: [...noteImageIds(body)], unresolvedImages }),
-    );
+    publish(ChangedNoteDraft({ groupRef, body, unresolvedImages }));
   });
 };
 
@@ -376,7 +357,9 @@ const registerHashtagExtraction = (editor: LexicalEditor, publish: Publish): (()
           }
         }
       },
-      { discrete: true, tag: HASHTAG_UPDATE_TAG },
+      // Undo must not stop on the text that still has its hashtag, which would
+      // only be extracted again.
+      { discrete: true, tag: [HASHTAG_UPDATE_TAG, HISTORY_MERGE_TAG] },
     );
     publish(
       ExtractedNoteDraftTags({ tags: replacements.flatMap((replacement) => replacement.tags) }),
@@ -407,9 +390,37 @@ const registerImagePaste = (element: Element, groupRef: string, publish: Publish
   return () => element.removeEventListener("paste", onPaste);
 };
 
-/** The files behind uploads that have not settled, kept by the editor rather
- *  than by the Model: a `File` is a handle, and the Model holds none. */
-type PendingFiles = Map<string, File>;
+/** An image pasted into this editor and how its upload is going. The editor
+ *  keeps the file rather than the Model: a `File` is a handle, and the Model
+ *  holds none. */
+interface NoteImageUpload {
+  readonly file: File;
+  readonly status: NoteImageStatus;
+  readonly previewUrl: string;
+  readonly imageId: string;
+}
+
+type NoteImageUploads = Map<string, NoteImageUpload>;
+
+/** How an upload is going is a fact about the network, not an edit, so showing
+ *  it never becomes a step the reader can undo. */
+const showUploads = (editor: LexicalEditor, uploads: NoteImageUploads): void => {
+  editor.update(
+    () => {
+      for (const node of $nodesOfType(NoteImageNode)) {
+        const upload = uploads.get(node.getToken());
+        if (upload) node.setUpload(upload);
+      }
+    },
+    { tag: HISTORY_MERGE_TAG },
+  );
+};
+
+/** Undo can bring back an image as it was before its upload settled. */
+const registerRestoredUploads = (editor: LexicalEditor, uploads: NoteImageUploads): (() => void) =>
+  editor.registerUpdateListener(({ tags }) => {
+    if (tags.has(HISTORIC_TAG)) showUploads(editor, uploads);
+  });
 
 const noteImageNodeFor = (target: EventTarget | null): NoteImageNode | null => {
   const element = target instanceof Element ? target.closest(NOTE_IMAGE_TAG) : null;
@@ -428,7 +439,7 @@ const registerNoteImageActions = (
   element: Element,
   editor: LexicalEditor,
   groupRef: string,
-  pending: PendingFiles,
+  uploads: NoteImageUploads,
   publish: Publish,
 ): (() => void) => {
   const onResized = (event: Event) => {
@@ -439,38 +450,19 @@ const registerNoteImageActions = (
     });
   };
   const onRemoved = (event: Event) => {
-    let removed: { imageId: string; token: string; previewUrl: string } | null = null;
     editor.update(() => {
-      const node = noteImageNodeFor(event.target);
-      if (node === null) return;
-      removed = {
-        imageId: node.getImageId(),
-        token: node.getToken(),
-        previewUrl: node.getPreviewUrl(),
-      };
-      node.remove();
+      noteImageNodeFor(event.target)?.remove();
     });
-    if (removed === null) return;
-    const { imageId, token, previewUrl } = removed;
-    if (previewUrl !== "") URL.revokeObjectURL(previewUrl);
-    pending.delete(token);
-    // The upload is discarded rather than left for the note that never came,
-    // so it must not come back through undo either. Lexical's command payload
-    // is required even when the command carries none.
-    // oxlint-disable-next-line unicorn/no-useless-undefined
-    editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-    publish(RemovedNoteImage({ groupRef, imageId, token }));
   };
   const onRetried = (event: Event) => {
     // `editor.read` rather than reading the state directly: resolving a node
     // from its DOM needs the editor active, not just its state.
     const token = editor.read(() => noteImageNodeFor(event.target)?.getToken() ?? "");
-    const file = pending.get(token);
-    if (file === undefined) return;
-    editor.update(() => {
-      noteImageNodeFor(event.target)?.setUploading();
-    });
-    publish(RetriedNoteImage({ groupRef, token, file }));
+    const upload = uploads.get(token);
+    if (upload === undefined) return;
+    uploads.set(token, { ...upload, status: "uploading" });
+    showUploads(editor, uploads);
+    publish(RetriedNoteImage({ groupRef, token, file: upload.file }));
   };
 
   element.addEventListener(NOTE_IMAGE_RESIZED, onResized);
@@ -501,8 +493,7 @@ const releaseEditableElement = (element: Element): void => {
 
 interface NoteEditorHandle {
   readonly editor: LexicalEditor;
-  readonly pending: PendingFiles;
-  readonly previewUrls: Set<string>;
+  readonly uploads: NoteImageUploads;
   readonly start: () => void;
   readonly dispose: () => void;
 }
@@ -527,22 +518,22 @@ const createNoteEditorHandle = (
       [IMAGE_URL_BASE_THEME_KEY]: args.imageUrlBase,
     },
   });
-  const pending: PendingFiles = new Map();
-  const previewUrls = new Set<string>();
+  const uploads: NoteImageUploads = new Map();
   const teardown = [
     registerRichText(editor),
+    registerHistory(editor, createEmptyHistoryState(), UNDO_GROUPING_MS),
+    registerRestoredUploads(editor, uploads),
     registerMarkdownShortcuts(editor, transformers),
     registerDraftPublisher(editor, transformers, args.groupRef, publish),
     registerImagePaste(element, args.groupRef, publish),
-    registerNoteImageActions(element, editor, args.groupRef, pending, publish),
+    registerNoteImageActions(element, editor, args.groupRef, uploads, publish),
     ...(args.extractHashtags ? [registerHashtagExtraction(editor, publish)] : []),
     () => editor.setRootElement(null),
     () => releaseEditableElement(element),
   ];
   return {
     editor,
-    pending,
-    previewUrls,
+    uploads,
     start: () => {
       if (!(element instanceof HTMLElement)) {
         throw new TypeError("the note editor requires an HTML element root");
@@ -550,13 +541,17 @@ const createNoteEditorHandle = (
       editor.setRootElement(element);
       // Lexical normalizes its root on attachment, so apply the ContentEditable contract after it.
       claimEditableElement(element);
-      editor.update(() => $seedDraft(args.initialBody, transformers), { discrete: true });
+      editor.update(() => $seedDraft(args.initialBody, transformers), {
+        discrete: true,
+        tag: HISTORY_MERGE_TAG,
+      });
     },
     dispose: () => {
       for (const release of teardown.toReversed()) release();
-      for (const url of previewUrls) URL.revokeObjectURL(url);
-      previewUrls.clear();
-      pending.clear();
+      for (const { previewUrl } of uploads.values()) {
+        if (previewUrl !== "") URL.revokeObjectURL(previewUrl);
+      }
+      uploads.clear();
     },
   };
 };
@@ -573,7 +568,6 @@ const NoteDraftEditorMount = Mount.defineStream(
   FailedNoteEditor,
   PastedNoteImage,
   RetriedNoteImage,
-  RemovedNoteImage,
 );
 
 /**
@@ -591,17 +585,6 @@ const makeNoteEditorAdapter = () => {
       const handle = live.get();
       if (handle !== null) use(handle);
     });
-
-  const withImageNode = (
-    handle: NoteEditorHandle,
-    token: string,
-    use: (node: NoteImageNode) => void,
-  ) => {
-    handle.editor.update(() => {
-      const node = $nodesOfType(NoteImageNode).find((candidate) => candidate.getToken() === token);
-      if (node) use(node);
-    });
-  };
 
   const Mounted = NoteDraftEditorMount(
     (args) => (element) =>
@@ -628,14 +611,14 @@ const makeNoteEditorAdapter = () => {
     Mount: Mounted,
     /** Show the pasted image at once, against the token its upload carries. */
     insertPendingImage: (token: string, file: File) =>
-      onLiveEditor((handle) => {
+      onLiveEditor(({ editor, uploads }) => {
         const previewUrl = URL.createObjectURL(file);
-        handle.previewUrls.add(previewUrl);
-        handle.pending.set(token, file);
-        handle.editor.update(() => {
+        const status = "uploading";
+        uploads.set(token, { file, status, previewUrl, imageId: "" });
+        editor.update(() => {
           const node = $createNoteImageNode({
             width: DEFAULT_NOTE_IMAGE_WIDTH,
-            status: "uploading",
+            status,
             previewUrl,
             token,
           });
@@ -644,21 +627,27 @@ const makeNoteEditorAdapter = () => {
         });
       }),
     resolvePendingImage: (token: string, imageId: string) =>
-      onLiveEditor((handle) => {
-        withImageNode(handle, token, (node) => {
-          const previewUrl = node.getPreviewUrl();
-          node.setUploaded(imageId);
-          if (previewUrl !== "") {
-            URL.revokeObjectURL(previewUrl);
-            handle.previewUrls.delete(previewUrl);
-          }
-        });
-        handle.pending.delete(token);
+      onLiveEditor(({ editor, uploads }) => {
+        const upload = uploads.get(token);
+        if (upload === undefined) {
+          // The composer was re-seeded while this was going up, and a seed has
+          // no way to write an image that has no id yet.
+          editor.update(() => {
+            $getRoot().append($createNoteImageNode({ imageId, width: DEFAULT_NOTE_IMAGE_WIDTH }));
+          });
+          return;
+        }
+        URL.revokeObjectURL(upload.previewUrl);
+        uploads.set(token, { ...upload, status: "ready", previewUrl: "", imageId });
+        showUploads(editor, uploads);
       }),
     /** The preview and the file stay, which is what makes a retry possible. */
     failPendingImage: (token: string) =>
-      onLiveEditor((handle) => {
-        withImageNode(handle, token, (node) => node.setFailed());
+      onLiveEditor(({ editor, uploads }) => {
+        const upload = uploads.get(token);
+        if (upload === undefined) return;
+        uploads.set(token, { ...upload, status: "failed" });
+        showUploads(editor, uploads);
       }),
   };
 };
