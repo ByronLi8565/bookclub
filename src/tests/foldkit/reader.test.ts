@@ -86,7 +86,6 @@ describe("reader annotations", () => {
         sourceId: "source-1",
         pages: [2, 3],
         total: 10,
-        spread: true,
         atStart: false,
         atEnd: false,
         percentage: 0.2,

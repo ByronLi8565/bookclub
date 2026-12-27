@@ -39,12 +39,6 @@ export function fitScale(available: number, baseWidth: number, pageCount: number
   return pageCount > 1 ? (available - SPREAD_GUTTER_PX) / (2 * baseWidth) : available / baseWidth;
 }
 
-// The right-most page in the spread starting at `left` (== left when solo).
-export function spreadEnd(left: number, enabled: boolean, numPages: number): number {
-  const pages = spreadPages(left, enabled, numPages);
-  return pages.at(-1) ?? left;
-}
-
 export interface CropBox {
   left: number;
   top: number;

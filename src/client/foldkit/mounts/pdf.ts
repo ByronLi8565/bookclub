@@ -11,8 +11,7 @@ import {
   type PdfRect,
 } from "../../../shared/types/notes.ts";
 import { SourceReadingPosition } from "../../../shared/types/readingPositions.ts";
-import { PdfPageLayout } from "../../../shared/types/userPrefs.ts";
-import { SmartArrows } from "../../../shared/types/userPrefs.ts";
+import { PdfPageLayout, SmartArrows } from "../../../shared/types/userPrefs.ts";
 import {
   expandToWordBoundaries,
   popupPoint,
@@ -21,7 +20,6 @@ import {
   type SearchMatch,
 } from "../../logic/notes/highlights.ts";
 import {
-  destroyPdf,
   loadPdf,
   loadTextLayerBuilderCtor,
   pageGeometry,
@@ -67,7 +65,6 @@ export const PdfSpreadRendered = m("PdfSpreadRendered", {
   sourceId: Schema.String,
   pages: Schema.Array(Schema.Number),
   total: Schema.Number,
-  spread: Schema.Boolean,
   atStart: Schema.Boolean,
   atEnd: Schema.Boolean,
   percentage: Schema.Number,
@@ -119,8 +116,6 @@ export interface PdfRasterizeRequest {
   readonly viewport: PdfViewport;
   readonly dpr: number;
   readonly colors: PdfColors;
-  /** A spread reveals both themed panes together after every page is ready. */
-  readonly deferReveal?: boolean;
 }
 
 const DEFAULT_PDF_COLORS: PdfColors = { background: "#ffffff", text: "#000000" };
@@ -193,7 +188,6 @@ const canvasRasterizer = ({
   viewport,
   dpr,
   colors,
-  deferReveal = false,
 }: PdfRasterizeRequest): PdfRenderTask => {
   const themed = !isDefaultPdfColors(colors);
   // The display size stays unrestricted; only the backing pixels are bounded
@@ -211,22 +205,17 @@ const canvasRasterizer = ({
   // dark reader flashes a white page on every turn.
   if (themed) canvas.style.visibility = "hidden";
   const context = canvas.getContext("2d");
-  if (!context) {
-    if (!deferReveal) canvas.style.visibility = "visible";
-    return { promise: Promise.resolve(), cancel: () => {} };
-  }
+  if (!context) return { promise: Promise.resolve(), cancel: () => {} };
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   const task = page.render({ canvas, canvasContext: context, viewport: rasterViewport });
   const promise = task.promise.then(() => {
     recolorPdfCanvas(context, canvas.width, canvas.height, colors);
-    if (!deferReveal) canvas.style.visibility = "visible";
   });
   return { promise, cancel: () => task.cancel() };
 };
 
 export const browserPdfMountEnvironment = (
   loadSource: (sourceId: string, groupRef: string) => Promise<ArrayBuffer>,
-  overrides: Partial<PdfMountEnvironment> = {},
 ): PdfMountEnvironment => ({
   loadSource,
   prepareDocument: preparePdfRuntime,
@@ -237,7 +226,6 @@ export const browserPdfMountEnvironment = (
   cacheDocumentsAcrossMounts: true,
   captureSnapshots: true,
   prefetchAdjacentPages: true,
-  ...overrides,
 });
 
 interface Pane {
@@ -261,7 +249,7 @@ interface Session {
   readonly layout: PdfPageLayout;
   zoom: number;
   zoomAnchor: { page: number; x: number; y: number } | null;
-  smartArrows: SmartArrows;
+  readonly smartArrows: SmartArrows;
   colors: PdfColors;
   readonly scroller: HTMLDivElement;
   readonly wrap: HTMLDivElement;
@@ -278,7 +266,6 @@ interface Session {
   readonly teardown: (() => void)[];
   readonly emit: (message: PdfMountMessage) => void;
   document: PDFDocumentProxy | null;
-  documentCacheKey: string | null;
   renderSeq: number;
   page: number;
   spread: boolean;
@@ -371,19 +358,15 @@ function boundingClientRect(rects: readonly DOMRect[]): DOMRect {
   return new DOMRect(left, top, right - left, bottom - top);
 }
 
+const EXCERPT_CONTEXT = 40;
+
 /** Renderer-independent in-page search: the shared text scan, resolved against
  *  captured page geometry into page anchors. Commands call this with the
  *  geometry the Mount has published; it touches no DOM. */
-export interface PdfSearchMatch extends SearchMatch {
-  pdfRange: NonNullable<SearchMatch["pdfRange"]>;
-}
-
-const EXCERPT_CONTEXT = 40;
-
 export function pdfSearchMatches(
   geometry: ReadonlyMap<number, PageGeometry>,
   query: string,
-): PdfSearchMatch[] {
+): SearchMatch[] {
   return [...geometry.entries()]
     .toSorted(([a], [b]) => a - b)
     .flatMap(([page, pageGeom]) =>
@@ -424,10 +407,7 @@ export function pdfTextRange(
   textLayer: Node,
   locator: NonNullable<SearchMatch["pdfRange"]>,
 ): Range | null {
-  const doc = textLayer.ownerDocument;
-  if (!doc) return null;
-  const filter = doc.defaultView?.NodeFilter.SHOW_TEXT ?? 4;
-  const walker = doc.createTreeWalker(textLayer, filter);
+  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
   const nodes: Node[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.parentElement?.closest(".endOfContent")) continue;
@@ -437,17 +417,10 @@ export function pdfTextRange(
   const last = nodes[locator.endNode];
   const firstLength = first?.textContent?.length ?? 0;
   const lastLength = last?.textContent?.length ?? 0;
-  if (
-    !first ||
-    !last ||
-    locator.startOffset < 0 ||
-    locator.startOffset > firstLength ||
-    locator.endOffset < 0 ||
-    locator.endOffset > lastLength
-  ) {
+  if (!first || !last || locator.startOffset > firstLength || locator.endOffset > lastLength) {
     return null;
   }
-  const range = doc.createRange();
+  const range = document.createRange();
   range.setStart(first, locator.startOffset);
   range.setEnd(last, locator.endOffset);
   return range;
@@ -474,13 +447,10 @@ function paintAnnotations(session: Session): void {
     pane.highlight.replaceChildren();
     pane.underline.replaceChildren();
   }
-  const paint = (anchor: HighlightAnchor, layerOf: (pane: Pane) => HTMLDivElement, cls: string) => {
-    if (anchor.kind !== "pdf-text") return;
-    const pane = session.panes.find((candidate) => candidate.page === anchor.page);
-    if (pane) paintRects(layerOf(pane), anchor.rects, cls);
-  };
   for (const anchor of session.highlights.values()) {
-    paint(anchor, (pane) => pane.highlight, "bc-highlight");
+    if (anchor.kind !== "pdf-text") continue;
+    const pane = session.panes.find((candidate) => candidate.page === anchor.page);
+    if (pane) paintRects(pane.highlight, anchor.rects, "bc-highlight");
   }
   const match = session.searchMatch;
   if (!match) return;
@@ -560,12 +530,6 @@ async function computeFitZoomAt(
 const computeFitZoom = (session: Session): Promise<number | null> =>
   computeFitZoomAt(session, session.page, session.spread);
 
-function documentCacheKey(environment: PdfMountEnvironment, sourceId: string) {
-  // Source ids are SHA-256 content hashes, so the id itself fully identifies
-  // the parsed document and can be checked before its bytes are read again.
-  return environment.cacheDocumentsAcrossMounts ? sourceId : null;
-}
-
 function openSession(
   element: Element,
   environment: PdfMountEnvironment,
@@ -609,7 +573,6 @@ function openSession(
     teardown: [],
     emit,
     document: null,
-    documentCacheKey: null,
     renderSeq: 0,
     page: Math.max(1, Math.round(args.initialPage)),
     spread: false,
@@ -680,8 +643,7 @@ function closeSession(session: Session): void {
   session.panes.length = 0;
   const doc = session.document;
   session.document = null;
-  const key = session.documentCacheKey;
-  if (doc && !(key !== null && hasCachedPdfDocument(key, doc))) void destroyPdf(doc);
+  if (doc && !hasCachedPdfDocument(session.sourceId, doc)) void doc.loadingTask.destroy();
   session.scroller.remove();
 }
 
@@ -699,7 +661,6 @@ function cancelPrefetch(session: Session, retainedKey?: string): void {
 function discardRasters(session: Session): void {
   cancelPrefetch(session);
   session.rasterCache.clear();
-  session.scroller.dataset.prefetchedPages = "";
 }
 
 function ensurePanes(session: Session, count: number): Pane[] {
@@ -829,14 +790,12 @@ function publishSelection(session: Session): void {
 }
 
 function captureSnapshot(session: Session, total: number): void {
-  if (!session.environment.captureSnapshots) return;
   const pane = session.panes[0];
   // A zero-sized backing store means nothing was rasterized (no canvas backend).
   if (!pane || pane.page === null || pane.canvas.width === 0 || pane.canvas.height === 0) return;
   try {
     const dataUrl = pane.canvas.toDataURL("image/webp", 0.82);
     if (!dataUrl.startsWith("data:image/")) return;
-    session.scroller.dataset.snapshotStatus = "captured";
     void putRenderSnapshot({
       sourceId: session.sourceId,
       kind: "pdf",
@@ -886,7 +845,6 @@ function copyRaster(
   destination.style.visibility = visibility;
   const context = destination.getContext("2d");
   if (!context) return false;
-  context.setTransform(1, 0, 0, 1, 0, 0);
   context.drawImage(source, 0, 0);
   return true;
 }
@@ -905,7 +863,6 @@ async function rasterizeVisiblePage(
   canvas: HTMLCanvasElement,
   viewport: PdfViewport,
   dpr: number,
-  themed: boolean,
 ): Promise<void> {
   const key = rasterKey(page.pageNumber, viewport, dpr, session.colors);
   cancelPrefetch(session, key);
@@ -913,22 +870,13 @@ async function rasterizeVisiblePage(
   await session.prefetches.get(key)?.completed.catch(() => {});
   const cached = session.rasterCache.get(key);
   if (cached && copyRaster(cached, canvas, viewport)) {
-    canvas.dataset.rasterSource = "cache";
     return;
   }
 
-  const task = environment.rasterize({
-    page,
-    canvas,
-    viewport,
-    dpr,
-    colors: session.colors,
-    deferReveal: themed,
-  });
+  const task = environment.rasterize({ page, canvas, viewport, dpr, colors: session.colors });
   session.renderTasks.add(task);
   try {
     await task.promise;
-    canvas.dataset.rasterSource = "render";
     if (environment.prefetchAdjacentPages) cacheRaster(session, key, canvas);
   } finally {
     session.renderTasks.delete(task);
@@ -955,13 +903,6 @@ async function prefetchPage(
   const completed = task.promise.then(() => {
     if (session.released) return;
     session.rasterCache.put(key, canvas);
-    const ready = new Set([
-      ...(session.scroller.dataset.prefetchedPages ?? "")
-        .split(",")
-        .filter((value) => value !== ""),
-      String(pageNumber),
-    ]);
-    session.scroller.dataset.prefetchedPages = [...ready].join(",");
   });
   session.prefetches.set(key, { task, completed });
   try {
@@ -1108,7 +1049,7 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
     pane.page = pageNum;
 
     try {
-      await rasterizeVisiblePage(session, environment, page, pane.canvas, viewport, dpr, themed);
+      await rasterizeVisiblePage(session, environment, page, pane.canvas, viewport, dpr);
     } catch {
       // A cancelled task is the release path doing its job, not a failure.
       return;
@@ -1155,7 +1096,6 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
       sourceId: session.sourceId,
       pages,
       total: doc.numPages,
-      spread,
       atStart: left <= 1,
       atEnd: lastPage >= doc.numPages,
       percentage: doc.numPages > 0 ? left / doc.numPages : 0,
@@ -1172,9 +1112,11 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
 
 async function startSession(session: Session, environment: PdfMountEnvironment): Promise<void> {
   try {
-    const key = documentCacheKey(environment, session.sourceId);
-    session.documentCacheKey = key;
-    const cached = key === null ? null : getCachedPdfDocument(key);
+    // Source ids are SHA-256 content hashes, so the id itself fully identifies
+    // the parsed document and can be checked before its bytes are read again.
+    const cached = environment.cacheDocumentsAcrossMounts
+      ? getCachedPdfDocument(session.sourceId)
+      : null;
     let bytesLength = 0;
     let doc: PDFDocumentProxy;
     if (cached === null) {
@@ -1191,10 +1133,12 @@ async function startSession(session: Session, environment: PdfMountEnvironment):
     // interruption does not cancel the underlying promise, so the handle only
     // becomes reachable here and must be disposed of on the spot.
     if (session.released) {
-      if (!cached) void destroyPdf(doc);
+      if (!cached) void doc.loadingTask.destroy();
       return;
     }
-    if (key !== null && cached === null) putCachedPdfDocument(key, doc, bytesLength);
+    if (environment.cacheDocumentsAcrossMounts && cached === null) {
+      putCachedPdfDocument(session.sourceId, doc, bytesLength);
+    }
     session.document = doc;
     session.page = clamp(session.page, 1, Math.max(1, doc.numPages));
 
@@ -1228,24 +1172,20 @@ async function startSession(session: Session, environment: PdfMountEnvironment):
   }
 }
 
-async function fitSession(
-  session: Session,
-  environment: PdfMountEnvironment,
-): Promise<number | null> {
+async function fitSession(session: Session, environment: PdfMountEnvironment): Promise<void> {
   const doc = session.document;
-  if (!doc || session.released) return null;
+  if (!doc || session.released) return;
   session.fitToPage = true;
   session.spread = spreadFits(session.layout, doc.numPages, session.scroller.clientWidth);
   const zoom = await computeFitZoom(session);
   // Manual zoom can arrive while the page measurements above are in flight.
   // It owns the final value and exits fit mode, so the stale fit must not
   // restore itself after that deliberate choice.
-  if (!session.fitToPage) return null;
+  if (!session.fitToPage) return;
   if (zoom !== null) session.zoom = zoom;
   await renderSpread(session, environment);
   session.scroller.scrollTop = scrollBounds(session).floor;
   publishPosition(session);
-  return zoom;
 }
 
 /**
@@ -1331,7 +1271,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
     session.scroller.scrollTop = 0;
     session.scroller.scrollLeft = 0;
     return session.fitToPage
-      ? fitSession(session, environment).then(() => {})
+      ? fitSession(session, environment)
       : renderSpread(session, environment);
   };
 
@@ -1378,7 +1318,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
       Effect.suspend(() => {
         const session = live.get();
         if (session === null || session.document === null) {
-          return Effect.succeed<readonly PdfSearchMatch[]>([]);
+          return Effect.succeed<readonly SearchMatch[]>([]);
         }
         const doc = session.document;
         return Effect.promise(async () => {
@@ -1392,13 +1332,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
     /** Reframe the current spread around its text. Computing a percentage is
      *  only half of fit-to-page: the live scroller must also land on the text
      *  top after the resized page has established its final DOM geometry. */
-    fitToText: Effect.suspend(() => {
-      const session = live.get();
-      if (session === null || session.released) return Effect.succeed(null);
-      return Effect.tryPromise(() => fitSession(session, environment)).pipe(
-        Effect.orElseSucceed(() => null),
-      );
-    }),
+    fitToText: onLiveSession((session) => fitSession(session, environment)),
     dismissSelection: Effect.sync(() => {
       globalThis.getSelection?.()?.removeAllRanges();
     }),
@@ -1426,11 +1360,6 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
         discardRasters(session);
         session.zoom = zoom;
         return renderZoom();
-      }),
-    setSmartArrows: (smartArrows: SmartArrows) =>
-      Effect.sync(() => {
-        const session = live.get();
-        if (session !== null) session.smartArrows = smartArrows;
       }),
   };
 };

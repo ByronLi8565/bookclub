@@ -1,3 +1,4 @@
+import * as HttpClientError from "effect/unstable/http/HttpClientError";
 import { FAILURE_STATUS } from "../../../shared/http/errors.ts";
 
 /**
@@ -15,24 +16,8 @@ const tagOf = (error: unknown): string | null =>
     ? error._tag
     : null;
 
-const reasonOf = (error: unknown): string | null =>
-  typeof error === "object" &&
-  error !== null &&
-  "reason" in error &&
-  typeof error.reason === "string"
-    ? error.reason
-    : null;
-
-const statusOf = (error: unknown): number | null => {
-  if (typeof error !== "object" || error === null || !("response" in error)) return null;
-  const { response } = error;
-  return typeof response === "object" &&
-    response !== null &&
-    "status" in response &&
-    typeof response.status === "number"
-    ? response.status
-    : null;
-};
+const statusOf = (error: unknown): number | null =>
+  HttpClientError.isHttpClientError(error) ? (error.response?.status ?? null) : null;
 
 /**
  * A typed error from the API contract carries its own tag; a transport failure
@@ -45,15 +30,6 @@ export const apiFailure = (error: unknown): ApiFailure => {
   if (tag !== null && tag in FAILURE_STATUS) {
     return tag === "NotFound" ? "notfound" : "refused";
   }
-  switch (tag) {
-    case "RequestError":
-      return "unreachable";
-    default:
-      break;
-  }
-  // An `HttpClientError` names why it failed; "Transport" is the one that means
-  // the request never reached anybody.
-  if (reasonOf(error) === "Transport") return "unreachable";
   const status = statusOf(error);
   if (status === 404) return "notfound";
   if (status === null) return "unreachable";

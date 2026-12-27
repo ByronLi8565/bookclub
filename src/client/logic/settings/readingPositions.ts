@@ -28,10 +28,6 @@ function loadAll(): Record<string, ReadingPositionRecord> {
   return decode(ReadingPositionCache, stored) ?? {};
 }
 
-function saveAll(positions: Record<string, ReadingPositionRecord>): void {
-  writeLocal(STORAGE_KEY, positions);
-}
-
 function getRecord(
   userId: string,
   groupId: string,
@@ -48,7 +44,7 @@ function saveRecord(
 ): ReadingPositionRecord {
   const positions = loadAll();
   positions[positionKey(userId, groupId, sourceId)] = record;
-  saveAll(positions);
+  writeLocal(STORAGE_KEY, positions);
   return record;
 }
 
@@ -59,11 +55,7 @@ export function getReadingPosition(
   kind: SourceKind,
 ): ReadingPositionRecord | null {
   const record = getRecord(userId, groupId, sourceId);
-  return record?.position.kind === kind &&
-    record.position.groupId === groupId &&
-    record.position.sourceId === sourceId
-    ? record
-    : null;
+  return record?.position.kind === kind ? record : null;
 }
 
 export function setLocalReadingPosition(
@@ -87,32 +79,6 @@ export function setLocalReadingPosition(
 
 function needsReadingPositionSync(record: ReadingPositionRecord | null): boolean {
   return !!record && !samePosition(record.position, record.lastSyncedPosition);
-}
-
-function markFailed(
-  userId: string,
-  groupId: string,
-  sourceId: string,
-  record: ReadingPositionRecord,
-  error: string,
-): ReadingPositionRecord {
-  const current = getRecord(userId, groupId, sourceId) ?? record;
-  return saveRecord(userId, groupId, sourceId, {
-    ...current,
-    sync: { status: "error", lastSyncAttemptAt: new Date().toISOString(), lastSyncError: error },
-  });
-}
-
-function markSyncing(
-  userId: string,
-  groupId: string,
-  sourceId: string,
-  record: ReadingPositionRecord,
-): ReadingPositionRecord {
-  return saveRecord(userId, groupId, sourceId, {
-    ...record,
-    sync: { status: "syncing", lastSyncAttemptAt: new Date().toISOString(), lastSyncError: null },
-  });
 }
 
 function mergeServerReadingPosition(
@@ -194,7 +160,6 @@ export const syncReadingPositionWith = Effect.fn("ReadingPositions.syncWith")(fu
   if (syncingKeys.has(key)) return false;
   const record = getRecord(userId, groupId, sourceId);
   if (!record || (!force && !needsReadingPositionSync(record))) return false;
-  markSyncing(userId, groupId, sourceId, record);
   syncingKeys.add(key);
   const result = yield* transport.push(groupId, sourceId, record.position).pipe(
     Effect.flatMap((position) =>
@@ -206,9 +171,6 @@ export const syncReadingPositionWith = Effect.fn("ReadingPositions.syncWith")(fu
               cause: new Error("missing_position"),
             }),
           ),
-    ),
-    Effect.tapError((error) =>
-      Effect.sync(() => markFailed(userId, groupId, sourceId, record, String(error))),
     ),
     Effect.ensuring(Effect.sync(() => syncingKeys.delete(key))),
   );

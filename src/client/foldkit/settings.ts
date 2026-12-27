@@ -446,17 +446,14 @@ export const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
         FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
       );
     }
-    return Effect.promise(() => saveGroupBackup(file)).pipe(
-      Effect.map((result) => {
-        if (!result.ok) {
-          return FailedSettingsAction({
-            title: "Backup failed",
-            body: "Couldn't save the notes backup.",
-          });
-        }
+    return Effect.tryPromise(() => saveGroupBackup(file)).pipe(
+      Effect.map(() => {
         armedBackupFiles.delete("download");
-        return SavedBackupDownload({ name: result.value.name });
+        return SavedBackupDownload({ name: file.name });
       }),
+      Effect.orElseSucceed(() =>
+        FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
+      ),
     );
   }),
 });

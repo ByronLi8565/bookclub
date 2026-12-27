@@ -15,10 +15,7 @@ export interface RenderSnapshot {
 const MAX_SNAPSHOTS = 8;
 const snapshots = new Map<string, RenderSnapshot>();
 
-export async function getRenderSnapshot(
-  sourceId: string | null | undefined,
-): Promise<RenderSnapshot | null> {
-  if (!sourceId) return null;
+export async function getRenderSnapshot(sourceId: string): Promise<RenderSnapshot | null> {
   const snapshot = snapshots.get(sourceId) ?? null;
   if (snapshot) {
     snapshots.delete(sourceId);

@@ -1,7 +1,6 @@
 import { Effect, Queue, Schedule, Schema, Stream } from "effect";
 import type { Book, Contents, Rendition } from "epubjs";
 import EpubCFI from "epubjs/src/epubcfi.js";
-import type Navigation from "epubjs/types/navigation";
 import type Section from "epubjs/types/section";
 import { Mount } from "foldkit";
 import { m } from "foldkit/message";
@@ -48,7 +47,6 @@ export const EpubPageCount = Schema.Struct({
   total: Schema.Number,
   percentage: Schema.Number,
 });
-export type EpubPageCount = typeof EpubPageCount.Type;
 
 export const EpubPlace = Schema.Struct({
   spineIndex: Schema.Number,
@@ -155,11 +153,12 @@ export interface PaintedHighlight {
 
 /** The book's own stylesheet sets its own colors, so epub.js needs `!important`
  *  to actually repaint the page rather than being outranked by it. */
-export interface EpubColors {
-  readonly background: string;
-  readonly text: string;
-  readonly link: string;
-}
+export const EpubColors = Schema.Struct({
+  background: Schema.String,
+  text: Schema.String,
+  link: Schema.String,
+});
+export type EpubColors = typeof EpubColors.Type;
 
 export interface EpubSessionOptions {
   sourceId: string;
@@ -189,10 +188,6 @@ const sameLayout = (a: EpubLayout, b: EpubLayout): boolean =>
   a.height === b.height;
 
 const SELECTION_POLL = Schedule.spaced("300 millis");
-
-function readingStartHref(navigation: Navigation): string | undefined {
-  return navigation.landmark?.("bodymatter")?.href;
-}
 
 function linearSpineTarget(book: Book, target: string | null | undefined): string | undefined {
   if (!target) return undefined;
@@ -354,7 +349,7 @@ export const epubJsEngine = async ({
   const display = rendition.display.bind(rendition) as (target?: string) => Promise<void>;
 
   let opening: Promise<unknown> | null = null;
-  let ready: Promise<void> | null = null;
+  let ready: Promise<boolean> | null = null;
   let lastTarget: string | null = null;
   // Where a jump sent the reader. A relayout redisplays this rather than the
   // page's first line: reflow can push the jumped-to text onto the next page
@@ -439,15 +434,7 @@ export const epubJsEngine = async ({
     await nextFrames();
     const pane = element.closest(".split-pane");
     if (pane) await Promise.allSettled(pane.getAnimations().map((animation) => animation.finished));
-    if (
-      ready === null ||
-      !(await ready.then(
-        () => true,
-        () => false,
-      ))
-    )
-      return;
-    if (destroyed || !renditionState.manager) return;
+    if (!(await ready) || destroyed || !renditionState.manager) return;
     const next: EpubLayout = {
       spread: wantedSpread,
       fontSize: wantedFontSize,
@@ -505,7 +492,7 @@ export const epubJsEngine = async ({
         // item rather than trusting epub.js's version-dependent default target.
         const candidates = [
           linearSpineTarget(book, initialCfi),
-          linearSpineTarget(book, navigation ? readingStartHref(navigation) : undefined),
+          linearSpineTarget(book, navigation?.landmark?.("bodymatter")?.href),
           firstLinearSpineTarget(book),
         ].filter((target, index, all): target is string => {
           return target !== undefined && all.indexOf(target) === index;
@@ -529,11 +516,11 @@ export const epubJsEngine = async ({
         }
         throw new Error("No displayable section found in epub");
       })();
-      const loaded = loading.then(() => {});
-      // The caller of `load` reports the failure; `ready` only gates later
-      // commands, which each handle a failed load themselves.
-      loaded.catch(() => {});
-      ready = loaded;
+      // The caller of `load` reports the failure; `ready` only gates later commands.
+      ready = loading.then(
+        () => true,
+        () => false,
+      );
       return await loading;
     },
     place: () => readPlace(rendition, pagination),
@@ -547,17 +534,10 @@ export const epubJsEngine = async ({
       return () => rendition.off("relocated", moved);
     },
     async turnPage(direction) {
-      const started = ready;
-      if (started === null || destroyed) return;
-      try {
-        await started;
-      } catch {
-        return;
-      }
       // epub.js delegates to `manager.prev/next`; a queued command can outlive
       // the manager during a book switch even though the Rendition object is
       // still reachable.
-      if (destroyed || !renditionState.manager) return;
+      if (!(await ready) || destroyed || !renditionState.manager) return;
       focus = null;
       await (direction === "next" ? rendition.next() : rendition.prev());
     },
@@ -658,11 +638,7 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
       initialCfi: Schema.NullOr(Schema.String),
       spread: EpubSpread,
       fontSizePoints: Schema.Number,
-      colors: Schema.Struct({
-        background: Schema.String,
-        text: Schema.String,
-        link: Schema.String,
-      }),
+      colors: EpubColors,
     },
     OpenedEpub,
     MovedEpub,

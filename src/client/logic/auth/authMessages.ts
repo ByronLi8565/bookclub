@@ -1,5 +1,4 @@
-// The sign-in surface speaks in API error codes; a reader needs a sentence. Both
-// the React modal and the Foldkit one read this table so the two never drift.
+// The sign-in surface speaks in API error codes; a reader needs a sentence.
 const MESSAGES = new Map([
   ["invalid_email", "That doesn't look like an email."],
   ["rate_limited", "Too many attempts. Wait a bit and try again."],

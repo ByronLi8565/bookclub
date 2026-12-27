@@ -42,14 +42,10 @@ export async function getCachedSource(sourceId: string): Promise<File | null> {
   const memory = rememberedSource(sourceId);
   if (memory !== null) return memory;
 
-  const value = await Effect.runPromise(
-    idbGet<File | Blob>(BOOKS_STORE, sourceId).pipe(Effect.orElseSucceed(() => null)),
+  const file = await Effect.runPromise(
+    idbGet<File>(BOOKS_STORE, sourceId).pipe(Effect.orElseSucceed(() => null)),
   );
-  if (!value) return null;
-  const file =
-    value instanceof File
-      ? value
-      : new File([value], `${sourceId}.epub`, { type: "application/epub+zip" });
+  if (!file) return null;
   rememberSource(sourceId, file);
   return file;
 }

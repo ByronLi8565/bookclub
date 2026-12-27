@@ -64,10 +64,6 @@ export async function loadPdf(data: ArrayBuffer): Promise<PDFDocumentProxy> {
   return lib.getDocument({ data, worker, wasmUrl: PDFJS_WASM_URL }).promise;
 }
 
-export async function destroyPdf(doc: PDFDocumentProxy): Promise<void> {
-  await doc.loadingTask.destroy();
-}
-
 async function pageTextItems(page: PDFPageProxy): Promise<PdfTextItem[]> {
   const content = await page.getTextContent();
   return content.items.flatMap((item) =>
@@ -75,10 +71,6 @@ async function pageTextItems(page: PDFPageProxy): Promise<PdfTextItem[]> {
       ? [{ str: item.str, transform: item.transform, width: item.width, height: item.height }]
       : [],
   );
-}
-
-export async function pageText(page: PDFPageProxy): Promise<string> {
-  return joinPdfTextItems(await pageTextItems(page)).text;
 }
 
 function joinPdfTextItems(items: PdfTextItem[]) {
@@ -108,12 +100,7 @@ export interface PageGeometry {
 }
 
 function textItemRect(item: PdfTextItem, viewport: ReturnType<PDFPageProxy["getViewport"]>) {
-  const baselineX = item.transform[4] ?? 0;
-  const baselineY = item.transform[5] ?? 0;
-  const textX = item.transform[0] ?? 0;
-  const textY = item.transform[1] ?? 0;
-  const upX = item.transform[2] ?? 0;
-  const upY = item.transform[3] ?? 0;
+  const [textX, textY, upX, upY, baselineX, baselineY] = item.transform;
   const textLength = Math.hypot(textX, textY) || 1;
   const upLength = Math.hypot(upX, upY) || 1;
   const height = item.height || upLength;
@@ -148,10 +135,9 @@ export async function pageGeometry(page: PDFPageProxy): Promise<PageGeometry> {
   const runs: PageTextRun[] = [];
   let textLayerIndex = 0;
   for (const [index, item] of items.entries()) {
-    const start = joined.starts[index] ?? 0;
     runs.push({
       str: item.str,
-      start,
+      start: joined.starts[index],
       textLayerIndex: item.str === "" ? null : textLayerIndex++,
       ...textItemRect(item, viewport),
     });
@@ -226,9 +212,7 @@ export async function inspectPdf(
           const trimmed = text.trim();
           return {
             hasText: trimmed !== "",
-            hasGeometry: items.some(
-              (i) => i.transform.length >= 6 && (i.width > 0 || i.height > 0),
-            ),
+            hasGeometry: items.some((i) => i.width > 0 || i.height > 0),
             chars: text.length,
             words: trimmed === "" ? 0 : trimmed.split(/\s+/u).length,
             replacementChars: (text.match(/\uFFFD/gu) ?? []).length,
@@ -299,6 +283,6 @@ export async function inspectPdf(
       warnings.length > 0 ? healthWarn(TEXT_CAPABILITIES, warnings) : healthOk(TEXT_CAPABILITIES);
     return { health, metadata };
   } finally {
-    void destroyPdf(doc);
+    void doc.loadingTask.destroy();
   }
 }
