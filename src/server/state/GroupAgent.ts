@@ -467,6 +467,17 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return access.ok ? { ok: true, summary: this.summary() } : access;
   }
 
+  imageListAccess(
+    callerId: string,
+  ): GroupResult<{ groupId: string; names: Record<string, string> }> {
+    const access = this.dataAccess(callerId, GroupAction.ViewClub);
+    if (!access.ok) return access;
+    const names = Object.fromEntries(
+      Object.entries(this.state.members).map(([id, member]) => [id, member.name]),
+    );
+    return { ok: true, groupId: access.groupId, names };
+  }
+
   getSummary(): GroupSummary | null {
     return this.state.groupId === "" ? null : this.summary();
   }

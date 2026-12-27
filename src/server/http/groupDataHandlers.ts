@@ -116,16 +116,16 @@ export const uploadImage = Effect.fn("GroupData.uploadImage")(function* (
 
 export const images = Effect.fn("GroupData.images")(function* (groupRef: string) {
   const env = yield* CloudflareEnv;
-  const { group, groupId } = yield* requireAction(groupRef, GroupAction.ViewClub);
-  const [stored, roster] = yield* Effect.all([
-    io(() => listImages(env, groupId)),
-    io(() => group.roster()),
-  ]);
-  const names = new Map(roster.map((member) => [member.id, member.name]));
+  const me = yield* CurrentIdentity;
+  const group = yield* resolveGroupAgent(groupRef);
+  const { groupId, names } = yield* groupCall(() => group.imageListAccess(me.id));
+  const stored = yield* io(() => listImages(env, groupId));
   return {
     images: stored.map((image) => ({
       ...image,
-      uploaderName: (image.uploadedBy && names.get(image.uploadedBy)) || "Unknown member",
+      uploaderName:
+        (image.uploadedBy && Object.hasOwn(names, image.uploadedBy) && names[image.uploadedBy]) ||
+        "Unknown member",
     })),
     totalSize: stored.reduce((total, image) => total + image.size, 0),
   };
