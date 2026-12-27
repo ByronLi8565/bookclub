@@ -16,12 +16,6 @@ interface EpubPlacement {
   page: number;
 }
 
-export interface EpubPageCount {
-  page: number;
-  total: number;
-  percentage: number;
-}
-
 /** The parts of a hidden Rendition the measurement drives directly. */
 interface ProbeInternals {
   readonly q: { tick: (callback: () => void) => void; enqueue(task: () => void): Promise<void> };
@@ -262,8 +256,6 @@ async function measureByDisplaying(
   spread: string,
   isCancelled: () => boolean,
 ): Promise<EpubPagination | null> {
-  if (width <= 0 || height <= 0) return null;
-
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.style.cssText = `position:absolute;left:-99999px;top:0;width:${width}px;height:${height}px;visibility:hidden;pointer-events:none;`;
@@ -309,10 +301,7 @@ async function measureByDisplaying(
 
 /** Turn a raw placement into a press count. Before pagination lands the count
  *  is zero, which readers show as "no page count yet" rather than page one. */
-export function epubPageCount(
-  pagination: EpubPagination | null,
-  placement: EpubPlacement,
-): EpubPageCount {
+export function epubPageCount(pagination: EpubPagination | null, placement: EpubPlacement) {
   if (!pagination || pagination.total <= 0) return { page: 0, total: 0, percentage: 0 };
   const before = pagination.offsetByIndex.get(placement.spineIndex) ?? 0;
   const within = Math.max(1, Math.ceil(placement.page / pagination.divisor));

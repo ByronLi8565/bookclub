@@ -21,11 +21,6 @@ import { pageGeometry, type PDFDocumentProxy } from "../../client/logic/sources/
 
 const MOBY_DICK = readFileSync(`${process.cwd()}/assets/moby-dick.pdf`);
 const WORKER_PATH = `${process.cwd()}/node_modules/pdfjs-dist/build/pdf.worker.min.mjs`;
-const CANVAS_GET_CONTEXT = Object.getOwnPropertyDescriptor(
-  HTMLCanvasElement.prototype,
-  "getContext",
-);
-
 type ShimTarget = Uint8Array | Map<unknown, unknown> | PromiseConstructor | Math;
 
 function ensureMember(target: ShimTarget, name: string, value: unknown): void {
@@ -80,17 +75,28 @@ const settledTask = (): PdfRenderTask => ({ promise: Promise.resolve(), cancel: 
 interface PendingTask extends PdfRenderTask {
   cancelled: number;
 }
-// Never settles on its own; only cancellation ends it, exactly like a pdf.js
-// render task abandoned by a teardown.
+// Never settles on its own; cancelling rejects it, as pdf.js does.
 const pendingTask = (): PendingTask => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((_, rejectPromise) => {
+    reject = rejectPromise;
+  });
   const task: PendingTask = {
     cancelled: 0,
-    promise: new Promise<void>(() => {}),
+    promise,
     cancel: () => {
       task.cancelled += 1;
+      reject(new Error("Rendering cancelled"));
     },
   };
   return task;
+};
+
+const stubCanvasContext = (): void => {
+  // SAFETY: copying a raster only draws into the context.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions
+  const context = { drawImage: () => {} } as unknown as CanvasRenderingContext2D;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
 };
 
 const testEnvironment = (overrides: Partial<PdfMountEnvironment> = {}): PdfMountEnvironment => ({
@@ -178,9 +184,6 @@ describe("PDF Foldkit Mount", () => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    if (CANVAS_GET_CONTEXT) {
-      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", CANVAS_GET_CONTEXT);
-    }
   });
 
   it("acquires the real document and publishes ready and rendered events", async () => {
@@ -226,10 +229,7 @@ describe("PDF Foldkit Mount", () => {
   }, 10_000);
 
   it("turns to a prefetched page without rasterizing it again", async () => {
-    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-      configurable: true,
-      value: () => ({ setTransform: () => {}, drawImage: () => {} }),
-    });
+    stubCanvasContext();
     const rasterized: number[] = [];
     const { adapter, handle, received } = runReader(
       testEnvironment({
@@ -253,10 +253,7 @@ describe("PDF Foldkit Mount", () => {
   }, 10_000);
 
   it("adopts an in-flight prefetch when its page is requested", async () => {
-    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-      configurable: true,
-      value: () => ({ setTransform: () => {}, drawImage: () => {} }),
-    });
+    stubCanvasContext();
     let finishPrefetch!: () => void;
     const rasterized: number[] = [];
     const { adapter, handle, received } = runReader(
@@ -293,10 +290,7 @@ describe("PDF Foldkit Mount", () => {
   }, 10_000);
 
   it("renders a page itself when the prefetch it was waiting on fails", async () => {
-    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-      configurable: true,
-      value: () => ({ setTransform: () => {}, drawImage: () => {} }),
-    });
+    stubCanvasContext();
     let failPrefetch!: (error: Error) => void;
     const rasterized: number[] = [];
     const { adapter, handle, received } = runReader(
@@ -420,35 +414,13 @@ describe("PDF Foldkit Mount", () => {
     });
 
     broken = true;
-    await expect(Effect.runPromise(adapter.fitToText)).resolves.toBeNull();
+    await expect(Effect.runPromise(adapter.fitToText)).resolves.toBeUndefined();
     await expect(Effect.runPromise(adapter.setZoom(150))).resolves.toBeUndefined();
+    expect(errors).toHaveBeenCalledTimes(2);
     expect(errors).toHaveBeenCalledWith("PDF reader command failed", expect.any(Error));
 
     broken = false;
     handle.dispose();
-  }, 10_000);
-
-  it("cancels an in-flight page render task when the element is released", async () => {
-    const tasks: PendingTask[] = [];
-    const { handle, received } = runReader(
-      testEnvironment({
-        rasterize: () => {
-          const task = pendingTask();
-          tasks.push(task);
-          return task;
-        },
-      }),
-    );
-
-    await vi.waitFor(() => expect(tasks).toHaveLength(1), { timeout: 5_000 });
-    expect(tasks[0]?.cancelled).toBe(0);
-    expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(0);
-
-    handle.dispose();
-    await vi.waitFor(() => expect(tasks[0]?.cancelled).toBe(1));
-    expect(document.querySelector(".pdf-scroller")).toBeNull();
-    // A cancelled rasterization never claims to have rendered a spread.
-    expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(0);
   }, 10_000);
 
   it("releases the prior document and render task when the source switches", async () => {

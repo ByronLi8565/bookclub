@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it } from "vitest";
-import {
-  getCachedEpubPagination,
-  putCachedEpubPagination,
-} from "../../client/logic/reader/epubPaginationCache.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { putCachedEpubPagination } from "../../client/logic/reader/epubPaginationCache.ts";
 
 describe("EPUB pagination cache", () => {
   beforeEach(() => localStorage.clear());
 
-  it("round-trips page offsets without losing their numeric keys", () => {
+  it("round-trips page offsets without losing their numeric keys", async () => {
     const key = `source:${crypto.randomUUID()}:1280x900:16:auto`;
     putCachedEpubPagination(key, {
       total: 42,
@@ -20,6 +17,9 @@ describe("EPUB pagination cache", () => {
       ]),
     });
 
+    vi.resetModules();
+    const { getCachedEpubPagination } =
+      await import("../../client/logic/reader/epubPaginationCache.ts");
     expect(getCachedEpubPagination(key)).toEqual({
       total: 42,
       divisor: 2,
