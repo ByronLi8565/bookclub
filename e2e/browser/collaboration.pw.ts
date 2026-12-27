@@ -1,11 +1,11 @@
 import { expect } from "@playwright/test";
 import {
   authenticateContext,
+  beginNote,
   books,
   joinGroup,
   openWorkspace,
   seedWorkspace,
-  selectPdfText,
   uploadBook,
   test,
 } from "./browserSupport.ts";
@@ -69,12 +69,9 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
     await readerPage.getByTitle("Switch book").click();
     await readerPage.getByTitle(/Open Moby Dick/u).click();
     await expect(readerPage.locator(books.pdf.ready)).toBeVisible({ timeout: 30_000 });
-    await selectPdfText(page);
-    await page.getByTitle("Add a note on this selection").click();
-    const editor = page.locator(".note.compose .note-editor-input");
-    await expect(editor).toBeVisible();
+    const { compose, editor } = await beginNote(page);
     await editor.fill("The owner noticed this passage.");
-    await page.locator(".note.compose").getByRole("button", { name: "Publish" }).click();
+    await compose.getByRole("button", { name: "Publish" }).click();
 
     await expect(
       readerPage.getByText("The owner noticed this passage.", { exact: true }),
@@ -97,10 +94,9 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
     const readerPage = await readerContext.newPage();
     await Promise.all([openWorkspace(page, ref), openWorkspace(readerPage, ref)]);
 
-    await selectPdfText(page);
-    await page.getByTitle("Add a note on this selection").click();
-    await page.locator(".note.compose .note-editor-input").fill("Original owner note");
-    await page.locator(".note.compose").getByRole("button", { name: "Publish" }).click();
+    const { compose, editor } = await beginNote(page);
+    await editor.fill("Original owner note");
+    await compose.getByRole("button", { name: "Publish" }).click();
     await expect(readerPage.getByText("Original owner note", { exact: true })).toBeVisible({
       timeout: 30_000,
     });

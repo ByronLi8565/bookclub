@@ -1,10 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
   authenticateContext,
+  beginNote,
   joinGroup,
   openWorkspace,
   seedWorkspace,
-  selectPdfText,
   test,
 } from "./browserSupport.ts";
 
@@ -15,15 +15,6 @@ function noteWithBody(page: Page, body: string): Locator {
     .locator(
       "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' note-result ')][1]",
     );
-}
-
-async function beginNote(page: Page): Promise<{ compose: Locator; editor: Locator }> {
-  await selectPdfText(page);
-  await page.getByTitle("Add a note on this selection").click();
-  const compose = page.locator(".note.compose");
-  const editor = compose.locator(".note-editor-input");
-  await expect(editor).toBeVisible();
-  return { compose, editor };
 }
 
 async function publishNote(page: Page, text: string, expectedBody: string): Promise<Locator> {
@@ -110,7 +101,6 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
     "read mode never exposes destructive tag controls",
   ).toHaveCount(0);
 
-  await page.reload();
   await openWorkspace(page, ref);
   const persisted = noteWithBody(page, "Before #ordinary after tail");
   await expect(tagLabels(persisted), "tags survive a full server-backed reload").toHaveText([

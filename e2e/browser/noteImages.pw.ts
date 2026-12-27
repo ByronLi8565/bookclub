@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { expect, type Locator, type Page } from "@playwright/test";
-import { openWorkspace, seedWorkspace, selectPdfText, test } from "./browserSupport.ts";
+import { expect, type Locator } from "@playwright/test";
+import { beginNote, openWorkspace, seedWorkspace, test } from "./browserSupport.ts";
 
 const PICTURE = new URL("../../assets/icon-192.png", import.meta.url);
 
@@ -15,15 +15,6 @@ async function pasteImage(editor: Locator): Promise<void> {
       new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }),
     );
   }, bytes);
-}
-
-async function beginNote(page: Page): Promise<{ compose: Locator; editor: Locator }> {
-  await selectPdfText(page);
-  await page.getByTitle("Add a note on this selection").click();
-  const compose = page.locator(".note.compose");
-  const editor = compose.locator(".note-editor-input");
-  await expect(editor).toBeVisible();
-  return { compose, editor };
 }
 
 function widthPercent(image: Locator): Promise<number> {
@@ -79,22 +70,17 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
     .poll(() => widthPercent(published), { message: "at the width the author chose" })
     .toBe(chosen);
 
-  await page.reload();
   await openWorkspace(page, ref);
-  const reloaded = page
-    .locator(".note-result")
-    .filter({ hasText: "A note with a picture" })
-    .locator("note-image");
-  await expect(reloaded).toHaveCount(1, { timeout: 30_000 });
+  await expect(published).toHaveCount(1, { timeout: 30_000 });
   await expect
-    .poll(() => widthPercent(reloaded), { message: "the width survives a reload" })
+    .poll(() => widthPercent(published), { message: "the width survives a reload" })
     .toBe(chosen);
   await expect(
-    reloaded.locator("img"),
+    published.locator("img"),
     "a reader who never opened the composer still sees the picture",
   ).toHaveJSProperty("complete", true);
   await expect(
-    reloaded.getByRole("button", { name: "Remove image" }),
+    published.getByRole("button", { name: "Remove image" }),
     "a published image has no editing chrome",
   ).toBeHidden();
 });

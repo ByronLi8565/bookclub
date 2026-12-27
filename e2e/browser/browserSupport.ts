@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import {
   test as base,
   expect,
-  type APIRequestContext,
   type BrowserContext,
   type FrameLocator,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { ulid } from "ulidx";
@@ -21,46 +21,26 @@ const BASE_URL = targetBaseUrl("browser");
  * it. `maxRetries` retries exactly that error and nothing else.
  */
 const STALE_CONNECTION_RETRIES = 1;
-const retrying = new WeakSet<APIRequestContext>();
-
-function retryStaleConnections(context: BrowserContext): BrowserContext {
-  const request = context.request;
-  if (retrying.has(request)) return context;
-  retrying.add(request);
-  const send = {
-    fetch: request.fetch.bind(request),
-    get: request.get.bind(request),
-    head: request.head.bind(request),
-    post: request.post.bind(request),
-    put: request.put.bind(request),
-    patch: request.patch.bind(request),
-    delete: request.delete.bind(request),
-  };
-  const retries = { maxRetries: STALE_CONNECTION_RETRIES };
-  request.fetch = (target, options) => send.fetch(target, { ...retries, ...options });
-  request.get = (url, options) => send.get(url, { ...retries, ...options });
-  request.head = (url, options) => send.head(url, { ...retries, ...options });
-  request.post = (url, options) => send.post(url, { ...retries, ...options });
-  request.put = (url, options) => send.put(url, { ...retries, ...options });
-  request.patch = (url, options) => send.patch(url, { ...retries, ...options });
-  request.delete = (url, options) => send.delete(url, { ...retries, ...options });
-  return context;
-}
 
 /** Every journey's `test`: its contexts, and any it opens, retry a stale socket. */
 export const test = base.extend({
-  context: async ({ context }, use) => {
-    await use(retryStaleConnections(context));
-  },
   browser: [
     async ({ browser }, use) => {
       const newContext = browser.newContext.bind(browser);
-      browser.newContext = async (options) => retryStaleConnections(await newContext(options));
+      browser.newContext = async (options) => {
+        const context = await newContext(options);
+        // Every other request method sends through `fetch`.
+        const fetch = context.request.fetch.bind(context.request);
+        context.request.fetch = (target, init) =>
+          fetch(target, { maxRetries: STALE_CONNECTION_RETRIES, ...init });
+        return context;
+      };
       await use(browser);
     },
     { scope: "worker" },
   ],
 });
+
 export const books = {
   pdf: {
     file: new URL("../../assets/moby-dick.pdf", import.meta.url),
@@ -82,7 +62,7 @@ export interface BrowserIdentity {
   name: string;
 }
 
-export interface GroupSummary {
+interface GroupSummary {
   groupId: string;
   slug: string;
   publicId: string;
@@ -105,19 +85,23 @@ export async function authenticateContext(
   return user;
 }
 
+export async function createClub(
+  context: Pick<BrowserContext, "request">,
+  displayName: string,
+): Promise<{ group: GroupSummary; ref: string }> {
+  const created = await context.request.post("/groups", { data: { displayName } });
+  expect(created.status(), "the signed-in user can create a club").toBe(201);
+  // SAFETY: the checked successful group creation response uses the shared group envelope.
+  const { group } = (await created.json()) as { group: GroupSummary };
+  return { group, ref: `${group.slug}-${group.publicId}` };
+}
+
 export async function seedWorkspace(
   context: BrowserContext,
   book: (typeof books)[keyof typeof books] = books.pdf,
 ): Promise<{ group: GroupSummary; ref: string; owner: BrowserIdentity; sourceId: string }> {
   const owner = await authenticateContext(context, "owner");
-  const created = await context.request.post("/groups", {
-    data: { displayName: "Workspace Regression Club" },
-  });
-  expect(created.status(), "the signed-in user can create a club").toBe(201);
-  // SAFETY: the checked successful group creation response uses the shared group envelope.
-  const { group } = (await created.json()) as { group: GroupSummary };
-  const ref = `${group.slug}-${group.publicId}`;
-
+  const { group, ref } = await createClub(context, "Workspace Regression Club");
   const sourceId = await uploadBook(context, ref, book);
   return { group, ref, owner, sourceId };
 }
@@ -128,7 +112,7 @@ export function uploadPart(buffer: Buffer, mimeType: string, name: string) {
 }
 
 export async function uploadBook(
-  context: BrowserContext,
+  context: Pick<BrowserContext, "request">,
   ref: string,
   book: (typeof books)[keyof typeof books],
 ): Promise<string> {
@@ -199,6 +183,15 @@ export async function selectPdfText(page: Page): Promise<void> {
     });
 }
 
+export async function beginNote(page: Page): Promise<{ compose: Locator; editor: Locator }> {
+  await selectPdfText(page);
+  await page.getByTitle("Add a note on this selection").click();
+  const compose = page.locator(".note.compose");
+  const editor = compose.locator(".note-editor-input");
+  await expect(editor).toBeVisible();
+  return { compose, editor };
+}
+
 /** The visible book's content document. Pagination measurement keeps a second,
  * offscreen rendition under <body>; only the one inside the reader surface is read. */
 export async function epubFrame(page: Page): Promise<FrameLocator> {
@@ -243,6 +236,13 @@ export function currentPage(page: Page): Promise<number | null> {
     const match = element.textContent?.match(/(\d+)\s*\/\s*(\d+)/u);
     return match ? Number(match[1]) : null;
   });
+}
+
+export async function turnForward(page: Page): Promise<number | null> {
+  const before = await currentPage(page);
+  await page.getByTitle("Next page").click();
+  await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBe(before);
+  return currentPage(page);
 }
 
 /** Common journeys should fail on browser/runtime faults even when the final

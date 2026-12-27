@@ -8,6 +8,7 @@ import {
   seedWorkspace,
   selectEpubText,
   selectPdfText,
+  turnForward,
   test,
 } from "./browserSupport.ts";
 
@@ -26,13 +27,6 @@ async function openBook(page: Page, book: Book): Promise<void> {
 async function selectText(page: Page, book: Book, passage: number): Promise<void> {
   if (book === books.epub) await selectEpubText(page, passage);
   else await selectPdfText(page);
-}
-
-async function turnForward(page: Page): Promise<number | null> {
-  const before = await currentPage(page);
-  await page.getByTitle("Next page").click();
-  await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBe(before);
-  return currentPage(page);
 }
 
 async function stepPdfZoom(page: Page, direction: "in" | "out"): Promise<number> {
@@ -621,10 +615,6 @@ test("Reader · PDF zoom takes small steps beyond the old limits and keeps the r
     await scroller.evaluate((element) => element.clientWidth * 8),
   );
   expect(
-    await canvas.evaluate((element: HTMLCanvasElement) => element.width),
-    "large pages retain a usable raster",
-  ).toBeGreaterThan(0);
-  expect(
     await canvas.evaluate((element: HTMLCanvasElement) => {
       const context = element.getContext("2d");
       if (!context) return false;
@@ -671,10 +661,7 @@ test("Reader · reopening a PDF shows the last rendered page while the book down
     timeout: 30_000,
   });
 
-  let releaseBook = () => {};
-  const bookHeld = new Promise<void>((resolve) => {
-    releaseBook = resolve;
-  });
+  const { promise: bookHeld, resolve: releaseBook } = Promise.withResolvers<void>();
   await page.route(
     (url) => url.pathname === `/groups/${ref}/book`,
     async (route) => {

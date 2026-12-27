@@ -10,7 +10,7 @@ import {
 
 // A measurement loop, not a pass/fail gate: it reports how long a reader waits
 // for the moments that matter against the production bundle. Only the
-// Performance project runs it (READER_PERF=1, `bun run perf:reader`).
+// Performance project runs it (READER_PERF=1, `bun run test:perf`).
 
 type Book = (typeof books)[keyof typeof books];
 
