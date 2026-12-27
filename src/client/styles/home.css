@@ -146,11 +146,9 @@
 }
 
 .home-upload-link {
-  align-self: flex-start;
   font-size: 15px;
   color: var(--color-link);
   text-decoration: underline;
-  cursor: pointer;
 }
 
 .home-create {
@@ -224,7 +222,6 @@
 }
 
 .home-existing-label {
-  align-self: center;
   padding: 4px 10px;
 }
 

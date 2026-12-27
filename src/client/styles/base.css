@@ -102,9 +102,7 @@ button:disabled:hover {
   border: none;
   background: none;
   padding: 0;
-  font: inherit;
   color: inherit;
-  cursor: pointer;
 }
 
 .plain-button:hover {
@@ -117,15 +115,6 @@ button:disabled:hover {
   place-items: center;
   flex: 0 0 auto;
   padding: 0;
-  border: var(--line);
-  background: var(--color-background);
-  color: var(--color-text);
-  cursor: pointer;
-}
-
-.icon-button:hover:not(:disabled) {
-  background: var(--color-text);
-  color: var(--color-background);
 }
 
 .icon-button:disabled {

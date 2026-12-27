@@ -21,7 +21,6 @@
 .reader-bar {
   min-height: calc(var(--control-min) + 16px + 3px);
   max-height: 112px;
-  opacity: 1;
   transition:
     min-height var(--chrome-collapse-duration) var(--chrome-ease),
     max-height var(--chrome-collapse-duration) var(--chrome-ease),
@@ -71,7 +70,6 @@
 }
 
 .reader-bookmark-button {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -196,7 +194,6 @@
 
 .book-menu-arrow {
   flex: none;
-  font: inherit;
   line-height: 1;
   padding: 2px 4px;
   border: none;
@@ -234,12 +231,10 @@
   display: block;
   width: 100%;
   text-align: left;
-  font: inherit;
   padding: 6px 8px;
   border: none;
   background: none;
   color: inherit;
-  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -581,7 +576,5 @@
   font-size: var(--font-xs);
   min-height: var(--control-min);
   padding: 0 16px;
-  background: var(--color-background);
-  border: var(--line);
   touch-action: manipulation;
 }

@@ -17,7 +17,6 @@
 .settings-button {
   width: 32px;
 
-  & img,
   & svg {
     width: 16px;
     height: 16px;
@@ -32,11 +31,6 @@
   font-size: 18px;
   font-weight: 700;
   line-height: 1;
-}
-
-.settings-tabs {
-  border-bottom: none;
-  padding-bottom: 0;
 }
 
 .settings-body {
@@ -103,7 +97,6 @@
   place-items: center;
   width: 72px;
   height: 72px;
-  flex: 0 0 72px;
   overflow: hidden;
   border: var(--line);
   background: var(--color-text);
@@ -138,12 +131,10 @@
 .modal-body .settings-text-submit-form .settings-text-submit-button {
   display: grid;
   place-items: center;
-  border: var(--line);
   border-left: 0;
   background: var(--color-text);
   color: var(--color-background);
   font-size: 22px;
-  text-align: center;
 }
 
 @media (max-width: 600px) {
@@ -224,20 +215,12 @@
 
 .settings-action {
   width: 100%;
-  font: inherit;
   font-size: var(--font-xs);
   text-align: left;
-  background: var(--color-background);
-  color: var(--color-text);
-  border: var(--line);
   padding: 5px 8px;
-  cursor: pointer;
 }
 
 .settings-dropdown {
-  display: block;
-  position: relative;
-  max-width: none;
   width: 100%;
 
   & .book-menu-list {
@@ -257,13 +240,9 @@
 .theme-swatch {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
   gap: 6px;
-  width: auto;
   padding: 8px;
   border: var(--line-thin);
-  background: var(--color-background);
-  color: var(--color-text);
 
   &.is-active {
     border: var(--line);
@@ -339,7 +318,6 @@
   padding: 12px 16px;
   border-bottom: var(--line);
   max-height: 96px;
-  opacity: 1;
   transition:
     max-height var(--chrome-collapse-duration) var(--chrome-ease),
     padding-top var(--chrome-collapse-duration) var(--chrome-ease),
@@ -367,13 +345,7 @@
 
 .presence-indicator {
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
   gap: 8px;
-  border: var(--line);
-  padding: 4px 10px;
-  background: var(--color-background);
-  cursor: pointer;
 }
 
 .presence-count {

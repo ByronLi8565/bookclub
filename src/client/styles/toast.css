@@ -32,14 +32,6 @@
     font-size: var(--font-xs);
     line-height: 1.4;
   }
-
-  & a {
-    display: inline-block;
-    margin-top: 8px;
-    font-size: var(--font-xs);
-    font-weight: 700;
-    text-decoration: underline;
-  }
 }
 
 .toast-head {
