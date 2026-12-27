@@ -74,6 +74,12 @@ a:hover {
   text-underline-offset: 0.12em;
 }
 
+/* Native dialogs keep the user-agent's black foreground unless it is set
+   explicitly; inheriting from body leaves dark ones with black text. */
+dialog {
+  color: var(--color-text);
+}
+
 button {
   font: inherit;
   background: var(--color-background);

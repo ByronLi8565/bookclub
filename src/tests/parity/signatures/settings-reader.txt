@@ -3,36 +3,84 @@ div.modal-backdrop[role=presentation]
     div.modal-inner[role=presentation]
       div.modal-head
         strong
-          "settings"
+          "account settings"
         button[type=button aria-label=close title=Close]
           "✕"
       div.modal-body.settings-body
-        section.settings-item.settings-user-profile
-          div.settings-user-avatar[aria-label=Profile picture]
-            span
-              "R"
+        section.settings-item
           div.settings-item-text
             h2.settings-item-head
-              "Profile picture"
+              "Page layout"
           div.settings-item-control
-            input[type=file accept=image/jpeg,image/png,image/webp,image/gif]
-            button.settings-action[type=button]
-              "Choose photo"
+            div.book-menu.settings-dropdown
+              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader page layout aria-expanded=false aria-haspopup=menu title=Reader page layout]
+                span
+                  "Single page"
+                span.book-menu-arrow[aria-hidden]
+                  "▾"
+        section.settings-item
+          div.settings-item-text
+            h2.settings-item-head
+              "Smart arrow keys"
+            p.settings-item-desc
+              "Arrow keys try to scroll before turning page."
+          div.settings-item-control
+            div.book-menu.settings-dropdown
+              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader smart arrow keys aria-expanded=false aria-haspopup=menu title=Reader smart arrow keys]
+                span
+                  "Instant"
+                span.book-menu-arrow[aria-hidden]
+                  "▾"
         section.settings-item.settings-item--stacked
           div.settings-item-text
             h2.settings-item-head
-              "Nickname"
-            p.settings-item-desc
-              "Per-club name"
-          form.settings-text-submit-form
-            input[aria-label=Display name]
-            button.settings-action.settings-text-submit-button[type=submit aria-label=Save display name title=Save display name (Enter) disabled]
-              span[aria-hidden]
-                "↵"
-      div.pager-tabs.settings-tabs
-        button[type=button aria-pressed title=User settings]
-          "User"
-        button[type=button aria-pressed=false title=General settings]
-          "General"
-        button[type=button aria-pressed=false title=Reader settings]
-          "Reader"
+              "Theme"
+          div.theme-swatch-grid[role=radiogroup aria-label=Theme]
+            button.is-active.theme-swatch[type=button role=radio aria-checked title=Default]
+              span.theme-swatch-preview[aria-hidden]
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+              span.theme-swatch-label
+                "Default"
+            button.theme-swatch[type=button role=radio aria-checked=false title=Dark]
+              span.theme-swatch-preview[aria-hidden]
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+              span.theme-swatch-label
+                "Dark"
+            button.theme-swatch[type=button role=radio aria-checked=false title=Sepia]
+              span.theme-swatch-preview[aria-hidden]
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+              span.theme-swatch-label
+                "Sepia"
+            button.theme-swatch[type=button role=radio aria-checked=false title=Paper]
+              span.theme-swatch-preview[aria-hidden]
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+              span.theme-swatch-label
+                "Paper"
+            button.theme-swatch[type=button role=radio aria-checked=false title=Low contrast]
+              span.theme-swatch-preview[aria-hidden]
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+              span.theme-swatch-label
+                "Low contrast"
+            button.theme-swatch[type=button role=radio aria-checked=false title=Custom]
+              span.theme-swatch-preview[aria-hidden]
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+                span.theme-swatch-chip
+              span.theme-swatch-label
+                "Custom"

@@ -1558,6 +1558,15 @@ const updatePresenceSlice = (model: Model, message: PresenceMessage): Update => 
       return routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
         ? [{ ...withPresence, members: message.members }, commands]
         : [withPresence, commands];
+    case "FailedRoleChange":
+      return withToast(
+        withPresence,
+        errorToast("Role change failed", "Couldn't change that member's role."),
+      );
+    case "FailedBookMetadata":
+      return withToast(withPresence, errorToast("Save failed", "Couldn't save that author."));
+    case "FailedBookDelete":
+      return withToast(withPresence, errorToast("Delete failed", "Couldn't delete that book."));
     case "FailedBookDownload":
       return withToast(withPresence, errorToast("Download failed", "Couldn't download that book."));
     default:

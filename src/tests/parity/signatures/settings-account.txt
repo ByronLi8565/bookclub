@@ -7,80 +7,26 @@ div.modal-backdrop[role=presentation]
         button[type=button aria-label=close title=Close]
           "✕"
       div.modal-body.settings-body
-        section.settings-item
-          div.settings-item-text
-            h2.settings-item-head
-              "Page layout"
-          div.settings-item-control
-            div.book-menu.settings-dropdown
-              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader page layout aria-expanded=false aria-haspopup=menu title=Reader page layout]
-                span
-                  "Single page"
-                span.book-menu-arrow[aria-hidden]
-                  "▾"
-        section.settings-item
-          div.settings-item-text
-            h2.settings-item-head
-              "Smart arrow keys"
-            p.settings-item-desc
-              "Arrow keys try to scroll before turning page."
-          div.settings-item-control
-            div.book-menu.settings-dropdown
-              button.settings-action.settings-dropdown-trigger[type=button aria-label=Reader smart arrow keys aria-expanded=false aria-haspopup=menu title=Reader smart arrow keys]
-                span
-                  "Instant"
-                span.book-menu-arrow[aria-hidden]
-                  "▾"
         section.settings-item.settings-item--stacked
           div.settings-item-text
             h2.settings-item-head
-              "Theme"
-          div.theme-swatch-grid[role=radiogroup aria-label=Theme]
-            button.is-active.theme-swatch[type=button role=radio aria-checked title=Default]
-              span.theme-swatch-preview[aria-hidden]
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-              span.theme-swatch-label
-                "Default"
-            button.theme-swatch[type=button role=radio aria-checked=false title=Dark]
-              span.theme-swatch-preview[aria-hidden]
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-              span.theme-swatch-label
-                "Dark"
-            button.theme-swatch[type=button role=radio aria-checked=false title=Sepia]
-              span.theme-swatch-preview[aria-hidden]
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-              span.theme-swatch-label
-                "Sepia"
-            button.theme-swatch[type=button role=radio aria-checked=false title=Paper]
-              span.theme-swatch-preview[aria-hidden]
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-              span.theme-swatch-label
-                "Paper"
-            button.theme-swatch[type=button role=radio aria-checked=false title=Low contrast]
-              span.theme-swatch-preview[aria-hidden]
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-              span.theme-swatch-label
-                "Low contrast"
-            button.theme-swatch[type=button role=radio aria-checked=false title=Custom]
-              span.theme-swatch-preview[aria-hidden]
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-                span.theme-swatch-chip
-              span.theme-swatch-label
-                "Custom"
+              "Passkeys"
+            p.settings-item-desc
+              "Sign in with Face ID, Touch ID, or a security key."
+          div.account-passkey-add
+            input[type=text aria-label=Passkey name placeholder=passkey name (optional)]
+            button.settings-action[type=button title=Add a passkey]
+              "add passkey"
+        section.settings-item.settings-item--stacked
+          div.settings-item-text
+            h2.settings-item-head
+              "Password"
+          form.account-password-form
+            input[type=password aria-label=New password placeholder=password]
+            button.settings-action[type=submit title=Set password disabled]
+              "set password"
+      div.pager-tabs.settings-tabs
+        button[type=button aria-pressed title=Account settings]
+          "Account"
+        button[type=button aria-pressed=false title=Reader settings]
+          "Reader"

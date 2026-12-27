@@ -38,10 +38,11 @@ import {
 import { previewGroupBackup, saveGroupBackup } from "../logic/groups/backupAccess.ts";
 import { applyTheme } from "../logic/theme.ts";
 import { isNative } from "../logic/net/api.ts";
-import { readVersionedLocal, writeLocal } from "../logic/storage.ts";
+import { readLocal, readVersionedLocal, removeLocal, writeLocal } from "../logic/storage.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
+import { cachedSessionUser } from "./offlineCache.ts";
 import { radioMenuView, type RadioMenuOption } from "./radioMenu.ts";
 import type { UserCommand } from "./userCommands.ts";
 
@@ -55,9 +56,18 @@ export const BACKUP_INPUT_ID = "settings-backup-input";
  * confirmation step that stands between choosing it and using it, so the two
  * flows park their one in-flight file here — the same way the note editor holds
  * an image while its upload settles. Only one download and one restore can be
- * armed at a time, which is what makes the two fixed keys enough.
+ * armed at a time, which is what makes the two fixed keys enough. Each file
+ * names its club, because it outlives the modal it was armed in.
  */
-const armedBackupFiles = new Map<"download" | "restore", File>();
+const armedBackupFiles = new Map<
+  "download" | "restore",
+  { readonly groupId: string; readonly file: File }
+>();
+
+const armedBackupFile = (kind: "download" | "restore", groupId: string): File | undefined => {
+  const armed = armedBackupFiles.get(kind);
+  return armed?.groupId === groupId ? armed.file : undefined;
+};
 
 export const SettingsCategory = Schema.Literals(["account", "user", "general", "reader"]);
 export type SettingsCategory = typeof SettingsCategory.Type;
@@ -68,9 +78,14 @@ export const SettingsNotice = Schema.Struct({
   tone: Schema.Literals(["info", "error"]),
 });
 
-const ArmedBackupDownload = Schema.Struct({ name: Schema.String, size: Schema.Number });
+const ArmedBackupDownload = Schema.Struct({
+  groupId: Schema.String,
+  name: Schema.String,
+  size: Schema.Number,
+});
 
 const BackupRestorePreview = Schema.Struct({
+  groupId: Schema.String,
   clubName: Schema.String,
   notes: Schema.Number,
   images: Schema.Number,
@@ -118,10 +133,16 @@ export const cachedUserPrefs = (): UserPrefs =>
     decode(UserPrefsPatch, readVersionedLocal(PREFS_KEY, LEGACY_PREFS_KEY)) ?? DEFAULT_USER_PREFS,
   );
 
-const rememberUserPrefs = (prefs: UserPrefs): Effect.Effect<void> =>
-  Effect.sync(() => {
-    writeLocal(PREFS_KEY, prefs);
-  });
+/** A change the server has not taken yet, per reader because the next one to sign
+ *  in on this device must not have it saved to their account. */
+const unsentPrefsKey = (userId: string): string => `bookclub.userPrefs.unsent.${userId}`;
+
+const unsentUserPrefs = (): UserPrefs | null => {
+  const user = cachedSessionUser();
+  if (user === null) return null;
+  const unsent = decode(UserPrefsPatch, readLocal(unsentPrefsKey(user.id)));
+  return unsent === null ? null : mergeUserPrefs(unsent);
+};
 
 export const initialSettingsModel = (prefs = cachedUserPrefs()): SettingsModel => ({
   category: null,
@@ -143,6 +164,10 @@ export const OpenedSettings = m("OpenedSettings");
 export const ChoseSettingsCategory = m("ChoseSettingsCategory", { category: SettingsCategory });
 export const ToggledSettingsDropdown = m("ToggledSettingsDropdown", { dropdown: Schema.String });
 export const LoadedUserPrefs = m("LoadedUserPrefs", { prefs: UserPrefs, revision: Schema.Number });
+export const FoundUnsentUserPrefs = m("FoundUnsentUserPrefs", {
+  prefs: UserPrefs,
+  revision: Schema.Number,
+});
 export const ChoseOpeningPosition = m("ChoseOpeningPosition", { value: ReadingPositionOpenPolicy });
 export const ChosePdfPageLayout = m("ChosePdfPageLayout", { value: PdfPageLayout });
 export const ChoseSmartArrows = m("ChoseSmartArrows", { value: SmartArrows });
@@ -161,13 +186,16 @@ export const SavedClubProfile = m("SavedClubProfile", { profile: ClubProfile });
 export const ChoseAvatarPhoto = m("ChoseAvatarPhoto");
 export const SelectedAvatarImage = m("SelectedAvatarImage", { file: FoldkitFile.File });
 export const UploadedAvatar = m("UploadedAvatar", { imageId: Schema.String });
-export const RequestedBackupDownload = m("RequestedBackupDownload", { groupRef: Schema.String });
-export const ArmedBackupDownloadMessage = m("ArmedBackupDownloadMessage", {
-  name: Schema.String,
-  size: Schema.Number,
+export const RequestedBackupDownload = m("RequestedBackupDownload", {
+  groupId: Schema.String,
+  groupRef: Schema.String,
 });
+export const ArmedBackupDownloadMessage = m(
+  "ArmedBackupDownloadMessage",
+  ArmedBackupDownload.fields,
+);
 export const CancelledBackupDownload = m("CancelledBackupDownload");
-export const ConfirmedBackupDownload = m("ConfirmedBackupDownload");
+export const ConfirmedBackupDownload = m("ConfirmedBackupDownload", { groupId: Schema.String });
 export const SavedBackupDownload = m("SavedBackupDownload", { name: Schema.String });
 export const ChoseRestoreFile = m("ChoseRestoreFile");
 export const SelectedBackupFile = m("SelectedBackupFile", {
@@ -176,7 +204,10 @@ export const SelectedBackupFile = m("SelectedBackupFile", {
 });
 export const PreviewedBackup = m("PreviewedBackup", BackupRestorePreview.fields);
 export const CancelledBackupRestore = m("CancelledBackupRestore");
-export const ConfirmedBackupRestore = m("ConfirmedBackupRestore", { groupRef: Schema.String });
+export const ConfirmedBackupRestore = m("ConfirmedBackupRestore", {
+  groupId: Schema.String,
+  groupRef: Schema.String,
+});
 export const RestoredBackup = m("RestoredBackup", { notes: Schema.Number, images: Schema.Number });
 export const CompletedSettingsAction = m("CompletedSettingsAction");
 export const FailedSettingsAction = m("FailedSettingsAction", {
@@ -189,6 +220,7 @@ export const SettingsMessage = Schema.Union([
   ChoseSettingsCategory,
   ToggledSettingsDropdown,
   LoadedUserPrefs,
+  FoundUnsentUserPrefs,
   ChoseOpeningPosition,
   ChosePdfPageLayout,
   ChoseSmartArrows,
@@ -279,11 +311,15 @@ export const isSettingsMessage = tagGuard(SettingsMessage);
 
 export const LoadUserPrefs = Command.define("LoadUserPrefs", {
   args: { revision: Schema.Number },
-  messages: [LoadedUserPrefs, CompletedSettingsAction],
+  messages: [LoadedUserPrefs, FoundUnsentUserPrefs, CompletedSettingsAction],
   execute: ({ revision }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.accounts.prefs({})),
-      Effect.map(({ prefs }) => LoadedUserPrefs({ prefs, revision })),
+    Effect.gen(function* () {
+      const unsent = unsentUserPrefs();
+      if (unsent !== null) return FoundUnsentUserPrefs({ prefs: unsent, revision });
+      const client = yield* bookclubClient;
+      const { prefs } = yield* client.accounts.prefs({});
+      return LoadedUserPrefs({ prefs, revision });
+    }).pipe(
       // The local copy already applies, so a failed round trip stays silent.
       Effect.catch(() => Effect.succeed(CompletedSettingsAction())),
     ),
@@ -294,7 +330,11 @@ export const LoadUserPrefs = Command.define("LoadUserPrefs", {
 export const RememberUserPrefs = Command.define("RememberUserPrefs", {
   args: { prefs: UserPrefs },
   messages: [CompletedSettingsAction],
-  execute: ({ prefs }) => rememberUserPrefs(prefs).pipe(Effect.as(CompletedSettingsAction())),
+  execute: ({ prefs }) =>
+    Effect.sync(() => {
+      writeLocal(PREFS_KEY, prefs);
+      return CompletedSettingsAction();
+    }),
 });
 
 /** Paints the theme immediately, ahead of whatever `SaveUserPrefs` round trip
@@ -316,14 +356,21 @@ export const SaveUserPrefs = Command.define("SaveUserPrefs", {
   messages: [CompletedSettingsAction],
   interrupt: true,
   execute: ({ prefs }) =>
-    // The local copy is written first and unconditionally: a toggle has to hold
-    // even when the round trip that shares it does not.
-    rememberUserPrefs(prefs).pipe(
-      Effect.andThen(bookclubClient),
-      Effect.flatMap((client) => client.accounts.setPrefs({ payload: { prefs } })),
-      Effect.as(CompletedSettingsAction()),
-      Effect.catch(() => Effect.succeed(CompletedSettingsAction())),
-    ),
+    Effect.suspend(() => {
+      const user = cachedSessionUser();
+      // The local copy is written first and unconditionally: a toggle has to hold
+      // even when the round trip that shares it does not.
+      writeLocal(PREFS_KEY, prefs);
+      if (user !== null) writeLocal(unsentPrefsKey(user.id), prefs);
+      return bookclubClient.pipe(
+        Effect.flatMap((client) => client.accounts.setPrefs({ payload: { prefs } })),
+        Effect.map(() => {
+          if (user !== null) removeLocal(unsentPrefsKey(user.id));
+          return CompletedSettingsAction();
+        }),
+        Effect.catch(() => Effect.succeed(CompletedSettingsAction())),
+      );
+    }),
 });
 
 /**
@@ -386,9 +433,9 @@ export const OpenSettingsFilePicker = Command.define("OpenSettingsFilePicker", {
 /** The archive is built server-side and only then offered, so the reader is told
  *  how big the download is before it starts. */
 export const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
-  args: { groupRef: Schema.String },
+  args: { groupId: Schema.String, groupRef: Schema.String },
   messages: [ArmedBackupDownloadMessage, FailedSettingsAction],
-  execute: ({ groupRef }) =>
+  execute: ({ groupId, groupRef }) =>
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.exportBackup({ params: { groupRef } })),
       Effect.flatMap((stream) => Stream.runCollect(stream)),
@@ -398,8 +445,8 @@ export const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
         const file = new File(parts, `notes${BOOKCLUB_ARCHIVE_EXTENSION}`, {
           type: BOOKCLUB_ARCHIVE_CONTENT_TYPE,
         });
-        armedBackupFiles.set("download", file);
-        return ArmedBackupDownloadMessage({ name: file.name, size: file.size });
+        armedBackupFiles.set("download", { groupId, file });
+        return ArmedBackupDownloadMessage({ groupId, name: file.name, size: file.size });
       }),
       Effect.catch(() =>
         Effect.succeed(
@@ -413,24 +460,26 @@ export const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
 });
 
 export const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
+  args: { groupId: Schema.String },
   messages: [SavedBackupDownload, FailedSettingsAction],
-  execute: Effect.suspend(() => {
-    const file = armedBackupFiles.get("download");
-    if (file === undefined) {
-      return Effect.succeed(
-        FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
+  execute: ({ groupId }) =>
+    Effect.suspend(() => {
+      const file = armedBackupFile("download", groupId);
+      if (file === undefined) {
+        return Effect.succeed(
+          FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
+        );
+      }
+      return Effect.tryPromise(() => saveGroupBackup(file)).pipe(
+        Effect.map(() => {
+          armedBackupFiles.delete("download");
+          return SavedBackupDownload({ name: file.name });
+        }),
+        Effect.orElseSucceed(() =>
+          FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
+        ),
       );
-    }
-    return Effect.tryPromise(() => saveGroupBackup(file)).pipe(
-      Effect.map(() => {
-        armedBackupFiles.delete("download");
-        return SavedBackupDownload({ name: file.name });
-      }),
-      Effect.orElseSucceed(() =>
-        FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
-      ),
-    );
-  }),
+    }),
 });
 
 /** A chosen archive is decoded and checked against the club it would land in
@@ -454,8 +503,9 @@ export const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
             body: "This backup belongs to a different club.",
           });
         }
-        armedBackupFiles.set("restore", file);
+        armedBackupFiles.set("restore", { groupId, file });
         return PreviewedBackup({
+          groupId,
           clubName: manifest.club.name,
           notes: manifest.notes.length,
           images: manifest.images.length,
@@ -466,11 +516,11 @@ export const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
 });
 
 export const RestoreGroupBackup = Command.define("RestoreGroupBackup", {
-  args: { groupRef: Schema.String },
+  args: { groupId: Schema.String, groupRef: Schema.String },
   messages: [RestoredBackup, FailedSettingsAction],
-  execute: ({ groupRef }) =>
+  execute: ({ groupId, groupRef }) =>
     Effect.suspend(() => {
-      const file = armedBackupFiles.get("restore");
+      const file = armedBackupFile("restore", groupId);
       if (file === undefined) {
         return Effect.succeed(
           FailedSettingsAction({ title: "Restore failed", body: "No notes were replaced." }),
@@ -514,6 +564,13 @@ const changedPrefs = (model: SettingsModel, prefs: UserPrefs): SettingsModel => 
   prefsRevision: model.prefsRevision + 1,
 });
 
+const withShownPrefs = (model: SettingsModel, prefs: UserPrefs): SettingsModel => ({
+  ...model,
+  prefs,
+  customThemeDraft: serializeThemeConfig(resolveThemeTokens(prefs.appearance)),
+  customThemeErrors: [],
+});
+
 const savedReaderPref = (model: SettingsModel, reader: UserPrefs["reader"]): Fold => {
   const prefs = { ...model.prefs, reader };
   return [{ ...changedPrefs(model, prefs), openDropdown: null }, [SaveUserPrefs({ prefs })]];
@@ -527,10 +584,7 @@ const savedNotesPref = (model: SettingsModel, notes: UserPrefs["notes"]): Fold =
 const savedAppearance = (model: SettingsModel, appearance: UserPrefs["appearance"]): Fold => {
   const prefs = { ...model.prefs, appearance };
   return [
-    {
-      ...changedPrefs(model, prefs),
-      customThemeDraft: serializeThemeConfig(resolveThemeTokens(appearance)),
-    },
+    withShownPrefs(changedPrefs(model, prefs), prefs),
     [ApplyTheme({ appearance }), SaveUserPrefs({ prefs })],
   ];
 };
@@ -569,16 +623,22 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "LoadedUserPrefs":
       return message.revision === model.prefsRevision
         ? [
-            {
-              ...model,
-              prefs: message.prefs,
-              customThemeDraft: serializeThemeConfig(resolveThemeTokens(message.prefs.appearance)),
-            },
+            withShownPrefs(model, message.prefs),
             // The server's copy may differ from what booted from cache (a theme
             // picked on another device), so the paint has to catch up too.
             [
               ApplyTheme({ appearance: message.prefs.appearance }),
               RememberUserPrefs({ prefs: message.prefs }),
+            ],
+          ]
+        : [model, []];
+    case "FoundUnsentUserPrefs":
+      return message.revision === model.prefsRevision
+        ? [
+            withShownPrefs(model, message.prefs),
+            [
+              ApplyTheme({ appearance: message.prefs.appearance }),
+              SaveUserPrefs({ prefs: message.prefs }),
             ],
           ]
         : [model, []];
@@ -598,10 +658,12 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "ToggledShowHashtags":
       return savedNotesPref(model, { ...model.prefs.notes, showHashtags: message.value });
     case "ChoseTheme": {
-      if (message.themeId !== "custom") return savedAppearance(model, { themeId: message.themeId });
-      // Customizing starts from whatever's already active, not a blank slate.
-      const customColors =
-        model.prefs.appearance.customColors ?? resolveThemeTokens(model.prefs.appearance);
+      const { appearance } = model.prefs;
+      if (message.themeId !== "custom") {
+        return savedAppearance(model, { ...appearance, themeId: message.themeId });
+      }
+      // A first customization starts from whatever's already active, not a blank slate.
+      const customColors = appearance.customColors ?? resolveThemeTokens(appearance);
       return savedAppearance(model, { themeId: "custom", customColors });
     }
     case "ChangedCustomThemeConfig":
@@ -655,17 +717,24 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "RequestedBackupDownload":
       return [
         { ...model, backupBusy: "download" },
-        [PrepareGroupBackup({ groupRef: message.groupRef })],
+        [PrepareGroupBackup({ groupId: message.groupId, groupRef: message.groupRef })],
       ];
     case "ArmedBackupDownloadMessage":
       return [
-        { ...model, backupBusy: null, armedDownload: { name: message.name, size: message.size } },
+        {
+          ...model,
+          backupBusy: null,
+          armedDownload: { groupId: message.groupId, name: message.name, size: message.size },
+        },
         [],
       ];
     case "CancelledBackupDownload":
       return [{ ...model, armedDownload: null }, []];
     case "ConfirmedBackupDownload":
-      return [{ ...model, backupBusy: "download" }, [SaveGroupBackupFile()]];
+      return [
+        { ...model, backupBusy: "download" },
+        [SaveGroupBackupFile({ groupId: message.groupId })],
+      ];
     case "SavedBackupDownload":
       return [
         {
@@ -688,6 +757,7 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
         {
           ...model,
           restorePreview: {
+            groupId: message.groupId,
             clubName: message.clubName,
             notes: message.notes,
             images: message.images,
@@ -701,7 +771,7 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "ConfirmedBackupRestore":
       return [
         { ...model, backupBusy: "restore" },
-        [RestoreGroupBackup({ groupRef: message.groupRef })],
+        [RestoreGroupBackup({ groupId: message.groupId, groupRef: message.groupRef })],
       ];
     case "RestoredBackup":
       return [
@@ -1110,7 +1180,10 @@ export const backupControlsView = <Message>(
   h: HtmlBuilder<Message | SettingsMessage>,
 ): Html => {
   const groupRef = groupUrlName(group);
-  const armed = model.backupBusy !== null || model.armedDownload !== null;
+  const { groupId } = group;
+  const armedDownload = model.armedDownload?.groupId === groupId ? model.armedDownload : null;
+  const restorePreview = model.restorePreview?.groupId === groupId ? model.restorePreview : null;
+  const armed = model.backupBusy !== null || armedDownload !== null;
 
   const actionButton = (
     label: string,
@@ -1133,7 +1206,7 @@ export const backupControlsView = <Message>(
         actionButton(
           model.backupBusy === "download" ? "creating…" : "Backup notes",
           armed,
-          RequestedBackupDownload({ groupRef }),
+          RequestedBackupDownload({ groupId, groupRef }),
         ),
         h.input([
           h.Id(BACKUP_INPUT_ID),
@@ -1143,12 +1216,12 @@ export const backupControlsView = <Message>(
           h.OnFileChange((files) =>
             files[0] === undefined
               ? CompletedSettingsAction()
-              : SelectedBackupFile({ groupId: group.groupId, file: files[0] }),
+              : SelectedBackupFile({ groupId, file: files[0] }),
           ),
         ]),
         actionButton("Restore notes", armed, ChoseRestoreFile()),
       ]),
-      ...(model.armedDownload === null
+      ...(armedDownload === null
         ? []
         : [
             h.dialog(
@@ -1162,7 +1235,7 @@ export const backupControlsView = <Message>(
                   [],
                   [
                     `This will download note data into a zip file of ${formatBytes(
-                      model.armedDownload.size,
+                      armedDownload.size,
                     )}.`,
                   ],
                 ),
@@ -1171,21 +1244,21 @@ export const backupControlsView = <Message>(
                   actionButton(
                     model.backupBusy === "download" ? "downloading…" : "Download",
                     model.backupBusy !== null,
-                    ConfirmedBackupDownload(),
+                    ConfirmedBackupDownload({ groupId }),
                     "settings-action settings-backup-restore",
                   ),
                 ]),
               ],
             ),
           ]),
-      ...(model.restorePreview === null
+      ...(restorePreview === null
         ? []
         : [
             h.div(
               [h.Class("settings-backup-preview"), h.Role("status")],
               [
                 h.strong([], ["Replace all current notes?"]),
-                h.span([], [restorePreviewSummary(model.restorePreview)]),
+                h.span([], [restorePreviewSummary(restorePreview)]),
                 h.p(
                   [],
                   [
@@ -1197,7 +1270,7 @@ export const backupControlsView = <Message>(
                   actionButton(
                     model.backupBusy === "restore" ? "restoring…" : "Restore exactly",
                     model.backupBusy !== null,
-                    ConfirmedBackupRestore({ groupRef }),
+                    ConfirmedBackupRestore({ groupId, groupRef }),
                     "settings-action settings-backup-restore",
                   ),
                 ]),

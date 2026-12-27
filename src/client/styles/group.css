@@ -242,6 +242,7 @@
 }
 
 .book-delete-confirm-body {
+  display: grid;
   gap: 14px;
 
   & p {

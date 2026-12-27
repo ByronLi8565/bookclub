@@ -80,6 +80,10 @@ import { InvokedUserCommand } from "../../client/foldkit/userCommands.ts";
 import {
   ChangedMemberRole,
   DeletedBook,
+  FailedBookDelete,
+  FailedBookDownload,
+  FailedBookMetadata,
+  FailedRoleChange,
   SavedBookMetadata,
 } from "../../client/foldkit/presence.ts";
 import { RejectedNoteOperations } from "../../client/foldkit/resources/noteAgent.ts";
@@ -569,6 +573,19 @@ describe("a jump held for a book", () => {
     const [left] = update(model, Navigated({ route: Home() }));
 
     expect(left.pendingJump).toBeNull();
+  });
+});
+
+describe("a club change that did not go through", () => {
+  it.each([
+    ["a role change", FailedRoleChange(), "Role change failed"],
+    ["an author", FailedBookMetadata(), "Save failed"],
+    ["a book delete", FailedBookDelete(), "Delete failed"],
+    ["a book download", FailedBookDownload(), "Download failed"],
+  ])("tells the reader about %s", (_, failure, title) => {
+    const [told, commands] = update(inClub(), failure);
+    expect(told.toasts).toMatchObject([{ type: "error", title }]);
+    expect(commands.map((command) => command.name)).toEqual([DismissToastLater.name]);
   });
 });
 
