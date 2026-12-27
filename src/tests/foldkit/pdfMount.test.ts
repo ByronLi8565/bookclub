@@ -390,6 +390,19 @@ describe("PDF Foldkit Mount", () => {
         ),
       ).toBe(true),
     );
+
+    word.textContent = "sea whale";
+    range.setStart(word, 3);
+    range.setEnd(word, 4);
+    getSelection()?.removeAllRanges();
+    getSelection()?.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    await vi.waitFor(() =>
+      expect(
+        messagesOf(received, "PdfSelectionChanged").at(-1),
+        "a lone space offers nothing to highlight",
+      ).toMatchObject({ anchor: null }),
+    );
     // SAFETY: removing the test's own shim restores jsdom's Range prototype.
     delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
     handle.dispose();

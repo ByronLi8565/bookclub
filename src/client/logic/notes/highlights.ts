@@ -10,7 +10,9 @@ export function expandToWordBoundaries(range: Range): Range {
   if (sc.nodeType === Node.TEXT_NODE) {
     const text = sc.textContent ?? "";
     let start = r.startOffset;
-    while (start > 0 && WORD.test(text.charAt(start - 1))) start--;
+    if (WORD.test(text.charAt(start))) {
+      while (start > 0 && WORD.test(text.charAt(start - 1))) start--;
+    }
     r.setStart(sc, start);
   }
 
@@ -18,7 +20,9 @@ export function expandToWordBoundaries(range: Range): Range {
   if (ec.nodeType === Node.TEXT_NODE) {
     const text = ec.textContent ?? "";
     let end = r.endOffset;
-    while (end < text.length && WORD.test(text.charAt(end))) end++;
+    if (WORD.test(text.charAt(end - 1))) {
+      while (end < text.length && WORD.test(text.charAt(end))) end++;
+    }
     r.setEnd(ec, end);
   }
 
@@ -115,7 +119,7 @@ function rangeFromOffsets(root: Node, start: number, end: number): Range | null 
 
   while (node) {
     const len = node.textContent?.length ?? 0;
-    if (!startSet && offset + len >= start) {
+    if (!startSet && offset + len > start) {
       range.setStart(node, start - offset);
       startSet = true;
     }
@@ -136,10 +140,14 @@ export interface TextMatch {
   excerpt: string;
 }
 
+// "İ" is the one character whose lowercase is longer than itself, which would
+// shift every offset after it away from the original text.
+const foldCase = (text: string): string => text.replaceAll("İ", "i").toLowerCase();
+
 export function scanText(text: string, query: string): TextMatch[] {
   if (query === "") return [];
-  const haystack = text.toLowerCase();
-  const needle = query.toLowerCase();
+  const haystack = foldCase(text);
+  const needle = foldCase(query);
 
   const matches: TextMatch[] = [];
   let from = 0;
