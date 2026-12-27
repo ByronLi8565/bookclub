@@ -3,13 +3,11 @@ import type { SourceKind } from "../../../shared/types/sources.ts";
 import { decode } from "../../../shared/schema.ts";
 import {
   ReadingPositionCache,
-  ReadingPositionResponse,
   type SourceReadingPosition,
   type ReadingPositionRecord,
   type StoredReadingPosition,
 } from "../../../shared/types/readingPositions.ts";
 import { readVersionedLocal, writeLocal } from "../storage.ts";
-import { ApiRequestError, decodeJson, request } from "../net/request.ts";
 
 const STORAGE_KEY = "bookclub.readingPositions:v1";
 const LEGACY_STORAGE_KEY = "bookclub.readingPositions";
@@ -77,10 +75,6 @@ export function setLocalReadingPosition(
   });
 }
 
-function needsReadingPositionSync(record: ReadingPositionRecord | null): boolean {
-  return !!record && !samePosition(record.position, record.lastSyncedPosition);
-}
-
 function mergeServerReadingPosition(
   userId: string,
   position: StoredReadingPosition,
@@ -102,9 +96,7 @@ function mergeServerReadingPosition(
   });
 }
 
-/** How a caller reaches the server. The local record cache is the same for
- *  every caller; only the transport differs, so a Foldkit Command can use the
- *  generated client while the React path keeps its own request helper. */
+/** How a position reaches the server, kept apart from the local record cache. */
 export interface ReadingPositionTransport<E> {
   fetch: (groupId: string, sourceId: string) => Effect.Effect<StoredReadingPosition | null, E>;
   push: (
@@ -113,30 +105,6 @@ export interface ReadingPositionTransport<E> {
     position: StoredReadingPosition,
   ) => Effect.Effect<StoredReadingPosition | null, E>;
 }
-
-const requestTransport: ReadingPositionTransport<ApiRequestError> = {
-  fetch: (groupId, sourceId) =>
-    request(
-      "ReadingPositions.fetch",
-      `/me/reading-position?groupId=${encodeURIComponent(groupId)}&sourceId=${encodeURIComponent(sourceId)}`,
-    ).pipe(
-      Effect.flatMap((response) =>
-        decodeJson("ReadingPositions.decodeFetch", response, ReadingPositionResponse),
-      ),
-      Effect.map((body) => body.position),
-    ),
-  push: (groupId, sourceId, position) =>
-    request("ReadingPositions.sync", "/me/reading-position", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ groupId, sourceId, position }),
-    }).pipe(
-      Effect.flatMap((response) =>
-        decodeJson("ReadingPositions.decodeSync", response, ReadingPositionResponse),
-      ),
-      Effect.map((body) => body.position),
-    ),
-};
 
 export const fetchReadingPositionWith = Effect.fn("ReadingPositions.fetchWith")(function* <E>(
   transport: ReadingPositionTransport<E>,
@@ -154,33 +122,18 @@ export const syncReadingPositionWith = Effect.fn("ReadingPositions.syncWith")(fu
   userId: string,
   groupId: string,
   sourceId: string,
-  force = false,
-): Effect.fn.Return<boolean, E | ApiRequestError> {
+): Effect.fn.Return<boolean, E | Error> {
   const key = positionKey(userId, groupId, sourceId);
   if (syncingKeys.has(key)) return false;
   const record = getRecord(userId, groupId, sourceId);
-  if (!record || (!force && !needsReadingPositionSync(record))) return false;
+  if (!record || samePosition(record.position, record.lastSyncedPosition)) return false;
   syncingKeys.add(key);
   const result = yield* transport.push(groupId, sourceId, record.position).pipe(
     Effect.flatMap((position) =>
-      position
-        ? Effect.succeed(position)
-        : Effect.fail(
-            new ApiRequestError({
-              operation: "ReadingPositions.decodeSync",
-              cause: new Error("missing_position"),
-            }),
-          ),
+      position ? Effect.succeed(position) : Effect.fail(new Error("missing_position")),
     ),
     Effect.ensuring(Effect.sync(() => syncingKeys.delete(key))),
   );
   mergeServerReadingPosition(userId, result);
   return true;
 });
-
-export const syncReadingPosition = (
-  userId: string,
-  groupId: string,
-  sourceId: string,
-  force = false,
-) => syncReadingPositionWith(requestTransport, userId, groupId, sourceId, force);
