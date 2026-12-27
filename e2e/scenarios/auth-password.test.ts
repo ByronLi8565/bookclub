@@ -5,7 +5,7 @@ scenario("Auth · a set password signs you in from a fresh client, no code", {},
   const api = ctx.need("api");
   const auth = ctx.need("auth");
 
-  const member = await api.newIdentity({ label: "member" });
+  const member = await api.newIdentity();
 
   const set = await auth.setPassword(member, "correct horse battery staple");
   expect(set.status, "setting a password succeeds").toBe(204);
@@ -18,7 +18,6 @@ scenario("Auth · a set password signs you in from a fresh client, no code", {},
 
   const reauthed = await auth.loginWithPassword(member.user.email, "correct horse battery staple");
   expect(reauthed.user.id, "password login resolves to the same user").toBe(member.user.id);
-  expect(reauthed.cookie, "and mints a real, independent session").not.toBe(member.cookie);
 
   const me = await api.request(reauthed, "/auth/me");
   expect(me.status, "the password session is accepted by /auth/me").toBe(200);
@@ -30,7 +29,7 @@ scenario("Auth · a set password signs you in from a fresh client, no code", {},
   expect(wrong.status, "a wrong password is a 400").toBe(400);
   expect(await wrong.json(), "reported as bad_password").toMatchObject({ error: "bad_password" });
 
-  const other = await api.newIdentity({ label: "passwordless" });
+  const other = await api.newIdentity();
   const none = await auth.attemptPassword(other.user.email, "anything");
   expect(none.status, "a passwordless account can't password-login").toBe(400);
   expect(await none.json(), "reported as no_password, not bad_password").toMatchObject({

@@ -5,19 +5,12 @@ scenario("Notes · a member's note reaches another member live, server-stamped",
   const api = ctx.need("api");
   const notes = ctx.need("notes");
 
-  const owner = await api.newIdentity({ label: "owner" });
-  const reader = await api.newIdentity({ label: "reader" });
-  const outsider = await api.newIdentity({ label: "outsider" });
+  const owner = await api.newIdentity();
+  const reader = await api.newIdentity();
   const group = await api.createGroup(owner, "Moby-Dick Club");
   const ref = api.refFor(group);
   const token = await api.inviteLink(owner, ref);
-  const joined = await api.join(reader, ref, token);
-  expect(joined.memberCount, "both users are members after the join").toBe(2);
-
-  await expect(
-    notes.connect(group.groupId, outsider),
-    "a signed-in non-member cannot open the private NoteAgent",
-  ).rejects.toThrow();
+  await api.join(reader, ref, token);
 
   const readerSession = await notes.connect(group.groupId, reader);
   ctx.onCleanup(() => readerSession.close());

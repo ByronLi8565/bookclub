@@ -36,7 +36,7 @@ scenario(
     const api = ctx.need("api"); // HTTP surface
     const notes = ctx.need("notes"); // NoteAgent websocket surface
 
-    const owner = await api.newIdentity({ label: "owner" });
+    const owner = await api.newIdentity();
     const group = await api.createGroup(owner, "Moby-Dick Club");
     // ...
     ctx.onCleanup(() => session.close()); // finalizer, runs on pass OR fail

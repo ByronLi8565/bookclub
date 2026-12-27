@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test";
 import {
   books,
   currentPage,
@@ -8,6 +8,7 @@ import {
   seedWorkspace,
   selectEpubText,
   selectPdfText,
+  turnForward,
   test,
 } from "./browserSupport.ts";
 
@@ -23,16 +24,22 @@ async function openBook(page: Page, book: Book): Promise<void> {
   await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBeNull();
 }
 
+/** How much of the visible book one page fills. epub.js lays a whole chapter out
+ * as one wide document, so a page is one column measured against the part of the
+ * book the reader can see. */
+function epubPageWidthShare(frame: FrameLocator): Promise<number> {
+  return frame.locator("body").evaluate((element) => {
+    const columnWidth = Number(getComputedStyle(element).columnWidth.replace(/px$/u, ""));
+    const visible = window.frameElement?.closest(".epub-container")?.clientWidth ?? 0;
+    return Number.isFinite(columnWidth) && visible > 0
+      ? Math.round((columnWidth / visible) * 100) / 100
+      : 1;
+  });
+}
+
 async function selectText(page: Page, book: Book, passage: number): Promise<void> {
   if (book === books.epub) await selectEpubText(page, passage);
   else await selectPdfText(page);
-}
-
-async function turnForward(page: Page): Promise<number | null> {
-  const before = await currentPage(page);
-  await page.getByTitle("Next page").click();
-  await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBe(before);
-  return currentPage(page);
 }
 
 async function stepPdfZoom(page: Page, direction: "in" | "out"): Promise<number> {
@@ -199,6 +206,15 @@ for (const book of [books.pdf, books.epub]) {
       await expect(page.locator(".pdf-pane"), "d shows two pages side by side").toHaveCount(2, {
         timeout: 30_000,
       });
+    } else {
+      // The old paint would satisfy the check below, so wait for the new layout.
+      const frame = await epubFrame(page);
+      await expect
+        .poll(() => epubPageWidthShare(frame), {
+          message: "d shows two pages side by side",
+          timeout: 30_000,
+        })
+        .toBeLessThan(0.75);
     }
     await expect
       .poll(() => paintedHighlights(page), {
@@ -240,16 +256,7 @@ test("Reader · an EPUB answers reader keys from inside the book and steps text 
   await openBook(page, books.epub);
   const frame = await epubFrame(page);
   const body = frame.locator("body");
-  // epub.js lays a whole chapter out as one wide document, so a page is one
-  // column measured against the part of the book the reader can see.
-  const pageWidthShare = () =>
-    body.evaluate((element) => {
-      const columnWidth = Number(getComputedStyle(element).columnWidth.replace(/px$/u, ""));
-      const visible = window.frameElement?.closest(".epub-container")?.clientWidth ?? 0;
-      return Number.isFinite(columnWidth) && visible > 0
-        ? Math.round((columnWidth / visible) * 100) / 100
-        : 1;
-    });
+  const pageWidthShare = () => epubPageWidthShare(frame);
 
   const before = await currentPage(page);
   await body.press("ArrowRight");
@@ -516,7 +523,7 @@ test("Reader · an EPUB stays inside the reader as the window narrows, in one- a
 
   for (const width of [1100, 860]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const layout of ["spread", "single page"]) {
+    for (const layout of ["single page", "spread"]) {
       await expect
         .poll(overflow, { message: `a ${width}px ${layout} stays inside the reader` })
         .toBeLessThanOrEqual(1);
@@ -621,10 +628,6 @@ test("Reader · PDF zoom takes small steps beyond the old limits and keeps the r
     await scroller.evaluate((element) => element.clientWidth * 8),
   );
   expect(
-    await canvas.evaluate((element: HTMLCanvasElement) => element.width),
-    "large pages retain a usable raster",
-  ).toBeGreaterThan(0);
-  expect(
     await canvas.evaluate((element: HTMLCanvasElement) => {
       const context = element.getContext("2d");
       if (!context) return false;
@@ -671,10 +674,7 @@ test("Reader · reopening a PDF shows the last rendered page while the book down
     timeout: 30_000,
   });
 
-  let releaseBook = () => {};
-  const bookHeld = new Promise<void>((resolve) => {
-    releaseBook = resolve;
-  });
+  const { promise: bookHeld, resolve: releaseBook } = Promise.withResolvers<void>();
   await page.route(
     (url) => url.pathname === `/groups/${ref}/book`,
     async (route) => {

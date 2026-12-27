@@ -41,11 +41,7 @@ export const slugify = (text: string): string =>
     .replaceAll(/^-+|-+$/gu, "")
     .slice(0, 80);
 
-function makeContext(
-  target: Target,
-  runDir: string,
-  cleanups: Array<() => unknown>,
-): ScenarioContext {
+function makeContext(target: Target, runDir: string, testCtx: TestContext): ScenarioContext {
   const cache = new Map<Capability, unknown>();
   const build = {
     api: () => makeApiSurface(target.baseUrl),
@@ -62,20 +58,11 @@ function makeContext(
       return cache.get(capability) as SurfaceMap[typeof capability];
     },
     onCleanup(fn) {
-      cleanups.push(fn);
+      testCtx.onTestFinished(async () => {
+        await fn();
+      });
     },
   };
-}
-
-async function runCleanups(cleanups: Array<() => unknown>): Promise<void> {
-  // Reverse order (LIFO), and never let a finalizer failure mask the result.
-  for (const fn of cleanups.toReversed()) {
-    try {
-      await fn();
-    } catch {
-      // best-effort teardown
-    }
-  }
 }
 
 function writeResult(dir: string, data: Record<string, unknown>): void {
@@ -98,14 +85,12 @@ export function scenario(
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
 
-    const cleanups: Array<() => unknown> = [];
-    const ctx = makeContext(target, dir, cleanups);
+    const ctx = makeContext(target, dir, testCtx);
     const startedAt = Date.now();
 
     try {
       await body(ctx);
     } catch (error) {
-      await runCleanups(cleanups);
       if (error instanceof SkipSignal) {
         writeFileSync(
           join(dir, "skipped.json"),
@@ -127,7 +112,6 @@ export function scenario(
       throw error;
     }
 
-    await runCleanups(cleanups);
     writeResult(dir, {
       scenario: name,
       target: target.name,

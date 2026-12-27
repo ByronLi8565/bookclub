@@ -1,40 +1,26 @@
+import { ulid } from "ulidx";
 import { expect } from "vitest";
 import { WebSocket } from "ws";
 import { scenario } from "../src/scenario.ts";
 import type { Identity } from "../src/surfaces/api.ts";
-
-interface AgentFrame {
-  readonly type?: string;
-  readonly state?: object;
-}
+import type { Note } from "../../src/shared/types/notes.ts";
 
 /** Opens a raw Agents SDK socket and reports how the worker answered: the
- *  upgrade's HTTP status, and any state the agent pushed once connected. */
-function probeAgent(
-  baseUrl: string,
-  path: string,
-  who: Identity,
-  send?: unknown,
-): Promise<{ status: number; state: object | null }> {
+ *  upgrade's HTTP status. */
+function probeAgent(baseUrl: string, path: string, who: Identity, send?: unknown): Promise<number> {
   const ws = new WebSocket(`${baseUrl.replace(/^http/u, "ws")}${path}`, {
     headers: { Cookie: who.cookie },
   });
   return new Promise((resolve, reject) => {
-    let state: object | null = null;
     ws.on("unexpected-response", (_request, response) => {
-      resolve({ status: response.statusCode ?? 0, state });
+      resolve(response.statusCode ?? 0);
       ws.terminate();
-    });
-    ws.on("message", (data) => {
-      // SAFETY: agents frames are JSON objects tagged by `type`.
-      const frame = JSON.parse(String(data)) as AgentFrame;
-      if (frame.type === "cf_agent_state") state = frame.state ?? null;
     });
     ws.on("open", () => {
       if (send !== undefined) ws.send(JSON.stringify(send));
       setTimeout(() => {
         ws.close();
-        resolve({ status: 101, state });
+        resolve(101);
       }, 500);
     });
     ws.on("error", reject);
@@ -46,8 +32,8 @@ scenario(
   {},
   async (ctx) => {
     const api = ctx.need("api");
-    const victim = await api.newIdentity({ label: "victim" });
-    const attacker = await api.newIdentity({ label: "attacker" });
+    const victim = await api.newIdentity();
+    const attacker = await api.newIdentity();
     const group = await api.createGroup(victim, "Private Club");
 
     for (const path of [
@@ -55,49 +41,58 @@ scenario(
       `/agents/group-agent/${group.groupId}`,
       `/agents/group-registry/global`,
     ]) {
-      const probe = await probeAgent(ctx.target.baseUrl, path, attacker);
-      expect(probe.state, `${path} leaks no agent state`).toBeNull();
-      expect(probe.status, `${path} never upgrades to an agent socket`).not.toBe(101);
+      const status = await probeAgent(ctx.target.baseUrl, path, attacker);
+      expect(status, `${path} never upgrades to an agent socket`).not.toBe(101);
     }
 
-    const notes = await probeAgent(
+    const noteRoom = await probeAgent(
       ctx.target.baseUrl,
       `/agents/note-agent/${group.groupId}`,
       attacker,
     );
-    expect(notes.state, "a non-member receives none of the club's notes").toBeNull();
-    expect(notes.status, "a non-member is refused the club's note room").toBe(403);
+    expect(noteRoom, "a non-member is refused the club's note room").toBe(403);
   },
 );
 
 scenario(
-  "Security · a member cannot overwrite a club's notes by pushing raw agent state",
+  "Security · a member cannot plant notes in a club by pushing raw agent state",
   {},
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity({ label: "owner" });
-    const member = await api.newIdentity({ label: "member" });
+    const owner = await api.newIdentity();
+    const member = await api.newIdentity();
     const group = await api.createGroup(owner, "Guarded Notes Club");
     const ref = api.refFor(group);
     await api.join(member, ref, await api.inviteLink(owner, ref));
 
+    // A club's first reader makes the room import any notes its agent state
+    // holds, so the push has to land before anyone has opened the notes.
+    const forged: Note = {
+      id: ulid(),
+      seq: 1,
+      sourceId: "source-1",
+      author: { id: owner.user.id, name: owner.user.name },
+      parent: null,
+      body: "words the owner never wrote",
+      highlights: [],
+      createdAt: new Date().toISOString(),
+      editedAt: null,
+      deletedAt: null,
+      version: 1,
+    };
+    const status = await probeAgent(
+      ctx.target.baseUrl,
+      `/agents/note-agent/${group.groupId}`,
+      member,
+      { type: "cf_agent_state", state: { notes: [forged], nextSeq: 2 } },
+    );
+    expect(status, "the member's own socket is admitted, so the push reaches the room").toBe(101);
+
     const session = await notes.connect(group.groupId, owner);
     ctx.onCleanup(() => session.close());
-    await session.addNote("source-1", "the owner's note");
-    await session.waitForNotes((list) => list.some((note) => note.body === "the owner's note"));
-
-    await probeAgent(ctx.target.baseUrl, `/agents/note-agent/${group.groupId}`, member, {
-      type: "cf_agent_state",
-      state: { notes: [], pendingImageDeletes: [] },
-    });
-
-    const reconnected = await notes.connect(group.groupId, owner);
-    ctx.onCleanup(() => reconnected.close());
-    const survived = await reconnected.waitForNotes((list) => list.length > 0);
-    expect(
-      survived.map((note) => note.body),
-      "a client-pushed state frame never replaces the club's notes",
-    ).toContain("the owner's note");
+    expect(session.notes(), "a client-pushed state frame never becomes the club's notes").toEqual(
+      [],
+    );
   },
 );

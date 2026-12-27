@@ -1,30 +1,22 @@
+import { ulid } from "ulidx";
 import { expect } from "vitest";
 import { scenario } from "../src/scenario.ts";
-import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
-
-const upload = (bytes: Uint8Array<ArrayBuffer>, type: string, name: string): FormData => {
-  const form = new FormData();
-  form.append(UPLOAD_FILE_FIELD, new Blob([bytes], { type }), name);
-  return form;
-};
-
-const TINY_PDF = new TextEncoder().encode(
-  "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
-);
+import { TINY_PDF, uploadForm } from "../src/fixtures.ts";
 
 scenario(
   "Groups · book and backup downloads preserve bytes and transport headers",
   {},
   async (ctx) => {
     const api = ctx.need("api");
-    const owner = await api.newIdentity({ label: "owner" });
+    const notes = ctx.need("notes");
+    const owner = await api.newIdentity();
     const group = await api.createGroup(owner, "Binary Compatibility Club");
     const ref = api.refFor(group);
 
     const uploaded = await api.request(owner, `/groups/${ref}/book`, {
       method: "PUT",
       headers: { "X-Source-Title": "Tiny PDF" },
-      body: upload(TINY_PDF, "application/pdf", "tiny.pdf"),
+      body: uploadForm(TINY_PDF, "application/pdf", "tiny.pdf"),
     });
     expect(uploaded.status, "a PDF upload keeps its success status").toBe(200);
     // SAFETY: the successful upload response contains the content-addressed source id.
@@ -48,6 +40,10 @@ scenario(
       "the source bytes round-trip unchanged",
     ).toEqual(TINY_PDF);
 
+    const session = await notes.connect(group.groupId, owner);
+    ctx.onCleanup(() => session.close());
+    const { noteId } = await session.addNote(sourceId, "worth keeping");
+
     const backup = await api.request(owner, `/groups/${ref}/backup`);
     expect(backup.status, "the owner can export a club backup").toBe(200);
     expect(
@@ -62,18 +58,36 @@ scenario(
       "nosniff",
     );
     const backupBytes = new Uint8Array(await backup.arrayBuffer());
-    expect(backupBytes.byteLength, "the archive has a non-empty ZIP body").toBeGreaterThan(0);
+
+    await session.applyOperations([
+      { opId: ulid(), kind: "remove", noteId, at: new Date().toISOString() },
+    ]);
+    await session.waitForNotes((all) => !all.some((note) => note.body === "worth keeping"), {
+      label: "the note is deleted after the export",
+    });
 
     const restored = await api.request(owner, `/groups/${ref}/backup`, {
       method: "PUT",
-      body: upload(backupBytes, "application/vnd.bookclub.backup+zip", "club.bookclub"),
+      body: uploadForm(backupBytes, "application/vnd.bookclub.backup+zip", "club.bookclub"),
     });
     expect(restored.status, "the exported bytes can be restored through the matching route").toBe(
       200,
     );
     expect(await restored.json(), "the restore response reports imported content").toMatchObject({
-      notes: 0,
+      notes: 1,
       images: 0,
+    });
+    const recovered = await session.waitForNotes((all) => all.some((note) => note.id === noteId), {
+      label: "the restored note reaches the open socket",
+    });
+    expect(
+      recovered.find((note) => note.id === noteId),
+      "the restore brings back the note deleted since the export",
+    ).toMatchObject({
+      body: "worth keeping",
+      sourceId,
+      author: { id: owner.user.id },
+      deletedAt: null,
     });
 
     const removed = await api.request(owner, `/groups/${ref}/book/${sourceId}`, {

@@ -1,5 +1,12 @@
 import type { PasskeyInfo } from "../../../src/shared/types/passkeys.ts";
-import type { Identity } from "./api.ts";
+import {
+  cookieFrom,
+  expectOk,
+  identityFrom,
+  makeApiSurface,
+  readJson,
+  type Identity,
+} from "./api.ts";
 import { SoftwareAuthenticator } from "./webauthn-authenticator.ts";
 
 export interface AuthSurface {
@@ -11,128 +18,68 @@ export interface AuthSurface {
   attemptPassword(email: string, password: string): Promise<Response>;
 
   /** Register a passkey for a signed-in identity; returns the authenticator to reuse. */
-  registerPasskey(who: Identity, label?: string): Promise<SoftwareAuthenticator>;
+  registerPasskey(who: Identity, label: string): Promise<SoftwareAuthenticator>;
   /** Authenticate with a previously-registered authenticator; returns a fresh identity. */
   loginWithPasskey(email: string, authenticator: SoftwareAuthenticator): Promise<Identity>;
   /** List the signed-in identity's registered passkeys. */
   listPasskeys(who: Identity): Promise<PasskeyInfo[]>;
 }
 
-class AuthError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly body: string,
-  ) {
-    super(message);
-  }
-}
-
 export function makeAuthSurface(baseUrl: string): AuthSurface {
   const origin = new URL(baseUrl).origin;
-  const url = (path: string): string => `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+  const { request } = makeApiSurface(baseUrl);
+  const post = (who: Identity | null, path: string, body?: unknown, headers?: HeadersInit) =>
+    request(who, path, { method: "POST", headers, body: JSON.stringify(body) });
 
-  function send(
-    method: string,
-    who: Identity | null,
-    path: string,
-    body?: unknown,
-  ): Promise<Response> {
-    const headers = new Headers({ "Content-Type": "application/json" });
-    if (who) headers.set("Cookie", who.cookie);
-    return fetch(url(path), {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  }
-
-  const post = (who: Identity | null, path: string, body?: unknown): Promise<Response> =>
-    send("POST", who, path, body);
-
-  function sessionCookie(res: Response): string | null {
-    const cookies = res.headers.getSetCookie?.() ?? [];
-    const all = cookies.length > 0 ? cookies : [res.headers.get("set-cookie") ?? ""];
-    for (const raw of all) {
-      if (raw.startsWith("bc_session=")) return raw.split(";")[0]!;
-    }
-    return null;
-  }
-
-  async function identityFrom(res: Response, context: string): Promise<Identity> {
-    if (!res.ok) {
-      const body = await res.text();
-      throw new AuthError(`${context} failed: ${res.status} ${body}`, res.status, body);
-    }
-    const cookie = sessionCookie(res);
-    if (!cookie) throw new AuthError(`${context}: no session cookie set`, res.status, "");
-    // SAFETY: the successful auth response uses the shared identity envelope.
-    const { user } = (await res.json()) as { user: Identity["user"] };
-    return { user, cookie, label: user.name };
-  }
+  const attemptPassword: AuthSurface["attemptPassword"] = (email, password) =>
+    post(null, "/auth/password", { email, password });
 
   return {
-    setPassword(who, password, current) {
-      return send("PUT", who, "/me/password", { password, currentPassword: current });
+    setPassword(who, password, currentPassword) {
+      const body = JSON.stringify({ password, currentPassword });
+      return request(who, "/me/password", { method: "PUT", body });
     },
 
-    attemptPassword(email, password) {
-      return post(null, "/auth/password", { email, password });
-    },
+    attemptPassword,
 
     async loginWithPassword(email, password) {
-      const res = await post(null, "/auth/password", { email, password });
-      return identityFrom(res, "loginWithPassword");
+      return identityFrom(await attemptPassword(email, password), "loginWithPassword");
     },
 
-    async registerPasskey(who, label = "e2e passkey") {
-      const authenticator = await SoftwareAuthenticator.create();
-      const optionsRes = await post(who, "/auth/passkey/register/options");
-      if (!optionsRes.ok) {
-        throw new AuthError("register options failed", optionsRes.status, await optionsRes.text());
-      }
-      // SAFETY: the successful registration-options response supplies these WebAuthn fields.
-      const options = (await optionsRes.json()) as { challenge: string; rp: { id: string } };
-      const attestation = await authenticator.attest(options, origin);
-      const verifyRes = await post(who, "/auth/passkey/register/verify", {
-        response: attestation,
-        label,
-      });
-      if (!verifyRes.ok) {
-        throw new AuthError("register verify failed", verifyRes.status, await verifyRes.text());
-      }
+    async registerPasskey(who, label) {
+      const authenticator = new SoftwareAuthenticator();
+      const options = await readJson<{ challenge: string; rp: { id: string } }>(
+        await post(who, "/auth/passkey/register/options"),
+        "register options",
+      );
+      const response = authenticator.attest(options, origin);
+      const verified = await post(who, "/auth/passkey/register/verify", { response, label });
+      await expectOk(verified, "register verify");
       return authenticator;
     },
 
     async loginWithPasskey(email, authenticator) {
       const optionsRes = await post(null, "/auth/passkey/login/options", { email });
-      if (!optionsRes.ok) {
-        throw new AuthError("login options failed", optionsRes.status, await optionsRes.text());
-      }
-      // SAFETY: the successful login-options response supplies these WebAuthn fields.
-      const options = (await optionsRes.json()) as { challenge: string; rpId: string };
+      const options = await readJson<{ challenge: string; rpId: string }>(
+        optionsRes,
+        "login options",
+      );
       // The login options request set the signed challenge cookie; carry it into
       // the verify request exactly as a browser would.
-      const challengeCookie = (optionsRes.headers.getSetCookie?.() ?? [])
-        .find((c) => c.startsWith("bc_pk_challenge="))
-        ?.split(";")[0];
-      const assertion = await authenticator.assert(options, origin);
-      const headers = new Headers({ "Content-Type": "application/json" });
-      if (challengeCookie) headers.set("Cookie", challengeCookie);
-      const verifyRes = await fetch(url("/auth/passkey/login/verify"), {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ response: assertion }),
-      });
-      return identityFrom(verifyRes, "loginWithPasskey");
+      const cookie = cookieFrom(optionsRes, "bc_pk_challenge");
+      const response = authenticator.assert(options, origin);
+      const verified = await post(
+        null,
+        "/auth/passkey/login/verify",
+        { response },
+        { Cookie: cookie },
+      );
+      return identityFrom(verified, "loginWithPasskey");
     },
 
     async listPasskeys(who) {
-      const res = await fetch(url("/me/passkeys"), { headers: { Cookie: who.cookie } });
-      if (!res.ok) throw new AuthError("listPasskeys failed", res.status, await res.text());
-      // SAFETY: the successful passkey listing response uses the shared passkey envelope.
-      const { passkeys } = (await res.json()) as { passkeys: PasskeyInfo[] };
-      return passkeys;
+      const res = await request(who, "/me/passkeys");
+      return (await readJson<{ passkeys: PasskeyInfo[] }>(res, "listPasskeys")).passkeys;
     },
   };
 }

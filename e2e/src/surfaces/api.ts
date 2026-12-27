@@ -6,13 +6,11 @@ export interface Identity {
   readonly user: { id: string; email: string; name: string };
   /** The `bc_session=...` cookie pair, sent on every request this identity makes. */
   readonly cookie: string;
-  /** Human label for artifacts / assertions. */
-  readonly label: string;
 }
 
 export interface ApiSurface {
-  /** Mint a fresh, logged-in user. Email is unique per call unless supplied. */
-  newIdentity(opts?: { email?: string; label?: string }): Promise<Identity>;
+  /** Mint a fresh, logged-in user with an email of their own. */
+  newIdentity(): Promise<Identity>;
   /** Create a group owned by `who`; returns its summary (incl. internal groupId). */
   createGroup(who: Identity, displayName: string): Promise<GroupSummary>;
   /** Get (or create) the group's open invite token. `ref` is the URL ref. */
@@ -25,59 +23,48 @@ export interface ApiSurface {
   request(who: Identity | null, path: string, init?: RequestInit): Promise<Response>;
 }
 
-class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly body: unknown,
-  ) {
-    super(message);
-  }
+export async function expectOk(res: Response, context: string): Promise<void> {
+  if (!res.ok) throw new Error(`${context} failed: ${res.status} ${await res.text()}`);
+}
+
+export async function readJson<T>(res: Response, context: string): Promise<T> {
+  await expectOk(res, context);
+  // SAFETY: each caller supplies the response contract for the endpoint it invokes.
+  return (await res.json()) as T;
+}
+
+/** The `name=value` pair a response set, ready to send back as a `Cookie` header. */
+export function cookieFrom(res: Response, name: string): string {
+  const set = res.headers.getSetCookie().find((cookie) => cookie.startsWith(`${name}=`));
+  if (!set) throw new Error(`no ${name} cookie set`);
+  return set.split(";")[0]!;
+}
+
+export async function identityFrom(res: Response, context: string): Promise<Identity> {
+  const { user } = await readJson<{ user: Identity["user"] }>(res, context);
+  return { user, cookie: cookieFrom(res, "bc_session") };
 }
 
 export function makeApiSurface(baseUrl: string): ApiSurface {
-  const url = (path: string): string => `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
-
   const request: ApiSurface["request"] = (who, path, init = {}) => {
     const headers = new Headers(init.headers);
     if (who) headers.set("Cookie", who.cookie);
     // FormData bodies must keep the boundary content-type fetch generates.
     const stampJson = init.body && !(init.body instanceof FormData) && !headers.has("Content-Type");
     if (stampJson) headers.set("Content-Type", "application/json");
-    return fetch(url(path), { ...init, headers });
+    return fetch(`${baseUrl}${path}`, { ...init, headers });
   };
-
-  async function json<T>(res: Response, context: string): Promise<T> {
-    if (!res.ok) {
-      const body = await res.text();
-      throw new ApiError(`${context} failed: ${res.status} ${body}`, res.status, body);
-    }
-    // SAFETY: each caller supplies the response contract for the scenario endpoint it invokes.
-    return (await res.json()) as T;
-  }
 
   return {
     request,
 
-    async newIdentity(opts = {}) {
-      const email = opts.email ?? `e2e-${ulid().toLowerCase()}@example.com`;
+    async newIdentity() {
+      const email = `e2e-${ulid().toLowerCase()}@example.com`;
       const res = await request(null, "/auth/start", {
         method: "POST",
         body: JSON.stringify({ email }),
       });
-      const setCookie = res.headers.getSetCookie?.() ?? [];
-      const raw = setCookie[0] ?? res.headers.get("set-cookie");
-      if (!res.ok || !raw) {
-        const body = await res.text();
-        throw new ApiError(
-          `newIdentity failed: ${res.status} ${body} — is DEV_AUTH=true?`,
-          res.status,
-          body,
-        );
-      }
-      // SAFETY: the successful auth response uses the shared identity envelope.
-      const { user } = (await res.json()) as { user: Identity["user"] };
-      return { user, cookie: raw.split(";")[0]!, label: opts.label ?? user.name };
+      return identityFrom(res, "newIdentity (is DEV_AUTH=true?)");
     },
 
     async createGroup(who, displayName) {
@@ -85,13 +72,13 @@ export function makeApiSurface(baseUrl: string): ApiSurface {
         method: "POST",
         body: JSON.stringify({ displayName }),
       });
-      const { group } = await json<{ group: GroupSummary }>(res, "createGroup");
+      const { group } = await readJson<{ group: GroupSummary }>(res, "createGroup");
       return group;
     },
 
     async inviteLink(who, ref) {
       const res = await request(who, `/groups/${ref}/invite-link`, { method: "POST" });
-      const { token } = await json<{ token: string }>(res, "inviteLink");
+      const { token } = await readJson<{ token: string }>(res, "inviteLink");
       return token;
     },
 
@@ -100,7 +87,7 @@ export function makeApiSurface(baseUrl: string): ApiSurface {
         method: "POST",
         body: JSON.stringify({ token }),
       });
-      const { group } = await json<{ group: GroupSummary }>(res, "join");
+      const { group } = await readJson<{ group: GroupSummary }>(res, "join");
       return group;
     },
 

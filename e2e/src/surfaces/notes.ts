@@ -30,20 +30,18 @@ export interface NoteSession {
   /** Send a raw batch of ops (edit/remove/reply/rebind) and get the ack. */
   applyOperations(ops: NoteOp[]): Promise<ApplyOpsResult>;
   /** Resolve once the notes snapshot satisfies `predicate` (or reject on timeout). */
-  waitForNotes(
-    predicate: (notes: Note[]) => boolean,
-    opts?: { timeout?: number; label?: string },
-  ): Promise<Note[]>;
+  waitForNotes(predicate: (notes: Note[]) => boolean, opts?: { label?: string }): Promise<Note[]>;
   /** Resolve once presence satisfies `predicate` (or reject on timeout). */
   waitForPresence(
     predicate: (peers: OnlinePeer[]) => boolean,
-    opts?: { timeout?: number; label?: string },
+    opts?: { label?: string },
   ): Promise<OnlinePeer[]>;
   close(): void;
 }
 
 export interface AddedNote {
   readonly noteId: string;
+  readonly opId: string;
   readonly result: ApplyOpsResult;
 }
 
@@ -55,7 +53,6 @@ interface ServerMessage {
   success?: boolean;
   result?: unknown;
   error?: string;
-  done?: boolean;
 }
 
 export function makeNotesSurface(baseUrl: string): NotesSurface {
@@ -75,27 +72,17 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
   let cursor: NoteCursor | null = null;
   const broadcasts: NoteChanges[] = [];
   let presence: OnlinePeer[] = [];
-  let identified = false;
   const waiters = new Set<() => void>();
   const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
   const notify = (): void => {
-    // Snapshot: a waiter removes itself (and may resolve others) as it fires.
-    for (const w of Array.from(waiters)) w();
+    for (const w of waiters) w();
   };
 
   ws.on("message", (data: Buffer | string) => {
-    let msg: ServerMessage;
-    try {
-      // SAFETY: NoteAgent sends JSON messages conforming to the shared ServerMessage protocol.
-      msg = JSON.parse(data.toString()) as ServerMessage;
-    } catch {
-      return;
-    }
+    // SAFETY: NoteAgent sends JSON messages conforming to the shared ServerMessage protocol.
+    const msg = JSON.parse(data.toString()) as ServerMessage;
     switch (msg.type) {
-      case "cf_agent_identity":
-        identified = true;
-        break;
       case NOTES_CHANGED:
         if (msg.changes) {
           broadcasts.push(msg.changes);
@@ -117,23 +104,14 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
     notify();
   });
 
-  const wait = <T>(
-    getter: () => T,
-    predicate: (value: T) => boolean,
-    label: string,
-    timeout: number,
-  ): Promise<T> =>
+  const wait = <T>(getter: () => T, predicate: (value: T) => boolean, label: string): Promise<T> =>
     new Promise<T>((resolve, reject) => {
-      let settled = false;
       const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
         waiters.delete(check);
-        reject(new Error(`timed out after ${timeout}ms waiting for ${label}`));
-      }, timeout);
+        reject(new Error(`timed out after ${DEFAULT_TIMEOUT}ms waiting for ${label}`));
+      }, DEFAULT_TIMEOUT);
       const check = (): void => {
-        if (settled || !predicate(getter())) return;
-        settled = true;
+        if (!predicate(getter())) return;
         clearTimeout(timer);
         waiters.delete(check);
         resolve(getter());
@@ -142,13 +120,13 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
       check();
     });
 
-  const call = <T>(method: string, args: unknown[], timeout = DEFAULT_TIMEOUT): Promise<T> =>
+  const call = <T>(method: string, args: unknown[]): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const id = crypto.randomUUID();
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`rpc ${method} timed out after ${timeout}ms`));
-      }, timeout);
+        reject(new Error(`rpc ${method} timed out after ${DEFAULT_TIMEOUT}ms`));
+      }, DEFAULT_TIMEOUT);
       pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
@@ -187,8 +165,9 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
 
     async addNote(sourceId, body, highlights = []) {
       const noteId = ulid();
+      const opId = ulid();
       const op: NoteOp = {
-        opId: ulid(),
+        opId,
         kind: "add",
         noteId,
         sourceId,
@@ -197,21 +176,16 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
         createdAt: new Date().toISOString(),
       };
       const result = await call<ApplyOpsResult>("applyOperations", [[op]]);
-      return { noteId, result };
+      return { noteId, opId, result };
     },
 
     applyOperations: (ops) => call<ApplyOpsResult>("applyOperations", [ops]),
 
     waitForNotes: (predicate, opts = {}) =>
-      wait(
-        () => state?.notes ?? [],
-        predicate,
-        opts.label ?? "notes",
-        opts.timeout ?? DEFAULT_TIMEOUT,
-      ),
+      wait(() => state?.notes ?? [], predicate, opts.label ?? "notes"),
 
     waitForPresence: (predicate, opts = {}) =>
-      wait(() => presence, predicate, opts.label ?? "presence", opts.timeout ?? DEFAULT_TIMEOUT),
+      wait(() => presence, predicate, opts.label ?? "presence"),
 
     close: () => ws.close(),
   };
@@ -222,23 +196,11 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
       DEFAULT_TIMEOUT,
     );
     ws.on("open", () => {
-      // Wait for the server's identity, then for the notes, so callers see a
-      // ready session (notes() is populated) rather than racing the first frames.
-      void wait(
-        () => identified,
-        (ready) => ready,
-        "note-agent handshake",
-        DEFAULT_TIMEOUT,
-      )
-        .then(() => catchUp())
-        .then(() => {
-          clearTimeout(openTimer);
-          resolve(session);
-        })
-        .catch((err: unknown) => {
-          clearTimeout(openTimer);
-          reject(err instanceof Error ? err : new Error(String(err)));
-        });
+      // The server admits a socket before it answers the upgrade, so only the
+      // notes are left to fetch before callers see a ready session.
+      void catchUp()
+        .then(() => resolve(session), reject)
+        .finally(() => clearTimeout(openTimer));
     });
     ws.on("error", (err) => {
       clearTimeout(openTimer);

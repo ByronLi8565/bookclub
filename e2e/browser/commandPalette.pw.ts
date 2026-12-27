@@ -2,11 +2,11 @@ import { expect, type Page } from "@playwright/test";
 import {
   authenticateContext,
   books,
+  createClub,
   openWorkspace,
   seedWorkspace,
   uploadBook,
   watchForUnexpectedBrowserFailures,
-  type GroupSummary,
   test,
 } from "./browserSupport.ts";
 
@@ -22,20 +22,12 @@ async function runCommand(page: Page, query: string, title: string): Promise<voi
   await expect(palette(page)).toHaveCount(0);
 }
 
-async function createClub(page: Page, displayName: string): Promise<string> {
-  const created = await page.context().request.post("/groups", { data: { displayName } });
-  expect(created.status()).toBe(201);
-  // SAFETY: the public creation response supplies the club's URL identity.
-  const { group } = (await created.json()) as { group: GroupSummary };
-  return `${group.slug}-${group.publicId}`;
-}
-
 test("Commands · books from every accessible club are searchable from home and switch clubs", async ({
   page,
   browser,
 }) => {
   const { ref } = await seedWorkspace(page.context());
-  const otherRef = await createClub(page, "Astronomy Readers");
+  const { ref: otherRef } = await createClub(page.context(), "Astronomy Readers");
   await uploadBook(page.context(), otherRef, books.pdf);
   await uploadBook(page.context(), otherRef, books.epub);
   const outsider = await browser.newContext();
@@ -81,7 +73,7 @@ test("Commands · cached books remain available while the catalog refreshes and 
   page,
 }) => {
   const { ref } = await seedWorkspace(page.context());
-  const otherRef = await createClub(page, "Astronomy Readers");
+  const { ref: otherRef } = await createClub(page.context(), "Astronomy Readers");
   const sourceId = await uploadBook(page.context(), otherRef, books.epub);
   const catalog = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/groups",
@@ -95,10 +87,7 @@ test("Commands · cached books remain available while the catalog refreshes and 
     });
   expect(renamed.status()).toBe(200);
 
-  let releaseRefresh!: () => void;
-  const refreshGate = new Promise<void>((resolve) => {
-    releaseRefresh = resolve;
-  });
+  const { promise: refreshGate, resolve: releaseRefresh } = Promise.withResolvers<void>();
   await page.route("**/groups", async (route) => {
     await refreshGate;
     await route.continue();
@@ -221,12 +210,7 @@ test("Commands · discover clubs and books and execute the same reader, settings
 }) => {
   const { ref } = await seedWorkspace(page.context());
   await uploadBook(page.context(), ref, books.epub);
-  const created = await page
-    .context()
-    .request.post("/groups", { data: { displayName: "Café Astronomy Circle" } });
-  expect(created.status()).toBe(201);
-  // SAFETY: the public creation response supplies the club's URL identity.
-  const { group } = (await created.json()) as { group: { slug: string; publicId: string } };
+  const { ref: astronomyRef } = await createClub(page.context(), "Café Astronomy Circle");
   await openWorkspace(page, ref);
   const assertHealthy = watchForUnexpectedBrowserFailures(page);
 
@@ -268,7 +252,7 @@ test("Commands · discover clubs and books and execute the same reader, settings
   await page.keyboard.press("Escape");
 
   await runCommand(page, "cafe astronomy", "Switch to club: Café Astronomy Circle");
-  await expect(page).toHaveURL(`/clubs/${group.slug}-${group.publicId}`);
+  await expect(page).toHaveURL(`/clubs/${astronomyRef}`);
   await expect(
     page.getByRole("heading", { name: "Café Astronomy Circle", exact: true }),
   ).toBeVisible();

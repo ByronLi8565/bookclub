@@ -111,7 +111,7 @@ test("Notes performance · a club with a long note history @perf", async ({ page
   if (!session) throw new Error("The seeded context has no session cookie");
   const notes: NoteSession = await makeNotesSurface(targetBaseUrl("browser")).connect(
     group.groupId,
-    { user: { id: "", email: "", name: "" }, cookie: `bc_session=${session.value}`, label: "seed" },
+    { user: { id: "", email: "", name: "" }, cookie: `bc_session=${session.value}` },
   );
 
   const seedAcks: number[] = [];

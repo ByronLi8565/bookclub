@@ -35,8 +35,8 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity({ label: "owner" });
-    const member = await api.newIdentity({ label: "member" });
+    const owner = await api.newIdentity();
+    const member = await api.newIdentity();
     const group = await api.createGroup(owner, "Long History Club");
     const ref = api.refFor(group);
     await api.join(member, ref, await api.inviteLink(owner, ref));

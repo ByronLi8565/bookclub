@@ -1,7 +1,6 @@
 import { expect, type APIRequestContext } from "@playwright/test";
-import { readFile } from "node:fs/promises";
 import { ulid } from "ulidx";
-import { books, uploadPart, test } from "./browserSupport.ts";
+import { books, createClub, uploadBook, test } from "./browserSupport.ts";
 
 // The whole Foldkit entry against the real worker, which is the seam no slice
 // test and no harness crosses: session decoding, group references, and the
@@ -27,20 +26,8 @@ async function seedClub(request: APIRequestContext): Promise<string> {
   const passworded = await request.put("/me/password", { data: { password: PASSWORD } });
   expect(passworded.ok()).toBeTruthy();
 
-  const created = await request.post("/groups", { data: { displayName: DISPLAY_NAME } });
-  expect(created.ok()).toBeTruthy();
-  // SAFETY: the create-group endpoint answers 201 with this shape, asserted ok above.
-  const { group } = (await created.json()) as { group: { slug: string; publicId: string } };
-
-  const uploaded = await request.put(`/groups/${group.slug}-${group.publicId}/book`, {
-    headers: { "x-source-title": encodeURIComponent(books.epub.title) },
-    multipart: uploadPart(
-      await readFile(books.epub.file),
-      books.epub.contentType,
-      books.epub.title,
-    ),
-  });
-  expect(uploaded.ok()).toBeTruthy();
+  const { ref } = await createClub({ request }, DISPLAY_NAME);
+  await uploadBook({ request }, ref, books.epub);
 
   return email;
 }

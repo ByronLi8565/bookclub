@@ -1,22 +1,6 @@
-import { ulid } from "ulidx";
 import { expect } from "vitest";
 import { scenario } from "../src/scenario.ts";
-import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
-import type { NoteOp } from "../../src/shared/types/notes.ts";
-
-const TINY_PDF = new TextEncoder().encode(
-  "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
-);
-
-const noteOp = (sourceId: string, body: string): NoteOp => ({
-  opId: ulid(),
-  kind: "add",
-  noteId: ulid(),
-  sourceId,
-  body,
-  highlights: [],
-  createdAt: new Date().toISOString(),
-});
+import { TINY_PDF, uploadForm } from "../src/fixtures.ts";
 
 scenario(
   "Notes · a socket left open in a deleted club can no longer write to it",
@@ -24,8 +8,8 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity({ label: "owner" });
-    const member = await api.newIdentity({ label: "member" });
+    const owner = await api.newIdentity();
+    const member = await api.newIdentity();
     const group = await api.createGroup(owner, "Doomed Club");
     const ref = api.refFor(group);
     await api.join(member, ref, await api.inviteLink(owner, ref));
@@ -36,9 +20,9 @@ scenario(
     const deleted = await api.request(owner, `/groups/${ref}`, { method: "DELETE" });
     expect(deleted.status, "the owner deletes the club").toBe(204);
 
-    const late = noteOp("book", "written after the club was deleted");
+    const late = await session.addNote("book", "written after the club was deleted");
     expect(
-      await session.applyOperations([late]),
+      late.result,
       "the club is gone, so the write is refused rather than kept in its data plane",
     ).toEqual({ appliedOpIds: [], rejectedOps: [{ opId: late.opId, reason: "forbidden" }] });
     expect(session.notes().map((note) => note.id)).not.toContain(late.noteId);
@@ -51,8 +35,8 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity({ label: "owner" });
-    const member = await api.newIdentity({ label: "member" });
+    const owner = await api.newIdentity();
+    const member = await api.newIdentity();
     const group = await api.createGroup(owner, "Read Only Club");
     const ref = api.refFor(group);
     await api.join(member, ref, await api.inviteLink(owner, ref));
@@ -68,9 +52,9 @@ scenario(
     });
     expect(demoted.status, "the owner demotes the member").toBe(200);
 
-    const after = noteOp("book", "after the demotion");
+    const after = await session.addNote("book", "after the demotion");
     expect(
-      await session.applyOperations([after]),
+      after.result,
       "the club's current role decides, not the one the socket connected with",
     ).toEqual({ appliedOpIds: [], rejectedOps: [{ opId: after.opId, reason: "forbidden" }] });
   },
@@ -79,13 +63,14 @@ scenario(
 scenario("Notes · deleting a book removes the notes written about it", {}, async (ctx) => {
   const api = ctx.need("api");
   const notes = ctx.need("notes");
-  const owner = await api.newIdentity({ label: "owner" });
+  const owner = await api.newIdentity();
   const group = await api.createGroup(owner, "Pruned Club");
   const ref = api.refFor(group);
 
-  const form = new FormData();
-  form.append(UPLOAD_FILE_FIELD, new Blob([TINY_PDF], { type: "application/pdf" }), "tiny.pdf");
-  const uploaded = await api.request(owner, `/groups/${ref}/book`, { method: "PUT", body: form });
+  const uploaded = await api.request(owner, `/groups/${ref}/book`, {
+    method: "PUT",
+    body: uploadForm(TINY_PDF, "application/pdf", "tiny.pdf"),
+  });
   expect(uploaded.status, "the owner uploads a book").toBe(200);
   // SAFETY: the successful upload response contains the content-addressed source id.
   const { hash: sourceId } = (await uploaded.json()) as { hash: string };

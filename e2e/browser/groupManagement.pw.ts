@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
-import { expect } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import {
   authenticateContext,
@@ -70,6 +70,18 @@ function epubWithNavigationOnlyCover(): Buffer {
 <body><h1>Chapter one</h1></body></html>`),
     }),
   );
+}
+
+/** Picks a file in the "Add a book" dialog, as far as its inspection. */
+async function chooseUpload(
+  page: Page,
+  file: Parameters<Locator["setInputFiles"]>[0],
+): Promise<Locator> {
+  await page.getByTitle("switch book").click();
+  await page.getByTitle("Add a book").click();
+  const dialog = page.getByRole("dialog", { name: "add a book" });
+  await dialog.locator('input[type="file"]').setInputFiles(file);
+  return dialog;
 }
 
 test("Group roles · an owner demotes a member and the live roster reflects it", async ({
@@ -202,47 +214,13 @@ test("Library · deleting the open book requires its title and opens the remaini
   expect(deletedSource.status(), "the removed book is no longer downloadable").toBe(404);
 });
 
-test("Library · selecting an EPUB inspects, uploads, and opens it", async ({ page }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
-
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const uploadDialog = page.getByRole("dialog", { name: "add a book" });
-  await uploadDialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books.epub.file));
-  await expect(uploadDialog.getByRole("heading", { name: "upload info" })).toBeVisible({
-    timeout: 30_000,
-  });
-  const upload = uploadDialog.getByTitle("Upload book");
-  await expect(upload, "a healthy EPUB is accepted for upload").toBeEnabled();
-  await upload.click();
-
-  await expect(uploadDialog).toHaveCount(0);
-  await expect(
-    page.locator(books.epub.ready),
-    "the newly uploaded EPUB opens automatically",
-  ).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(books.epub.title, { exact: true })).toBeVisible();
-
-  const groupResponse = await page.context().request.get(`/groups/${ref}`);
-  // SAFETY: the checked successful response exposes the group's source ids.
-  const { group } = (await groupResponse.json()) as { group: { sources: string[] } };
-  expect(
-    group.sources,
-    "both the original PDF and uploaded EPUB remain in the library",
-  ).toHaveLength(2);
-});
-
 test("Library · an open reader can add a PDF after inspection assets retire", async ({ page }) => {
   const { ref } = await seedWorkspace(page.context(), books.epub);
   await openWorkspace(page, ref, books.epub.ready);
   // A deployment removes the old inspector chunk while the reader stays open.
   await page.route("**/assets/checkHealth-*.js", (route) => route.fulfill({ status: 404 }));
 
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const dialog = page.getByRole("dialog", { name: "add a book" });
-  await dialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books.pdf.file));
+  const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
   const upload = dialog.getByTitle("Upload book");
   await expect(upload, "an already-open app can inspect a PDF after a deployment").toBeEnabled({
     timeout: 30_000,
@@ -269,10 +247,7 @@ for (const asset of ["parser", "viewer", "worker"] as const) {
         : route.continue();
     });
 
-    await page.getByTitle("switch book").click();
-    await page.getByTitle("Add a book").click();
-    const dialog = page.getByRole("dialog", { name: "add a book" });
-    await dialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books.pdf.file));
+    const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
     const upload = dialog.getByTitle("Upload book");
     await expect(
       upload,
@@ -308,10 +283,7 @@ test("Library · a deployment during PDF startup recovers without losing the fil
       : route.continue();
   });
 
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const dialog = page.getByRole("dialog", { name: "add a book" });
-  await dialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books.pdf.file));
+  const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
   await expect(
     dialog.getByTitle("Upload book"),
     "a fresh deployment lookup automatically resumes inspection",
@@ -333,10 +305,7 @@ test("Library · unavailable PDF assets stop retrying and show a concise error",
     return route.fulfill({ status: 503 });
   });
 
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const dialog = page.getByRole("dialog", { name: "add a book" });
-  await dialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books.pdf.file));
+  const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
   await expect(dialog.locator(".upload-error")).toHaveText(
     "Couldn't inspect “moby-dick.pdf”. The PDF reader is temporarily unavailable.",
   );
@@ -347,16 +316,11 @@ test("Library · unavailable PDF assets stop retrying and show a concise error",
 test("Library · a damaged PDF reports its parser error before upload", async ({ page }) => {
   const { ref } = await seedWorkspace(page.context(), books.epub);
   await openWorkspace(page, ref, books.epub.ready);
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const dialog = page.getByRole("dialog", { name: "add a book" });
-  await dialog
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: "damaged.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.6\ntruncated document"),
-    });
+  const dialog = await chooseUpload(page, {
+    name: "damaged.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.6\ntruncated document"),
+  });
   await expect(
     dialog.getByText(/This PDF could not be opened\. Invalid PDF structure/u),
     "the parser explains why the PDF cannot open",
@@ -368,16 +332,11 @@ test("Reader · an EPUB starts and advances in linear spine order", async ({ pag
   const { ref } = await seedWorkspace(page.context());
   await openWorkspace(page, ref);
 
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const uploadDialog = page.getByRole("dialog", { name: "add a book" });
-  await uploadDialog
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: "navigation-only-cover.epub",
-      mimeType: "application/epub+zip",
-      buffer: epubWithNavigationOnlyCover(),
-    });
+  const uploadDialog = await chooseUpload(page, {
+    name: "navigation-only-cover.epub",
+    mimeType: "application/epub+zip",
+    buffer: epubWithNavigationOnlyCover(),
+  });
   await expect(uploadDialog.getByRole("heading", { name: "upload info" })).toBeVisible({
     timeout: 30_000,
   });
@@ -476,10 +435,7 @@ test("Library · an expired session prompts sign-in and preserves the chosen upl
 }) => {
   const { ref, owner } = await seedWorkspace(page.context());
   await openWorkspace(page, ref);
-  await page.getByTitle("switch book").click();
-  await page.getByTitle("Add a book").click();
-  const uploadDialog = page.getByRole("dialog", { name: "add a book" });
-  await uploadDialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books.epub.file));
+  const uploadDialog = await chooseUpload(page, fileURLToPath(books.epub.file));
   await expect(uploadDialog.getByRole("heading", { name: "upload info" })).toBeVisible({
     timeout: 30_000,
   });
