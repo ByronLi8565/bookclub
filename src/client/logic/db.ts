@@ -18,8 +18,18 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  let blocked = false;
+  const forget = () => {
+    if (dbPromise === pending) dbPromise = null;
+  };
+  const pending = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.addEventListener("blocked", () => {
+      // The request still exists after rejection. Share the failure until it settles
+      // so repeated cache lookups don't queue more upgrades behind the old tab.
+      blocked = true;
+      reject(new Error("IndexedDB upgrade is blocked by another tab"));
+    });
     req.addEventListener("upgradeneeded", () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(BOOKS_STORE)) db.createObjectStore(BOOKS_STORE);
@@ -27,13 +37,30 @@ function open(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(READER_SNAPSHOTS_STORE))
         db.createObjectStore(READER_SNAPSHOTS_STORE);
     });
-    req.addEventListener("success", () => resolve(req.result));
-    req.addEventListener("error", () => reject(req.error));
+    req.addEventListener("success", () => {
+      const db = req.result;
+      if (blocked) {
+        db.close();
+        forget();
+        return;
+      }
+      db.addEventListener("versionchange", () => {
+        db.close();
+        forget();
+      });
+      db.addEventListener("close", forget);
+      resolve(db);
+    });
+    req.addEventListener("error", () => {
+      forget();
+      reject(req.error);
+    });
   });
-  dbPromise.catch(() => {
-    dbPromise = null;
+  dbPromise = pending;
+  pending.catch(() => {
+    if (!blocked) forget();
   });
-  return dbPromise;
+  return pending;
 }
 
 const request = Effect.fn("IndexedDb.request")(function* <T>(

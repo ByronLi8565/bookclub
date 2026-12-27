@@ -313,7 +313,8 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   async setPassword(next: string, current?: string): Promise<SetPasswordResult> {
     const checked = await this.checkCurrentPassword(current);
     if (!checked.ok) return checked;
-    this.setState({ ...this.state, password: await hashPassword(next), pwRate: null });
+    const password = await hashPassword(next);
+    this.setState({ ...this.state, password, pwRate: null });
     return { ok: true };
   }
 

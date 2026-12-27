@@ -199,8 +199,25 @@ export const IdentifiedReaderSession = m("IdentifiedReaderSession", {
   groupId: Schema.String,
   positionPolicy: ReadingPositionOpenPolicy,
 });
-export const RestoredReaderPosition = m("RestoredReaderPosition", {
+export const ClearedReaderIdentity = m("ClearedReaderIdentity");
+
+// A content hash can name the same book in several clubs.
+const matchesReaderAccount = (
+  reader: ReaderWorkspace,
+  scope: Pick<ReaderWorkspace, "userId" | "groupId" | "sourceId">,
+): boolean =>
+  reader.userId === scope.userId &&
+  reader.groupId === scope.groupId &&
+  reader.sourceId === scope.sourceId;
+
+const readerAccountScope = {
+  userId: Schema.String,
+  groupId: Schema.String,
   sourceId: Schema.String,
+};
+
+export const RestoredReaderPosition = m("RestoredReaderPosition", {
+  ...readerAccountScope,
   position: Schema.NullOr(SourceReadingPosition),
 });
 export const RequestedPositionSync = m("RequestedPositionSync");
@@ -210,7 +227,7 @@ export const RemovedBookmark = m("RemovedBookmark");
 export const ToggledBookmarkJumpMenu = m("ToggledBookmarkJumpMenu");
 export const JumpedToBookmarkColor = m("JumpedToBookmarkColor", { color: BookmarkColor });
 export const RestoredReaderBookmarks = m("RestoredReaderBookmarks", {
-  sourceId: Schema.String,
+  ...readerAccountScope,
   bookmarks: Schema.Array(StoredBookmark),
 });
 export const ShowedReaderSnapshot = m("ShowedReaderSnapshot", {
@@ -274,6 +291,7 @@ export const ReaderMessage = Schema.Union([
   ToggledReaderChrome,
   SwitchedReaderPane,
   IdentifiedReaderSession,
+  ClearedReaderIdentity,
   RestoredReaderPosition,
   RequestedPositionSync,
   PressedBookmarkButton,
@@ -1161,91 +1179,66 @@ export const makeReaderSlice = ({
   });
 
   const RestoreReaderPosition = Command.define("RestoreReaderPosition", {
-    args: {
-      userId: Schema.String,
-      groupId: Schema.String,
-      sourceId: Schema.String,
-      kind: SourceKind,
-      policy: ReadingPositionOpenPolicy,
-    },
+    args: { ...readerAccountScope, kind: SourceKind, policy: ReadingPositionOpenPolicy },
     messages: [RestoredReaderPosition],
-    execute: (input) =>
+    execute: ({ kind, policy, ...scope }) =>
       positions
-        .restore(input)
-        .pipe(
-          Effect.map((position) => RestoredReaderPosition({ sourceId: input.sourceId, position })),
-        ),
+        .restore({ ...scope, kind, policy })
+        .pipe(Effect.map((position) => RestoredReaderPosition({ ...scope, position }))),
   });
 
   const RecordReaderPosition = Command.define("RecordReaderPosition", {
-    args: {
-      userId: Schema.String,
-      groupId: Schema.String,
-      sourceId: Schema.String,
-      position: SourceReadingPosition,
-    },
+    args: { ...readerAccountScope, position: SourceReadingPosition },
     messages: [CompletedReaderAction],
     execute: (input) => positions.record(input).pipe(Effect.as(CompletedReaderAction())),
   });
 
   const SyncReaderPosition = Command.define("SyncReaderPosition", {
-    args: { userId: Schema.String, groupId: Schema.String, sourceId: Schema.String },
+    args: readerAccountScope,
     messages: [CompletedReaderAction],
     execute: (input) => positions.sync(input).pipe(Effect.as(CompletedReaderAction())),
   });
 
   const RestoreReaderBookmarks = Command.define("RestoreReaderBookmarks", {
-    args: { userId: Schema.String, groupId: Schema.String, sourceId: Schema.String },
+    args: readerAccountScope,
     messages: [RestoredReaderBookmarks],
     execute: (input) =>
       bookmarks
         .restore(input)
-        .pipe(
-          Effect.map((stored) =>
-            RestoredReaderBookmarks({ sourceId: input.sourceId, bookmarks: stored }),
-          ),
-        ),
+        .pipe(Effect.map((stored) => RestoredReaderBookmarks({ ...input, bookmarks: stored }))),
   });
 
   const SaveReaderBookmark = Command.define("SaveReaderBookmark", {
     args: {
-      userId: Schema.String,
-      groupId: Schema.String,
-      sourceId: Schema.String,
+      ...readerAccountScope,
       position: SourceReadingPosition,
       oldColor: Schema.NullOr(BookmarkColor),
       newColor: Schema.NullOr(BookmarkColor),
     },
     messages: [RestoredReaderBookmarks],
-    execute: (input) => {
+    execute: ({ oldColor, newColor, position, ...scope }) => {
       const remove =
-        input.oldColor === null
+        oldColor === null
           ? Effect.succeed([])
-          : bookmarks.set({ ...input, color: input.oldColor, deleted: true });
+          : bookmarks.set({ ...scope, position, color: oldColor, deleted: true });
       return remove.pipe(
         Effect.flatMap(() =>
-          input.newColor === null
-            ? bookmarks.restore(input)
-            : bookmarks.set({ ...input, color: input.newColor, deleted: false }),
+          newColor === null
+            ? bookmarks.restore(scope)
+            : bookmarks.set({ ...scope, position, color: newColor, deleted: false }),
         ),
-        Effect.map((stored) =>
-          RestoredReaderBookmarks({ sourceId: input.sourceId, bookmarks: stored }),
-        ),
+        Effect.map((stored) => RestoredReaderBookmarks({ ...scope, bookmarks: stored })),
       );
     },
   });
 
   const SyncReaderBookmarks = Command.define("SyncReaderBookmarks", {
-    args: { userId: Schema.String, groupId: Schema.String, sourceId: Schema.String },
+    args: readerAccountScope,
     messages: [RestoredReaderBookmarks],
     execute: (input) =>
       bookmarks
         .sync(input)
-        .pipe(
-          Effect.map((stored) =>
-            RestoredReaderBookmarks({ sourceId: input.sourceId, bookmarks: stored }),
-          ),
-        ),
+        .pipe(Effect.map((stored) => RestoredReaderBookmarks({ ...input, bookmarks: stored }))),
   });
 
   const LoadReaderSnapshot = Command.define("LoadReaderSnapshot", {
@@ -1513,8 +1506,23 @@ export const makeReaderSlice = ({
             }),
           ],
         ];
+      case "ClearedReaderIdentity":
+        return [
+          {
+            ...reader,
+            userId: null,
+            groupId: null,
+            // A renderer waiting on private progress can open without it.
+            positionStatus: reader.positionStatus === "loading" ? "ready" : reader.positionStatus,
+            bookmarks: [],
+            bookmarksStatus: "idle",
+            bookmarkMenuOpen: false,
+            bookmarkJumpMenuOpen: false,
+          },
+          [],
+        ];
       case "RestoredReaderPosition": {
-        if (message.sourceId !== reader.sourceId) return [reader, []];
+        if (!matchesReaderAccount(reader, message)) return [reader, []];
         if (message.position === null) return [{ ...reader, positionStatus: "ready" }, []];
         const restored = {
           ...reader,
@@ -1545,7 +1553,7 @@ export const makeReaderSlice = ({
               ],
             ];
       case "RestoredReaderBookmarks":
-        return message.sourceId === reader.sourceId
+        return matchesReaderAccount(reader, message)
           ? [{ ...reader, bookmarks: message.bookmarks, bookmarksStatus: "ready" }, []]
           : [reader, []];
       case "PressedBookmarkButton": {

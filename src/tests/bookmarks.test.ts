@@ -131,4 +131,41 @@ describe("bookmark storage", () => {
     );
     expect(result).toEqual([deleted]);
   });
+  it("retries a tied deletion after another color's response and a failed write", async () => {
+    const red = setLocalBookmark({
+      userId: USER_ID,
+      groupId: GROUP_ID,
+      sourceId: SOURCE_ID,
+      color: "red",
+      position,
+      deleted: false,
+    });
+    const removed = setLocalBookmark({
+      userId: USER_ID,
+      groupId: GROUP_ID,
+      sourceId: SOURCE_ID,
+      color: "blue",
+      position,
+      deleted: true,
+    });
+    let remote: (typeof removed)[] = [{ ...removed, deletedAt: null }];
+    let failDeletion = true;
+    const transport = {
+      fetch: () => Effect.sync(() => remote),
+      push: (bookmark: typeof removed) => {
+        if (bookmark.color === removed.color && failDeletion) return Effect.fail("offline");
+        return Effect.sync(() => {
+          remote = [...remote.filter(({ color }) => color !== bookmark.color), bookmark];
+          return remote;
+        });
+      },
+    };
+
+    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
+    expect(getLocalBookmarks(USER_ID, GROUP_ID, SOURCE_ID)).toEqual([red, removed]);
+
+    failDeletion = false;
+    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
+    expect(remote).toEqual([red, removed]);
+  });
 });

@@ -1,6 +1,5 @@
 import { contentTypeFor, sourceKindFor, type SourceKind } from "../../../shared/types/sources.ts";
 import type { SourceHealth } from "../../../shared/types/sourceHealth.ts";
-import { inspectEpub } from "./epub.ts";
 import { inspectPdf } from "./pdf.ts";
 import { inspectionErrorDetail } from "./inspectionError.ts";
 
@@ -42,7 +41,9 @@ export async function inspectSource(
   }
   try {
     const { health, metadata } =
-      kind === "epub" ? await inspectEpub(file, onProgress) : await inspectPdf(file, onProgress);
+      kind === "epub"
+        ? await (await import("./epub.ts")).inspectEpub(file, onProgress)
+        : await inspectPdf(file, onProgress);
     return { ok: true, kind, contentType: contentTypeFor(kind), health, metadata };
   } catch (error) {
     const detail = inspectionErrorDetail(error);
