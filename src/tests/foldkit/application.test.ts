@@ -82,6 +82,7 @@ import {
   SubmittedDisplayName,
   UploadedAvatar,
 } from "../../client/foldkit/settings.ts";
+import { ToggledBookMenu } from "../../client/foldkit/reader.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 
 /** The generated client resolves `fetch` once and holds it, so one stub that
@@ -521,6 +522,20 @@ describe("private reader state", () => {
     expect(removed.reader?.userId).toBeNull();
     expect(removed.reader?.positionStatus).toBe("ready");
     expect(update(removed, RequestedPositionSync())[1]).toEqual([]);
+  });
+});
+
+describe("choosing the book already open", () => {
+  it("keeps the reader as it is instead of waiting on a book that never reopens", () => {
+    const [opened] = update(inClub(), SelectedBook({ sourceId: "source-1" }));
+    const reading = {
+      ...opened,
+      reader: opened.reader && { ...opened.reader, loading: false, page: 7 },
+    };
+    const [menu] = update(reading, ToggledBookMenu());
+    const [chosen] = update(menu, SelectedBook({ sourceId: "source-1" }));
+
+    expect(chosen.reader).toEqual(reading.reader);
   });
 });
 

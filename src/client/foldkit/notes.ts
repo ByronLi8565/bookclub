@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { Command } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { createKeyedLazy, type Html, type HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
@@ -16,6 +16,7 @@ import {
   type QuoteSelector,
 } from "../../shared/types/notes.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
+import { keepUnchangedNotes } from "../logic/notes/stableNotes.ts";
 import { blockquote, highlightMark, noteSnippet, noteTitle } from "../logic/notes/format.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import {
@@ -573,7 +574,7 @@ export const updateNotes = (
         {
           ...model,
           ready: message.ready,
-          notes: message.notes,
+          notes: keepUnchangedNotes(model.notes, message.notes),
           pendingNoteIds: message.pendingNoteIds,
           failedNoteIds: message.failedNoteIds,
         },
@@ -672,6 +673,363 @@ const visibleTags = (tags: readonly string[] | undefined): readonly string[] =>
 
 const EMPTY_BOOK_TITLES: ReadonlyMap<string, string> = new Map();
 
+type NoteSyncMark = "pending" | "failed" | null;
+
+const NO_REFERENCES: ReadonlyMap<number, string> = new Map();
+
+// One snippet map per notes array: unchanged notes keep it, and with it the
+// rows that cite other notes keep their memo.
+const snippetsByNotes = new WeakMap<readonly Note[], ReadonlyMap<number, string>>();
+
+const snippetByNote = new WeakMap<Note, string>();
+
+const snippetOf = (note: Note): string => {
+  const known = snippetByNote.get(note);
+  if (known !== undefined) return known;
+  const snippet = noteSnippet(note);
+  snippetByNote.set(note, snippet);
+  return snippet;
+};
+
+const referenceSnippets = (notes: readonly Note[]): ReadonlyMap<number, string> => {
+  const known = snippetsByNotes.get(notes);
+  if (known !== undefined) return known;
+  const snippets = new Map(notes.map((note) => [note.seq, snippetOf(note)] as const));
+  snippetsByNotes.set(notes, snippets);
+  return snippets;
+};
+
+const noteTagsHtml = <Message>(
+  tags: readonly string[],
+  editable: boolean,
+  filterable: boolean,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  const shown = visibleTags(tags);
+  if (shown.length === 0) return null;
+  return h.div(
+    [h.Class(editable ? "note-tags note-tags--editable" : "note-tags")],
+    shown.map((tag) =>
+      h.span(
+        [h.Key(tag), h.Class("note-tag")],
+        [
+          h.button(
+            [
+              h.Type("button"),
+              h.Title(`Filter by ${tag}`),
+              ...(filterable
+                ? [
+                    h.OnClick(
+                      AddedNoteFilterTerm({ term: { kind: "tag", value: tag, negated: false } }),
+                    ),
+                  ]
+                : []),
+            ],
+            [tag],
+          ),
+          ...(editable && !isReservedTag(tag)
+            ? [
+                h.button(
+                  [
+                    h.Type("button"),
+                    h.Class("note-tag-remove"),
+                    h.AriaLabel(`Remove #${tag}`),
+                    h.OnClick(RemovedNoteDraftTag({ tag })),
+                  ],
+                  ["×"],
+                ),
+              ]
+            : []),
+        ],
+      ),
+    ),
+  );
+};
+
+/** Chat-style row: the author's picture floats to the left of the card and
+ *  everything else shares one column, so an inline editor stays aligned to
+ *  the avatar's gutter. */
+const withAvatarHtml = <Message>(
+  noteId: string,
+  avatar: AuthorAvatar | null,
+  content: Html,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html =>
+  avatar === null
+    ? content
+    : h.div(
+        [h.Key(noteId), h.Class("note-row")],
+        [
+          h.span(
+            [h.Class("note-avatar"), h.Title(avatar.name)],
+            [
+              avatar.url === null
+                ? h.span([h.AriaHidden(true)], [avatar.initials])
+                : h.img([h.Src(avatar.url), h.Alt("")]),
+            ],
+          ),
+          h.div([h.Class("note-row-body")], [content]),
+        ],
+      );
+
+const deleteControlHtml = <Message>(
+  noteId: string,
+  confirming: boolean,
+  canWrite: boolean,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html =>
+  h.div(
+    [h.Class("delete-wrap")],
+    [
+      h.button(
+        [
+          h.Type("button"),
+          h.Class("delete"),
+          h.AriaLabel("delete"),
+          h.Title("Delete"),
+          h.AriaExpanded(confirming),
+          h.Disabled(!canWrite),
+          h.OnClick(AskedNoteDelete({ noteId })),
+        ],
+        ["✕"],
+      ),
+      ...(confirming
+        ? [
+            h.dialog(
+              [h.Class("delete-confirm"), h.Open(true), h.AriaLabel("Confirm delete")],
+              [
+                h.p([], ["Really delete?"]),
+                h.div(
+                  [h.Class("delete-confirm-actions")],
+                  [
+                    h.button(
+                      [
+                        h.Type("button"),
+                        h.AriaLabel("cancel delete"),
+                        h.Title("Keep note"),
+                        h.OnClick(DismissedNoteDelete()),
+                      ],
+                      ["✕"],
+                    ),
+                    h.span([], ["|"]),
+                    h.button(
+                      [
+                        h.Type("button"),
+                        h.AriaLabel("confirm delete"),
+                        h.Title("Delete note"),
+                        h.Disabled(!canWrite),
+                        h.OnClick(ConfirmedNoteDelete({ noteId })),
+                      ],
+                      ["✓"],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ]
+        : []),
+    ],
+  );
+
+const noteCardHtml = <Message>(
+  note: Note,
+  deleted: boolean,
+  highlight: Highlight | null,
+  jumpToHighlight: ((highlight: Highlight) => Message) | undefined,
+  sync: NoteSyncMark,
+  canEdit: boolean,
+  canDelete: boolean,
+  confirmingDelete: boolean,
+  canWrite: boolean,
+  showTags: boolean,
+  refs: ReadonlyMap<number, string>,
+  imageUrlBase: string,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  const anchored = highlight !== null && jumpToHighlight !== undefined;
+  const tags = showTags ? noteTagsHtml(note.tags ?? [], false, true, h) : null;
+  return h.div(
+    [h.Class(deleted ? "note note--deleted" : "note"), h.Id(`note-${note.seq}`)],
+    [
+      h.div(
+        [h.Class("note-header")],
+        [
+          h.div(
+            [h.Class("note-head")],
+            [
+              h.span([h.Class("note-seq")], [String(note.seq)]),
+              h.button(
+                [
+                  h.Type("button"),
+                  h.Class("quote truncate"),
+                  h.Disabled(!anchored),
+                  ...(anchored
+                    ? [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]
+                    : []),
+                ],
+                [noteTitle(note)],
+              ),
+              ...(sync === null
+                ? []
+                : [
+                    h.span(
+                      [
+                        h.Class(
+                          sync === "failed"
+                            ? "note-sync note-sync--failed"
+                            : "note-sync note-sync--pending",
+                        ),
+                        h.Title(
+                          sync === "failed"
+                            ? "This change couldn't sync and was skipped"
+                            : "Not yet synced — will send when you reconnect",
+                        ),
+                      ],
+                      [sync === "failed" ? "⚠ unsynced" : "• syncing"],
+                    ),
+                  ]),
+              ...(deleted
+                ? []
+                : [
+                    h.button(
+                      [
+                        h.Type("button"),
+                        h.Class("reply"),
+                        h.AriaLabel("reply"),
+                        h.Title("Reply"),
+                        h.OnClick(StartedNoteReply({ noteId: note.id })),
+                      ],
+                      ["↩"],
+                    ),
+                  ]),
+              ...(!deleted && canEdit
+                ? [
+                    h.button(
+                      [
+                        h.Type("button"),
+                        h.Class("edit"),
+                        h.AriaLabel("edit"),
+                        h.Title("Edit"),
+                        h.OnClick(
+                          StartedNoteEdit({
+                            noteId: note.id,
+                            body: note.body,
+                            tags: note.tags ?? [],
+                            highlights: note.highlights,
+                          }),
+                        ),
+                      ],
+                      [editIconView(h)],
+                    ),
+                  ]
+                : []),
+              ...(!deleted && canDelete
+                ? [deleteControlHtml(note.id, confirmingDelete, canWrite, h)]
+                : []),
+            ],
+          ),
+        ],
+      ),
+      ...(tags === null ? [] : [h.div([h.Class("note-card-tags")], [tags])]),
+      ...(note.body === ""
+        ? []
+        : [
+            noteBodyView(
+              note.body,
+              { refs, onReference: (seq: number) => FollowedNoteReference({ seq }), imageUrlBase },
+              h,
+            ),
+          ]),
+    ],
+  );
+};
+
+/** Whatever a row shows beside its card: the book it belongs to, in the
+ *  all-books scope. */
+const bookPropertyHtml = <Message>(
+  note: Note,
+  bookTitle: string,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html =>
+  h.div(
+    [h.Class("note-metadata")],
+    [
+      h.button(
+        [
+          h.Type("button"),
+          h.Class("note-book-property"),
+          h.Title("Filter by book"),
+          h.OnClick(
+            AddedNoteFilterTerm({
+              term: { kind: "property", property: "book", value: note.sourceId, negated: false },
+            }),
+          ),
+        ],
+        [bookTitle],
+      ),
+    ],
+  );
+
+// A long history re-renders on every keystroke in the filter and on every note
+// that arrives. Rows that changed nothing come back as the same VNode, which
+// skips both building and diffing them.
+const settledNoteRowLazy = createKeyedLazy();
+
+/** A row with nothing open on it: no reply box and no delete prompt. Its markup
+ *  follows from these arguments alone. */
+const settledNoteRowView = <Message>(
+  note: Note,
+  deleted: boolean,
+  highlight: Highlight | null,
+  jumpToHighlight: ((highlight: Highlight) => Message) | undefined,
+  sync: NoteSyncMark,
+  canEdit: boolean,
+  canDelete: boolean,
+  canWrite: boolean,
+  showTags: boolean,
+  refs: ReadonlyMap<number, string>,
+  imageUrlBase: string,
+  inContext: boolean,
+  focused: boolean,
+  bookTitle: string | null,
+  avatarUrl: string | null,
+  avatarInitials: string | null,
+  avatarName: string | null,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html =>
+  withAvatarHtml(
+    note.id,
+    avatarInitials === null || avatarName === null
+      ? null
+      : { url: avatarUrl, initials: avatarInitials, name: avatarName },
+    h.div(
+      [
+        h.Key(note.id),
+        h.Class(inContext ? "note-result note-result--context" : "note-result"),
+        ...(focused ? [h.AriaCurrent("true")] : []),
+      ],
+      [
+        noteCardHtml(
+          note,
+          deleted,
+          highlight,
+          jumpToHighlight,
+          sync,
+          canEdit,
+          canDelete,
+          false,
+          canWrite,
+          showTags,
+          refs,
+          imageUrlBase,
+          h,
+        ),
+        ...(bookTitle === null ? [] : [bookPropertyHtml(note, bookTitle, h)]),
+      ],
+    ),
+    h,
+  );
+
 export const notesView = <Message>(
   model: NotesModel,
   context: NotesViewContext<Message>,
@@ -690,7 +1048,13 @@ export const notesView = <Message>(
     query,
   );
   const queryContext = noteQueryContextOf(model.notes, bookTitles);
-  const references = new Map(model.notes.map((note) => [note.seq, noteSnippet(note)] as const));
+  const references = referenceSnippets(model.notes);
+  // Most bodies cite no other note; handing those the shared map would tie
+  // every row's memo to every edit anywhere in the club.
+  const refsFor = (note: Note): ReadonlyMap<number, string> =>
+    note.body.includes("[[") ? references : NO_REFERENCES;
+  const pendingIds = new Set(model.pendingNoteIds);
+  const failedIds = new Set(model.failedNoteIds);
   const showBookTitles = model.scope === "all-books";
   const loading = !model.ready;
   const drafting = model.composing || model.draft !== "" || model.draftHighlights.length > 0;
@@ -698,48 +1062,7 @@ export const notesView = <Message>(
   const tagsView = (
     tags: readonly string[],
     options: { readonly editable: boolean; readonly filterable: boolean },
-  ): Html => {
-    if (!showTags) return null;
-    const shown = visibleTags(tags);
-    if (shown.length === 0) return null;
-    return h.div(
-      [h.Class(options.editable ? "note-tags note-tags--editable" : "note-tags")],
-      shown.map((tag) =>
-        h.span(
-          [h.Key(tag), h.Class("note-tag")],
-          [
-            h.button(
-              [
-                h.Type("button"),
-                h.Title(`Filter by ${tag}`),
-                ...(options.filterable
-                  ? [
-                      h.OnClick(
-                        AddedNoteFilterTerm({ term: { kind: "tag", value: tag, negated: false } }),
-                      ),
-                    ]
-                  : []),
-              ],
-              [tag],
-            ),
-            ...(options.editable && !isReservedTag(tag)
-              ? [
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("note-tag-remove"),
-                      h.AriaLabel(`Remove #${tag}`),
-                      h.OnClick(RemovedNoteDraftTag({ tag })),
-                    ],
-                    ["×"],
-                  ),
-                ]
-              : []),
-          ],
-        ),
-      ),
-    );
-  };
+  ): Html => (showTags ? noteTagsHtml(tags, options.editable, options.filterable, h) : null);
 
   const composerView = (label: string, op: NoteOp, target: string): Html =>
     h.div(
@@ -803,196 +1126,27 @@ export const notesView = <Message>(
       ],
     );
 
-  const authorPicView = (avatar: AuthorAvatar): Html =>
-    h.span(
-      [h.Class("note-avatar"), h.Title(avatar.name)],
-      [
-        avatar.url === null
-          ? h.span([h.AriaHidden(true)], [avatar.initials])
-          : h.img([h.Src(avatar.url), h.Alt("")]),
-      ],
-    );
+  const withAvatar = (note: Note, content: Html): Html =>
+    withAvatarHtml(note.id, avatarFor?.(note.author) ?? null, content, h);
 
-  /** Chat-style row: the author's picture floats to the left of the card and
-   *  everything else shares one column, so an inline editor stays aligned to
-   *  the avatar's gutter. */
-  const withAvatar = (note: Note, content: Html): Html => {
-    const avatar = avatarFor?.(note.author) ?? null;
-    return avatar === null
-      ? content
-      : h.div(
-          [h.Key(note.id), h.Class("note-row")],
-          [authorPicView(avatar), h.div([h.Class("note-row-body")], [content])],
-        );
-  };
-
-  const jumpView = (note: Note): Html => {
-    const highlight = effectiveHighlight(note, conversation.byId);
-    const anchored = highlight !== null && jumpToHighlight !== undefined;
-    return h.button(
-      [
-        h.Type("button"),
-        h.Class("quote truncate"),
-        h.Disabled(!anchored),
-        ...(anchored && highlight !== null && jumpToHighlight !== undefined
-          ? [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]
-          : []),
-      ],
-      [noteTitle(note)],
-    );
-  };
-
-  const syncView = (note: Note): readonly Html[] => {
-    const failed = model.failedNoteIds.includes(note.id);
-    if (!failed && !model.pendingNoteIds.includes(note.id)) return [];
-    return [
-      h.span(
-        [
-          h.Class(failed ? "note-sync note-sync--failed" : "note-sync note-sync--pending"),
-          h.Title(
-            failed
-              ? "This change couldn't sync and was skipped"
-              : "Not yet synced — will send when you reconnect",
-          ),
-        ],
-        [failed ? "⚠ unsynced" : "• syncing"],
-      ),
-    ];
-  };
-
-  const deleteView = (note: Note): Html =>
-    h.div(
-      [h.Class("delete-wrap")],
-      [
-        h.button(
-          [
-            h.Type("button"),
-            h.Class("delete"),
-            h.AriaLabel("delete"),
-            h.Title("Delete"),
-            h.AriaExpanded(model.confirmingDeleteNoteId === note.id),
-            h.Disabled(!canWrite),
-            h.OnClick(AskedNoteDelete({ noteId: note.id })),
-          ],
-          ["✕"],
-        ),
-        ...(model.confirmingDeleteNoteId === note.id
-          ? [
-              h.dialog(
-                [h.Class("delete-confirm"), h.Open(true), h.AriaLabel("Confirm delete")],
-                [
-                  h.p([], ["Really delete?"]),
-                  h.div(
-                    [h.Class("delete-confirm-actions")],
-                    [
-                      h.button(
-                        [
-                          h.Type("button"),
-                          h.AriaLabel("cancel delete"),
-                          h.Title("Keep note"),
-                          h.OnClick(DismissedNoteDelete()),
-                        ],
-                        ["✕"],
-                      ),
-                      h.span([], ["|"]),
-                      h.button(
-                        [
-                          h.Type("button"),
-                          h.AriaLabel("confirm delete"),
-                          h.Title("Delete note"),
-                          h.Disabled(!canWrite),
-                          h.OnClick(ConfirmedNoteDelete({ noteId: note.id })),
-                        ],
-                        ["✓"],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ]
-          : []),
-      ],
-    );
-
-  const noteActionsView = (note: Note, deleted: boolean): readonly Html[] => [
-    ...syncView(note),
-    ...(deleted
-      ? []
-      : [
-          h.button(
-            [
-              h.Type("button"),
-              h.Class("reply"),
-              h.AriaLabel("reply"),
-              h.Title("Reply"),
-              h.OnClick(StartedNoteReply({ noteId: note.id })),
-            ],
-            ["↩"],
-          ),
-        ]),
-    ...(!deleted && viewer !== undefined && canEditNote(note, viewer)
-      ? [
-          h.button(
-            [
-              h.Type("button"),
-              h.Class("edit"),
-              h.AriaLabel("edit"),
-              h.Title("Edit"),
-              h.OnClick(
-                StartedNoteEdit({
-                  noteId: note.id,
-                  body: note.body,
-                  tags: note.tags ?? [],
-                  highlights: note.highlights,
-                }),
-              ),
-            ],
-            [editIconView(h)],
-          ),
-        ]
-      : []),
-    ...(!deleted && viewer !== undefined && canDeleteNote(note, viewer) ? [deleteView(note)] : []),
-  ];
+  const syncOf = (note: Note): NoteSyncMark =>
+    failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null;
 
   const noteCardView = (note: Note, deleted: boolean): Html =>
-    h.div(
-      [h.Class(deleted ? "note note--deleted" : "note"), h.Id(`note-${note.seq}`)],
-      [
-        h.div(
-          [h.Class("note-header")],
-          [
-            h.div(
-              [h.Class("note-head")],
-              [
-                h.span([h.Class("note-seq")], [String(note.seq)]),
-                jumpView(note),
-                ...noteActionsView(note, deleted),
-              ],
-            ),
-          ],
-        ),
-        ...(visibleTags(note.tags).length === 0
-          ? []
-          : [
-              h.div(
-                [h.Class("note-card-tags")],
-                [tagsView(note.tags ?? [], { editable: false, filterable: true })],
-              ),
-            ]),
-        ...(note.body === ""
-          ? []
-          : [
-              noteBodyView(
-                note.body,
-                {
-                  refs: references,
-                  onReference: (seq: number) => FollowedNoteReference({ seq }),
-                  imageUrlBase,
-                },
-                h,
-              ),
-            ]),
-      ],
+    noteCardHtml(
+      note,
+      deleted,
+      effectiveHighlight(note, conversation.byId),
+      jumpToHighlight,
+      syncOf(note),
+      viewer !== undefined && canEditNote(note, viewer),
+      viewer !== undefined && canDeleteNote(note, viewer),
+      model.confirmingDeleteNoteId === note.id,
+      canWrite,
+      showTags,
+      refsFor(note),
+      imageUrlBase,
+      h,
     );
 
   const noteRowView = (note: Note): Html => {
@@ -1022,6 +1176,31 @@ export const notesView = <Message>(
         ),
       );
     }
+    const settled =
+      model.confirmingDeleteNoteId !== note.id && (deleted || model.replyingToNoteId !== note.id);
+    if (settled) {
+      const avatar = avatarFor?.(note.author) ?? null;
+      return settledNoteRowLazy(note.id, settledNoteRowView<Message>, [
+        note,
+        deleted,
+        effectiveHighlight(note, conversation.byId),
+        jumpToHighlight,
+        syncOf(note),
+        viewer !== undefined && canEditNote(note, viewer),
+        viewer !== undefined && canDeleteNote(note, viewer),
+        canWrite,
+        showTags,
+        refsFor(note),
+        imageUrlBase,
+        contextIds.has(note.id),
+        model.focusedNoteId === note.id,
+        showBookTitles ? (bookTitles.get(note.sourceId) ?? "Untitled book") : null,
+        avatar?.url ?? null,
+        avatar?.initials ?? null,
+        avatar?.name ?? null,
+        h,
+      ]);
+    }
     return withAvatar(
       note,
       h.div(
@@ -1033,31 +1212,7 @@ export const notesView = <Message>(
         [
           noteCardView(note, deleted),
           ...(showBookTitles
-            ? [
-                h.div(
-                  [h.Class("note-metadata")],
-                  [
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.Class("note-book-property"),
-                        h.Title("Filter by book"),
-                        h.OnClick(
-                          AddedNoteFilterTerm({
-                            term: {
-                              kind: "property",
-                              property: "book",
-                              value: note.sourceId,
-                              negated: false,
-                            },
-                          }),
-                        ),
-                      ],
-                      [bookTitles.get(note.sourceId) ?? "Untitled book"],
-                    ),
-                  ],
-                ),
-              ]
+            ? [bookPropertyHtml(note, bookTitles.get(note.sourceId) ?? "Untitled book", h)]
             : []),
           ...(!deleted && model.replyingToNoteId === note.id
             ? [

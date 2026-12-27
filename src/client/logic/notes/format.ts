@@ -20,13 +20,19 @@ export function blockquote(exact: string): string {
 export function highlightMark(exact: string): string {
   return `==${exact.replaceAll(/\s+/gu, " ").trim()}==`;
 }
+// `toLocaleString` with options builds a new formatter on every call, and the
+// notes panel formats every note's time on every render. Made on first use, so
+// it formats in the zone the page runs in.
+let noteTimestamp: Intl.DateTimeFormat | null = null;
+
 function formatNoteTimestamp(createdAt: string): string {
-  return new Date(createdAt).toLocaleString(undefined, {
+  noteTimestamp ??= new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+  return noteTimestamp.format(new Date(createdAt));
 }
 export function noteSnippet(note: Note, max = 80): string {
   const body = note.body

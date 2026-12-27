@@ -152,6 +152,10 @@ export const ReaderWorkspace = Schema.Struct({
   searchMatches: Schema.Array(ReaderSearchMatch),
   searchStatus: Schema.Literals(["idle", "searching", "complete", "failed"]),
   activeSearchMatch: Schema.Number,
+  /** A match search jumped to is marked in the book. The mark outlives the
+   *  search bar, so closing search does not lose the place it found; Escape
+   *  or a page turn lets it go. */
+  searchMarked: Schema.Boolean,
   highlights: Schema.Array(ReaderHighlight),
   activeHighlightId: Schema.NullOr(Schema.String),
   selection: Schema.NullOr(ReaderSelection),
@@ -170,6 +174,7 @@ export const SelectedReaderSource = m("SelectedReaderSource", {
 export const ChangedReaderSearch = m("ChangedReaderSearch", { query: Schema.String });
 export const OpenedReaderSearch = m("OpenedReaderSearch");
 export const ClosedReaderSearch = m("ClosedReaderSearch");
+export const DismissedSearchMark = m("DismissedSearchMark");
 export const RequestedReaderSearch = m("RequestedReaderSearch");
 export const SearchedReader = m("SearchedReader", {
   query: Schema.String,
@@ -279,6 +284,7 @@ export const ReaderMessage = Schema.Union([
   ChangedReaderSearch,
   OpenedReaderSearch,
   ClosedReaderSearch,
+  DismissedSearchMark,
   RequestedReaderSearch,
   SearchedReader,
   FailedReaderSearch,
@@ -759,6 +765,7 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   searchMatches: [],
   searchStatus: "idle",
   activeSearchMatch: 0,
+  searchMarked: false,
   highlights: [],
   activeHighlightId: null,
   selection: null,
@@ -912,16 +919,17 @@ export const makeReaderSubscriptions = <Model>(
 ) =>
   Subscription.make<Model, ReaderMessage>()((entry) => ({
     readerKeyboard: entry(
-      { open: Schema.Boolean, searchOpen: Schema.Boolean },
+      { open: Schema.Boolean, searchOpen: Schema.Boolean, searchMarked: Schema.Boolean },
       {
         modelToDependencies: (model) => {
           const reader = modelToReader(model);
           return {
             open: reader !== null && canUseKeyboard(model),
             searchOpen: reader?.searchOpen ?? false,
+            searchMarked: reader?.searchMarked ?? false,
           };
         },
-        dependenciesToStream: ({ open, searchOpen }) =>
+        dependenciesToStream: ({ open, searchOpen, searchMarked }) =>
           Stream.when(
             Subscription.fromEventFilterMap<KeyboardEvent, ReaderMessage>({
               target: globalThis.document,
@@ -932,7 +940,9 @@ export const makeReaderSubscriptions = <Model>(
                   ? Option.none()
                   : event.key === "Escape" && searchOpen
                     ? Option.some(ClosedReaderSearch())
-                    : Option.none(),
+                    : event.key === "Escape" && searchMarked
+                      ? Option.some(DismissedSearchMark())
+                      : Option.none(),
             }),
             Effect.sync(() => open),
           ),
@@ -1394,12 +1404,15 @@ export const makeReaderSlice = ({
             searchMatches: [],
             searchStatus: "idle",
             activeSearchMatch: 0,
+            searchMarked: false,
           },
           [ClearSearchHighlight({ kind: reader.kind })],
         ];
       case "OpenedReaderSearch":
         return [{ ...reader, searchOpen: true }, []];
       case "ClosedReaderSearch":
+        // The match it jumped to stays marked: closing the bar is not leaving
+        // the place search found.
         return [
           {
             ...reader,
@@ -1408,8 +1421,12 @@ export const makeReaderSlice = ({
             searchStatus: "idle",
             activeSearchMatch: 0,
           },
-          [ClearSearchHighlight({ kind: reader.kind })],
+          [],
         ];
+      case "DismissedSearchMark":
+        return reader.searchMarked
+          ? [{ ...reader, searchMarked: false }, [ClearSearchHighlight({ kind: reader.kind })]]
+          : [reader, []];
       case "RequestedReaderSearch":
         return reader.searchQuery.trim() === "" || reader.searchStatus === "searching"
           ? [reader, []]
@@ -1427,6 +1444,7 @@ export const makeReaderSlice = ({
                 searchMatches: message.matches,
                 searchStatus: "complete",
                 activeSearchMatch: 0,
+                searchMarked: true,
               },
               [GoToSearchMatch({ match: message.matches[0], kind: reader.kind })],
             ];
@@ -1442,7 +1460,10 @@ export const makeReaderSlice = ({
         const match = reader.searchMatches[activeSearchMatch];
         return match === undefined
           ? [reader, []]
-          : [{ ...reader, activeSearchMatch }, [GoToSearchMatch({ match, kind: reader.kind })]];
+          : [
+              { ...reader, activeSearchMatch, searchMarked: true },
+              [GoToSearchMatch({ match, kind: reader.kind })],
+            ];
       }
       case "ChangedReaderLayout":
         return message.layout === reader.layout
@@ -1460,17 +1481,20 @@ export const makeReaderSlice = ({
               : zoom.value / 1.05;
         return backendFor(reader.kind).stepZoom(reader, next);
       }
-      case "TurnedReaderPage":
-        return [
-          reader,
-          [
-            TurnReaderPage({
-              direction: message.direction,
-              kind: reader.kind,
-              zoomPercent: reader.zoomPercent,
-            }),
-          ],
-        ];
+      case "TurnedReaderPage": {
+        // Turning on from the page search found is moving on from its match.
+        const turn = TurnReaderPage({
+          direction: message.direction,
+          kind: reader.kind,
+          zoomPercent: reader.zoomPercent,
+        });
+        return reader.searchMarked
+          ? [
+              { ...reader, searchMarked: false },
+              [ClearSearchHighlight({ kind: reader.kind }), turn],
+            ]
+          : [reader, [turn]];
+      }
       case "ShowedReaderHighlights":
         return [
           { ...reader, highlights: message.highlights },

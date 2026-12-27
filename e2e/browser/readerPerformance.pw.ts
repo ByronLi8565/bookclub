@@ -47,9 +47,12 @@ async function waitForReader(page: Page, book: Book): Promise<void> {
   await expect(page.locator(".loading--reader")).toHaveCount(0, { timeout: 30_000 });
 }
 
-/** An EPUB can be read before it is paginated; the page count arrives when it is. */
+/** An EPUB can be read before it is paginated; the page count arrives when it is.
+ *  Polled every 20 ms: the default retry steps would add up to half a second. */
 async function waitForPagination(page: Page): Promise<void> {
-  await expect(page.locator(".page-count")).toHaveText(/\d+\s*\/\s*[1-9]\d*/u, { timeout: 60_000 });
+  await expect
+    .poll(() => page.locator(".page-count").textContent(), { timeout: 60_000, intervals: [20] })
+    .toMatch(/\d+\s*\/\s*[1-9]\d*/u);
 }
 
 async function switchTo(page: Page, book: Book): Promise<void> {

@@ -2,6 +2,12 @@ import { WebSocket } from "ws";
 import { ulid } from "ulidx";
 import type { ApplyOpsResult, Highlight, Note, NoteOp } from "../../../src/shared/types/notes.ts";
 import type { NoteState } from "../../../src/shared/notes/noteState.ts";
+import {
+  applyNoteChanges,
+  NOTES_CHANGED,
+  type NoteChanges,
+  type NoteCursor,
+} from "../../../src/shared/notes/noteSync.ts";
 import type { OnlinePeer } from "../../../src/server/state/NoteAgent.ts";
 import type { Identity } from "./api.ts";
 
@@ -15,6 +21,8 @@ export interface NotesSurface {
 export interface NoteSession {
   /** Latest authoritative notes snapshot broadcast by the server. */
   notes(): Note[];
+  /** Every change the server broadcast to this socket, oldest first. */
+  broadcasts(): NoteChanges[];
   /** Latest presence roster (who else is connected). */
   presence(): OnlinePeer[];
   /** Author a note via the durable op path; resolves with the server's ack. */
@@ -41,7 +49,7 @@ export interface AddedNote {
 
 interface ServerMessage {
   type?: string;
-  state?: NoteState;
+  changes?: NoteChanges;
   users?: OnlinePeer[];
   id?: string;
   success?: boolean;
@@ -64,6 +72,8 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
   const ws = new WebSocket(url, { headers: { Cookie: who.cookie } });
 
   let state: NoteState | null = null;
+  let cursor: NoteCursor | null = null;
+  const broadcasts: NoteChanges[] = [];
   let presence: OnlinePeer[] = [];
   let identified = false;
   const waiters = new Set<() => void>();
@@ -86,8 +96,11 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
       case "cf_agent_identity":
         identified = true;
         break;
-      case "cf_agent_state":
-        if (msg.state) state = msg.state;
+      case NOTES_CHANGED:
+        if (msg.changes) {
+          broadcasts.push(msg.changes);
+          ingest(msg.changes);
+        }
         break;
       case "presence":
         if (msg.users) presence = msg.users;
@@ -150,8 +163,26 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
       ws.send(JSON.stringify({ type: "rpc", id, method, args }));
     });
 
+  // The surface keeps its copy the way the app does: changes fold into it, and
+  // a missed change is caught up from the server.
+  function ingest(changes: NoteChanges): void {
+    const outcome = applyNoteChanges(state ?? { notes: [], nextSeq: 1 }, cursor, changes);
+    if (outcome.kind === "applied") {
+      state = outcome.state;
+      cursor = outcome.cursor;
+    } else if (outcome.kind === "gap") {
+      void catchUp();
+    }
+  }
+
+  async function catchUp(): Promise<void> {
+    ingest(await call<NoteChanges>("syncNotes", [cursor]));
+    notify();
+  }
+
   const session: NoteSession = {
     notes: () => state?.notes ?? [],
+    broadcasts: () => broadcasts,
     presence: () => presence,
 
     async addNote(sourceId, body, highlights = []) {
@@ -191,14 +222,15 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
       DEFAULT_TIMEOUT,
     );
     ws.on("open", () => {
-      // Wait for the server's initial identity + state handshake so callers see a
-      // ready session (state() is populated) rather than racing the first frames.
+      // Wait for the server's identity, then for the notes, so callers see a
+      // ready session (notes() is populated) rather than racing the first frames.
       void wait(
-        () => identified && state !== null,
+        () => identified,
         (ready) => ready,
         "note-agent handshake",
         DEFAULT_TIMEOUT,
       )
+        .then(() => catchUp())
         .then(() => {
           clearTimeout(openTimer);
           resolve(session);

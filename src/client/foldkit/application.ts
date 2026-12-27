@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schema, Stream } from "effect";
 import { Command, Navigation, Runtime, Subscription } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { createLazy, type Html, type HtmlBuilder } from "foldkit/html";
+import type { Highlight as NoteHighlight } from "../../shared/types/notes.ts";
 import { m } from "foldkit/message";
 import { ts } from "foldkit/schema";
 import { GroupSummary, Membership, RosterEntry } from "../../shared/types/groups.ts";
@@ -1374,6 +1375,12 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
 const openBook = (model: Model, group: GroupSummary, sourceId: string): Update => {
   const meta = group.sourceMeta[sourceId];
   if (meta === undefined) return [model, []];
+  const open = model.reader;
+  // Reopening the book on screen would reset the reader to loading, but its
+  // Mount is keyed by the same book, so nothing would ever report it ready.
+  if (open?.sourceId === sourceId && open.groupRef === groupUrlName(group)) {
+    return [{ ...model, reader: { ...open, bookMenuOpen: false } }, []];
+  }
   const [opened, commands] = updateReaderSlice(
     { ...model, pendingJump: model.pendingJump?.sourceId === sourceId ? model.pendingJump : null },
     SelectedReaderSource({ groupRef: groupUrlName(group), sourceId, kind: meta.kind }),
@@ -2410,30 +2417,36 @@ const subscriptions = {
 const paneClass = (base: string, hidden: boolean): string =>
   hidden ? `${base} split-pane--hidden` : base;
 
-const workspaceLayoutView = (
-  model: Model,
-  activeReader: ReaderWorkspace,
+const jumpToHighlight = (highlight: NoteHighlight): Message =>
+  JumpedToHighlight({ anchor: highlight.anchor, sourceId: highlight.sourceId });
+
+const notesPanelLazy = createLazy();
+
+const notesPanelView = (
+  notes: Model["notes"],
+  sourceId: string,
   groupRef: string,
+  viewerId: string,
+  group: GroupSummary | null,
+  canWrite: boolean,
+  prefs: Model["settings"]["prefs"]["notes"],
+  members: Model["members"],
   h: HtmlBuilder<Message>,
 ): Html => {
-  const narrow = model.viewport === "narrow";
-  const viewerId = model.session._tag === "AuthenticatedSession" ? model.session.user.id : "";
-  const membersById = new Map(model.members.map((member) => [member.id, member]));
-  const prefs = model.settings.prefs;
-  const notes = notesView(
-    model.notes,
+  const membersById = new Map(members.map((member) => [member.id, member]));
+  return notesView(
+    notes,
     {
-      sourceId: activeReader.sourceId,
+      sourceId,
       groupRef,
-      jumpToHighlight: (highlight) =>
-        JumpedToHighlight({ anchor: highlight.anchor, sourceId: highlight.sourceId }),
-      viewer: { userId: viewerId, isOwner: model.currentGroup?.ownerId === viewerId },
-      canWrite: model.membership?.isMember === true,
-      showTags: prefs.notes.showHashtags,
-      extractTags: prefs.notes.hashtagsAddTags,
+      jumpToHighlight,
+      viewer: { userId: viewerId, isOwner: group?.ownerId === viewerId },
+      canWrite,
+      showTags: prefs.showHashtags,
+      extractTags: prefs.hashtagsAddTags,
       // Avatars are a preference; without the resolver the panel falls through
       // to React's avatar-less markup, which is what turning them off means.
-      avatarFor: prefs.notes.showAvatars
+      avatarFor: prefs.showAvatars
         ? (author) => {
             const member = membersById.get(author.id);
             return {
@@ -2447,16 +2460,38 @@ const workspaceLayoutView = (
           }
         : undefined,
       bookTitles: new Map(
-        (model.currentGroup?.sources ?? []).map((id) => [
+        (group?.sources ?? []).map((id) => [
           id,
-          model.currentGroup?.bookTitles[id] ??
-            model.currentGroup?.sourceMeta[id]?.title ??
-            "Untitled book",
+          group?.bookTitles[id] ?? group?.sourceMeta[id]?.title ?? "Untitled book",
         ]),
       ),
     },
     h,
   );
+};
+
+const workspaceLayoutView = (
+  model: Model,
+  activeReader: ReaderWorkspace,
+  groupRef: string,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const narrow = model.viewport === "narrow";
+  const viewerId = model.session._tag === "AuthenticatedSession" ? model.session.user.id : "";
+  // Most frames carry a reader or chrome message the notes never see. Every
+  // argument is the Model's own reference or a primitive, so the panel is
+  // rebuilt only when something it shows changed.
+  const notes = notesPanelLazy(notesPanelView, [
+    model.notes,
+    activeReader.sourceId,
+    groupRef,
+    viewerId,
+    model.currentGroup,
+    model.membership?.isMember === true,
+    model.settings.prefs.notes,
+    model.members,
+    h,
+  ]);
   // An expanded pane is a share of 100 or 0; mid-drag the panes both stay
   // rendered so the one being uncovered is already there when the press ends.
   const share =

@@ -29,10 +29,22 @@ import {
 import { addNoteOp } from "../../client/logic/notes/noteOps.ts";
 import type { NotePersistence } from "../../client/logic/notes/noteStore.ts";
 import type { StoredNotes } from "../../client/logic/notes/notesCache.ts";
-import { applyOperations, emptyNoteState } from "../../shared/notes/noteState.ts";
+import { applyOperations, emptyNoteState, type NoteState } from "../../shared/notes/noteState.ts";
+import type { NoteChanges, NoteCursor } from "../../shared/notes/noteSync.ts";
 import { NoteRejectionReason, type ApplyOpsResult, type NoteOp } from "../../shared/types/notes.ts";
 
 const author = { id: "reader-1", name: "Reader One" };
+
+/** The server's whole history at `rev`, as a reader with no copy receives it. */
+const everything = (state: NoteState, rev = 1): NoteChanges => ({
+  epoch: "history-1",
+  baseRev: null,
+  rev,
+  notes: state.notes,
+  removedIds: [],
+  appliedOpIds: state.appliedOpIds ?? [],
+  nextSeq: state.nextSeq,
+});
 
 const requirementsFor = (groupId: string): NoteAgentRequirements => ({
   groupId,
@@ -73,6 +85,7 @@ const makeTransport = (
   config: {
     readonly hangHandshake?: boolean;
     readonly apply?: (ops: NoteOp[]) => Promise<ApplyOpsResult>;
+    readonly sync?: (cursor: NoteCursor | null) => Promise<NoteChanges>;
   } = {},
 ): FakeTransport => {
   const connections: FakeConnection[] = [];
@@ -97,6 +110,8 @@ const makeTransport = (
         applied.push(ops);
         return config.apply ? config.apply(ops) : Promise.resolve(appliedResult(ops));
       },
+      // A server that has not answered yet, unless the test says what it holds.
+      syncNotes: (cursor) => config.sync?.(cursor) ?? new Promise(() => {}),
       close: () => {
         closes += 1;
         state = "closed";
@@ -209,11 +224,15 @@ describe("NoteAgent managed resource", () => {
             vi.waitFor(() => expect(connection.store.hasPending()).toBe(false)),
           );
           // The applied op only becomes a note when the agent broadcasts the
-          // committed snapshot back, exactly as the server does.
+          // committed change back, exactly as the server does.
           const { state } = applyOperations(emptyNoteState(), [op], { author, isOwner: false });
-          transport.connections[0]?.options.onSnapshot(state);
+          transport.connections[0]?.options.onChanges(everything(state));
           yield* Effect.promise(() =>
             vi.waitFor(() => expect(connection.store.getView().notes).toHaveLength(1)),
+          );
+          // The server's copy is saved a moment later, coalesced with any that follow.
+          yield* Effect.promise(() =>
+            vi.waitFor(() => expect(persistence.saved).toHaveLength(3), { timeout: 3000 }),
           );
           return connection.store.getView().notes.map((note) => note.body);
         }),
@@ -223,7 +242,7 @@ describe("NoteAgent managed resource", () => {
     expect(transport.connections[0]?.applied).toEqual([[op]]);
     expect(notesAfterSnapshot).toEqual(["a note"]);
     // The op log persists the pending op, the settled empty queue, and the
-    // committed server snapshot, so a restart never replays an applied op.
+    // committed server copy, so a restart never replays an applied op.
     expect(persistence.saved.map((record) => record.pendingOps.length)).toEqual([1, 0, 0]);
     expect(persistence.saved.at(-1)?.snapshot.notes).toHaveLength(1);
   });
@@ -377,6 +396,95 @@ describe("NoteAgent managed resource", () => {
               expect.objectContaining({ _tag: "ChangedNotes", pendingCount: 0 }),
             ]),
           );
+        }),
+      ),
+    );
+  });
+
+  it("catches up from the copy on disk, asking only for what changed since it", async () => {
+    const stored = applyOperations(emptyNoteState(), [addNoteOp("source-1", "kept", [])], {
+      author,
+      isOwner: false,
+    }).state;
+    const asked: (NoteCursor | null)[] = [];
+    const later = addNoteOp("source-1", "written while away", []);
+    const { state: server } = applyOperations(stored, [later], { author, isOwner: false });
+    const transport = makeTransport({
+      sync: (cursor) => {
+        asked.push(cursor);
+        return Promise.resolve({
+          ...everything(server, 8),
+          baseRev: cursor?.rev ?? null,
+          notes: server.notes.filter((note) => note.id === later.noteId),
+          appliedOpIds: [later.opId],
+        });
+      },
+    });
+    const persistence: NotePersistence = {
+      load: () =>
+        Effect.succeed({
+          userId: author.id,
+          snapshot: stored,
+          cursor: { epoch: "history-1", rev: 7 },
+          pendingOps: [],
+          updatedAt: "2026-12-01T10:00:00.000Z",
+        }),
+      save: () => Effect.void,
+    };
+
+    const bodies = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
+            connect: transport.connect,
+            persistence,
+          });
+          yield* Effect.promise(() =>
+            vi.waitFor(() => expect(connection.store.getView().notes).toHaveLength(2)),
+          );
+          return connection.store.getView().notes.map((note) => note.body);
+        }),
+      ),
+    );
+
+    expect(asked).toEqual([{ epoch: "history-1", rev: 7 }]);
+    expect(bodies).toEqual(["kept", "written while away"]);
+  });
+
+  it("asks again when a broadcast shows it missed a change", async () => {
+    let held = emptyNoteState();
+    const asked: (NoteCursor | null)[] = [];
+    const transport = makeTransport({
+      sync: (cursor) => {
+        asked.push(cursor);
+        return Promise.resolve(everything(held, 3));
+      },
+    });
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
+            connect: transport.connect,
+            persistence: memoryPersistence(),
+          });
+          yield* Effect.promise(() => vi.waitFor(() => expect(asked).toHaveLength(1)));
+          yield* Effect.promise(() =>
+            vi.waitFor(() => expect(connection.store.cursor()?.rev).toBe(3)),
+          );
+
+          held = applyOperations(held, [addNoteOp("source-1", "missed", [])], {
+            author,
+            isOwner: false,
+          }).state;
+          // Revision 5 builds on 4, which never arrived.
+          transport.connections[0]?.options.onChanges({
+            ...everything(held, 5),
+            baseRev: 4,
+            notes: [],
+          });
+          yield* Effect.promise(() => vi.waitFor(() => expect(asked).toHaveLength(2)));
+          expect(asked[1]).toEqual({ epoch: "history-1", rev: 3 });
         }),
       ),
     );
