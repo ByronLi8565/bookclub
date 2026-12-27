@@ -158,7 +158,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return true;
   }
 
-  async verifyLogin(email: string, code: string, displayName?: string): Promise<VerifyResult> {
+  async verifyLogin(email: string, code: string): Promise<VerifyResult> {
     const pending = this.state.pending;
     if (!pending) return { ok: false, reason: AuthFailureReason.NoPending };
     if (Date.now() > pending.expiresAt) {
@@ -176,7 +176,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       return { ok: false, reason: AuthFailureReason.BadCode };
     }
 
-    const user = this.upsertUser(email, displayName);
+    const user = this.upsertUser(email);
     this.setState({ ...this.state, user, pending: null });
     return { ok: true, user };
   }
@@ -470,17 +470,12 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     this.setState(state);
   }
 
-  private upsertUser(email: string, displayName?: string): User {
-    const existing = this.state.user;
-    if (existing) {
-      return displayName && displayName !== existing.displayName
-        ? { ...existing, displayName }
-        : existing;
-    }
+  private upsertUser(email: string): User {
+    if (this.state.user) return this.state.user;
     return {
       id: ulid(),
       email,
-      displayName: displayName?.trim() || email.split("@")[0],
+      displayName: email.split("@")[0],
       createdAt: new Date().toISOString(),
       groupIds: [],
     };
