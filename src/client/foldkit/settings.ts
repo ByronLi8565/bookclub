@@ -43,6 +43,7 @@ import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
 import { radioMenuView, type RadioMenuOption } from "./radioMenu.ts";
+import { sessionImageView } from "./sessionImage.ts";
 import type { UserCommand } from "./userCommands.ts";
 
 /** A Foldkit view has no refs, so a Command opens each hidden file input by id.
@@ -850,7 +851,7 @@ export const settingsView = <Message>(
             [h.Class("settings-user-avatar"), h.AriaLabel("Profile picture")],
             avatarUrl === null
               ? [h.span([], [profile.displayName.slice(0, 1).toUpperCase()])]
-              : [h.img([h.Src(avatarUrl), h.Alt("")])],
+              : [sessionImageView({ src: avatarUrl, alt: "" }, h)],
           ),
           h.div(
             [h.Class("settings-item-text")],

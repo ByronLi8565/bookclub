@@ -1,4 +1,5 @@
 import { clampNoteImageWidth, DEFAULT_NOTE_IMAGE_WIDTH } from "../../../shared/notes/images.ts";
+import { SessionImageSlot } from "../net/sessionImage.ts";
 
 export const NOTE_IMAGE_TAG = "note-image";
 
@@ -43,6 +44,7 @@ const defineNoteImageElement = (): CustomElementConstructor =>
     #built = false;
 
     #picture = document.createElement("img");
+    #slot = new SessionImageSlot(this.#picture);
     #missing = document.createElement("div");
     #caption = document.createElement("figcaption");
     #captionText = document.createElement("span");
@@ -94,6 +96,10 @@ const defineNoteImageElement = (): CustomElementConstructor =>
     connectedCallback(): void {
       this.#build();
       this.#render();
+    }
+
+    disconnectedCallback(): void {
+      this.#slot.clear();
     }
 
     #build(): void {
@@ -153,11 +159,12 @@ const defineNoteImageElement = (): CustomElementConstructor =>
       this.style.width = `${width}%`;
 
       if (this.#src === "") {
+        this.#slot.clear();
         this.#picture.remove();
         if (!this.#missing.isConnected) this.insertBefore(this.#missing, this.#caption);
       } else {
         this.#missing.remove();
-        if (this.#picture.src !== this.#src) this.#picture.src = this.#src;
+        if (this.isConnected) this.#slot.show(this.#src);
         if (!this.#picture.isConnected) this.insertBefore(this.#picture, this.#caption);
       }
 
