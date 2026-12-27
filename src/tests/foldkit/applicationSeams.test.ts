@@ -349,7 +349,6 @@ describe("Foldkit application slice seams", () => {
       ClickedEpubHighlight({ sourceId: "source-1", highlightId: "highlight-1" }),
     );
     expect(focused.notes.focusedNoteId).toBe("note-1");
-    expect(focused.reader?.activeHighlightId).toBe("highlight-1");
   });
 
   const noteOn = (

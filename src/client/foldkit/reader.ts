@@ -10,33 +10,20 @@ import {
   type BookmarkColor as BookmarkColorType,
 } from "../../shared/types/bookmarks.ts";
 import { SourceReadingPosition } from "../../shared/types/readingPositions.ts";
-import {
-  contentTypeFor,
-  extensionFor,
-  SourceKind,
-  type SourceSummary,
-} from "../../shared/types/sources.ts";
+import { SourceKind, type SourceSummary } from "../../shared/types/sources.ts";
 import {
   PdfPageLayout,
   ReadingPositionOpenPolicy,
   SmartArrows,
 } from "../../shared/types/userPrefs.ts";
+import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
-import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { getRenderSnapshot } from "../logic/reader/renderSnapshot.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import type { UserCommand } from "./userCommands.ts";
-import {
-  browserReaderPositions,
-  noReaderPositions,
-  type ReaderPositions,
-} from "./readerPositions.ts";
-import {
-  browserReaderBookmarks,
-  noReaderBookmarks,
-  type ReaderBookmarks,
-} from "./readerBookmarks.ts";
+import { browserReaderPositions, type ReaderPositions, type ReaderRef } from "./readerPositions.ts";
+import { browserReaderBookmarks, type ReaderBookmarks } from "./readerBookmarks.ts";
 import {
   ClearedEpubSelection,
   ClickedEpubHighlight,
@@ -157,7 +144,6 @@ export const ReaderWorkspace = Schema.Struct({
    *  or a page turn lets it go. */
   searchMarked: Schema.Boolean,
   highlights: Schema.Array(ReaderHighlight),
-  activeHighlightId: Schema.NullOr(Schema.String),
   selection: Schema.NullOr(ReaderSelection),
   chromeLevel: ChromeLevel,
   pane: ReaderPane,
@@ -214,6 +200,9 @@ const matchesReaderAccount = (
   reader.userId === scope.userId &&
   reader.groupId === scope.groupId &&
   reader.sourceId === scope.sourceId;
+
+const accountScopeOf = ({ userId, groupId, sourceId }: ReaderWorkspace): ReaderRef | null =>
+  userId === null || groupId === null ? null : { userId, groupId, sourceId };
 
 const readerAccountScope = {
   userId: Schema.String,
@@ -454,40 +443,21 @@ const loadBookBytes = async (sourceId: string, groupRef: string): Promise<ArrayB
   const cached = await getCachedSource(sourceId);
   if (cached !== null) return cached.arrayBuffer();
 
-  const bytes = await Effect.runPromise(
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.book({ params: { groupRef }, query: { sourceId } })),
-      Effect.flatMap((stream) => Stream.runCollect(stream)),
-    ),
-  );
-  // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
-  const blob = new Blob([...bytes] as BlobPart[]);
-  const kind = sniffSourceKind(await blob.slice(0, 4).arrayBuffer());
-  const file = new File([blob], `${sourceId}.${extensionFor(kind)}`, {
-    type: contentTypeFor(kind),
-  });
+  const file = await Effect.runPromise(downloadBook(groupRef, sourceId));
   void putCachedSource(sourceId, file);
   return file.arrayBuffer();
 };
-
-const PDF_MAGIC = "%PDF";
-
-/** The download carries no source kind, and an EPUB is a zip while a PDF says so
- *  in its first four bytes. */
-const sniffSourceKind = (head: ArrayBuffer): SourceKind =>
-  new TextDecoder().decode(head) === PDF_MAGIC ? "pdf" : "epub";
 
 /** The reader's one environment dependency: how a source's bytes are found.
  *  Mount args are Schema-only, so this is closed over when the slice is
  *  constructed rather than passed through the Model. */
 export interface ReaderEnvironment {
   loadSource: (sourceId: string, groupRef: string) => Promise<ArrayBuffer>;
-  /** Where the reader's place is kept. A slice built without one opens every
-   *  book at the beginning and records nothing. */
-  positions?: ReaderPositions;
-  bookmarks?: ReaderBookmarks;
+  /** Where the reader's place is kept. */
+  positions: ReaderPositions;
+  bookmarks: ReaderBookmarks;
   /** The last rendered page for a source, used as an opening placeholder. */
-  snapshotFor?: (sourceId: string) => Promise<ReaderSnapshotImage | null>;
+  snapshotFor: (sourceId: string) => Promise<ReaderSnapshotImage | null>;
 }
 
 export const browserReaderEnvironment: ReaderEnvironment = {
@@ -518,8 +488,7 @@ export interface ReaderViewContext<Message> {
   readonly colors: EpubColors;
 }
 
-/** React's `bookLabel`: a stored title, else the open book's parsed one, else
- *  the kind and a short id. */
+/** A stored title, else the open book's parsed one, else the kind and a short id. */
 const bookLabel = (book: SourceSummary, activeTitle: string | null, isActive: boolean): string =>
   book.title ??
   (isActive && activeTitle !== null
@@ -560,8 +529,6 @@ const bookTitleView = <Message>(
       );
 };
 
-/** React's `BookMenu`: the open book's title, and — when there is more than one
- *  book or a way to add one — a dropdown to switch between them. */
 const bookMenu = <Message>(
   reader: ReaderWorkspace,
   context: ReaderViewContext<Message>,
@@ -767,7 +734,6 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   activeSearchMatch: 0,
   searchMarked: false,
   highlights: [],
-  activeHighlightId: null,
   selection: null,
   chromeLevel: 0,
   pane: "reader",
@@ -857,9 +823,7 @@ interface SwipeStart {
   locked: boolean;
 }
 
-/** The reader's touch contract, previously owned by react-swipeable: the same
- *  per-direction thresholds, the same swipe window, and the same deference to
- *  a horizontal scroller under the finger. */
+/** Swipes defer to a horizontal scroller under the finger. */
 export const readerSwipeStream = (pane: ReaderPane): Stream.Stream<ReaderMessage> =>
   Stream.callback<ReaderMessage>((queue) =>
     Effect.acquireRelease(
@@ -985,7 +949,7 @@ export const makeReaderSubscriptions = <Model>(
               target: globalThis.document,
               type: "pointerdown",
               // A press inside the popup is the popup's own business; anywhere
-              // else lets the selection go, the way the React reader does.
+              // else lets the selection go.
               toMessage: (event) =>
                 event.target instanceof Element && event.target.closest(".selection-actions")
                   ? Option.none()
@@ -1036,9 +1000,9 @@ export const makeReaderSubscriptions = <Model>(
  */
 export const makeReaderSlice = ({
   loadSource,
-  positions = noReaderPositions,
-  bookmarks = noReaderBookmarks,
-  snapshotFor = () => Promise.resolve(null),
+  positions,
+  bookmarks,
+  snapshotFor,
 }: ReaderEnvironment) => {
   const epubReaderMount = makeEpubMount({ loadSource });
   const pdfReaderMount = makePdfMount(browserPdfMountEnvironment(loadSource));
@@ -1364,35 +1328,32 @@ export const makeReaderSlice = ({
     reader: ReaderWorkspace,
     oldColor: BookmarkColorType | null,
     newColor: BookmarkColorType | null,
-  ) =>
-    reader.userId === null || reader.groupId === null || reader.position === null
+  ) => {
+    const scope = accountScopeOf(reader);
+    return scope === null || reader.position === null
       ? []
-      : [
-          SaveReaderBookmark({
-            userId: reader.userId,
-            groupId: reader.groupId,
-            sourceId: reader.sourceId,
-            position: reader.position,
-            oldColor,
-            newColor,
-          }),
-        ];
+      : [SaveReaderBookmark({ ...scope, position: reader.position, oldColor, newColor })];
+  };
 
   /** Recording is local and cheap, so every reported place is written; the
    *  server only hears about it on the sync tick. */
-  const recordPosition = (reader: ReaderWorkspace) =>
-    reader.userId === null || reader.groupId === null || reader.position === null
+  const recordPosition = (reader: ReaderWorkspace) => {
+    const scope = accountScopeOf(reader);
+    return scope === null || reader.position === null
       ? []
-      : [
-          RecordReaderPosition({
-            userId: reader.userId,
-            groupId: reader.groupId,
-            sourceId: reader.sourceId,
-            position: reader.position,
-          }),
-        ];
+      : [RecordReaderPosition({ ...scope, position: reader.position })];
+  };
 
   const updateReader = (reader: ReaderWorkspace, message: ReaderMessage): ReaderUpdate => {
+    // News of another book means nothing to this one. For a highlight jump, the
+    // host opens that book and replays the jump once it is ready.
+    if (
+      message._tag !== "SelectedReaderSource" &&
+      "sourceId" in message &&
+      message.sourceId !== reader.sourceId
+    ) {
+      return [reader, []];
+    }
     switch (message._tag) {
       case "SelectedReaderSource":
         return [openReader(message), [LoadReaderSnapshot({ sourceId: message.sourceId })]];
@@ -1506,30 +1467,17 @@ export const makeReaderSlice = ({
         return [{ ...reader, chromeLevel: reader.chromeLevel === 0 ? 2 : 0 }, []];
       case "SwitchedReaderPane":
         return [{ ...reader, pane: message.pane }, []];
-      case "IdentifiedReaderSession":
+      case "IdentifiedReaderSession": {
+        const { userId, groupId } = message;
+        const scope = { userId, groupId, sourceId: reader.sourceId };
         return [
-          {
-            ...reader,
-            userId: message.userId,
-            groupId: message.groupId,
-            positionStatus: "loading",
-            bookmarksStatus: "loading",
-          },
+          { ...reader, ...scope, positionStatus: "loading", bookmarksStatus: "loading" },
           [
-            RestoreReaderPosition({
-              userId: message.userId,
-              groupId: message.groupId,
-              sourceId: reader.sourceId,
-              kind: reader.kind,
-              policy: message.positionPolicy,
-            }),
-            RestoreReaderBookmarks({
-              userId: message.userId,
-              groupId: message.groupId,
-              sourceId: reader.sourceId,
-            }),
+            RestoreReaderPosition({ ...scope, kind: reader.kind, policy: message.positionPolicy }),
+            RestoreReaderBookmarks(scope),
           ],
         ];
+      }
       case "ClearedReaderIdentity":
         return [
           {
@@ -1558,24 +1506,13 @@ export const makeReaderSlice = ({
         // instead of downloading and rebuilding the book.
         return reader.loading ? [restored, []] : [restored, goToPlace(reader, message.position)];
       }
-      case "RequestedPositionSync":
-        return reader.userId === null || reader.groupId === null
-          ? [reader, []]
-          : [
-              reader,
-              [
-                SyncReaderPosition({
-                  userId: reader.userId,
-                  groupId: reader.groupId,
-                  sourceId: reader.sourceId,
-                }),
-                SyncReaderBookmarks({
-                  userId: reader.userId,
-                  groupId: reader.groupId,
-                  sourceId: reader.sourceId,
-                }),
-              ],
-            ];
+      case "RequestedPositionSync": {
+        const scope = accountScopeOf(reader);
+        return [
+          reader,
+          scope === null ? [] : [SyncReaderPosition(scope), SyncReaderBookmarks(scope)],
+        ];
+      }
       case "RestoredReaderBookmarks":
         return matchesReaderAccount(reader, message)
           ? [{ ...reader, bookmarks: message.bookmarks, bookmarksStatus: "ready" }, []]
@@ -1630,9 +1567,7 @@ export const makeReaderSlice = ({
           : [{ ...reader, bookmarkJumpMenuOpen: false }, goToPlace(reader, bookmark.position)];
       }
       case "ShowedReaderSnapshot":
-        return message.sourceId === reader.sourceId
-          ? [{ ...reader, snapshot: message.snapshot }, []]
-          : [reader, []];
+        return [{ ...reader, snapshot: message.snapshot }, []];
       case "CommittedReaderSelection":
         // The selection becomes a note or a highlight in the notes slice; the
         // reader's part is to let go of it and show the pane it landed in.
@@ -1645,14 +1580,10 @@ export const makeReaderSlice = ({
       case "DismissedReaderSelection":
         return [{ ...reader, selection: null }, [DismissReaderSelection({ kind: reader.kind })]];
       case "JumpedToHighlight":
-        // Another book's anchor means nothing to this one: the host opens that
-        // book and replays the jump once it is ready.
-        return message.sourceId === reader.sourceId
-          ? [
-              { ...reader, pane: "reader" },
-              [GoToReaderAnchor({ anchor: message.anchor, kind: reader.kind })],
-            ]
-          : [reader, []];
+        return [
+          { ...reader, pane: "reader" },
+          [GoToReaderAnchor({ anchor: message.anchor, kind: reader.kind })],
+        ];
       case "ToggledBookMenu":
         return [
           {
@@ -1678,11 +1609,8 @@ export const makeReaderSlice = ({
         return backendFor(reader.kind).fitToText(reader);
       case "RelaidOutEpub":
         // The reader did not move, so the count changes and nothing is recorded.
-        return message.sourceId === reader.sourceId
-          ? [placed(reader, message.place), []]
-          : [reader, []];
+        return [placed(reader, message.place), []];
       case "OpenedEpub": {
-        if (message.sourceId !== reader.sourceId) return [reader, []];
         const opened = { ...reader, loading: false, title: message.title };
         return [
           message.place === null ? opened : placed(opened, message.place),
@@ -1690,84 +1618,67 @@ export const makeReaderSlice = ({
         ];
       }
       case "MovedEpub": {
-        if (message.sourceId !== reader.sourceId) return [reader, []];
         const moved = placed(reader, message.place);
         return [moved, recordPosition(moved)];
       }
       case "SelectedEpubText":
-        return message.sourceId === reader.sourceId
-          ? [
-              {
-                ...reader,
-                selection: {
-                  anchor: { kind: "epub-cfi", value: message.cfi },
-                  quote: message.quote,
-                  point: message.point,
-                },
-              },
-              [],
-            ]
-          : [reader, []];
+        return [
+          {
+            ...reader,
+            selection: {
+              anchor: { kind: "epub-cfi", value: message.cfi },
+              quote: message.quote,
+              point: message.point,
+            },
+          },
+          [],
+        ];
       case "ClearedEpubSelection":
-        return message.sourceId === reader.sourceId
-          ? [{ ...reader, selection: null }, []]
-          : [reader, []];
-      case "ClickedEpubHighlight":
-        return message.sourceId === reader.sourceId
-          ? [{ ...reader, activeHighlightId: message.highlightId }, []]
-          : [reader, []];
+        return [{ ...reader, selection: null }, []];
       case "FailedEpubLoad":
       case "PdfDocumentLoadFailed":
-        return message.sourceId === reader.sourceId
-          ? [{ ...reader, loading: false, error: message.message }, []]
-          : [reader, []];
+        return [{ ...reader, loading: false, error: message.message }, []];
       case "PdfDocumentReady":
-        return message.sourceId === reader.sourceId
-          ? [
-              {
-                ...reader,
-                title: message.title,
-                totalPages: message.totalPages,
-                zoomPercent: message.zoom,
-              },
-              [],
-            ]
-          : [reader, []];
+        return [
+          {
+            ...reader,
+            title: message.title,
+            totalPages: message.totalPages,
+            zoomPercent: message.zoom,
+          },
+          [],
+        ];
       case "PdfSpreadRendered":
-        return message.sourceId === reader.sourceId
-          ? [
-              {
-                ...reader,
-                loading: false,
-                page: message.pages[0] ?? 1,
-                totalPages: message.total,
-                percentage: message.percentage,
-                zoomPercent: message.zoom,
-                atStart: message.atStart,
-                atEnd: message.atEnd,
-              },
-              // The spread rebuilt its panes, so whatever they held is gone.
-              [PaintReaderHighlights({ highlights: reader.highlights, kind: reader.kind })],
-            ]
-          : [reader, []];
+        return [
+          {
+            ...reader,
+            loading: false,
+            page: message.pages[0] ?? 1,
+            totalPages: message.total,
+            percentage: message.percentage,
+            zoomPercent: message.zoom,
+            atStart: message.atStart,
+            atEnd: message.atEnd,
+          },
+          // The spread rebuilt its panes, so whatever they held is gone.
+          [PaintReaderHighlights({ highlights: reader.highlights, kind: reader.kind })],
+        ];
       case "PdfPositionChanged": {
-        if (message.sourceId !== reader.sourceId) return [reader, []];
         const moved = { ...reader, position: message.position };
         return [moved, recordPosition(moved)];
       }
       case "PdfSelectionChanged":
-        return message.sourceId === reader.sourceId
-          ? [
-              {
-                ...reader,
-                selection:
-                  message.anchor === null || message.quote === null || message.point === null
-                    ? null
-                    : { anchor: message.anchor, quote: message.quote, point: message.point },
-              },
-              [],
-            ]
-          : [reader, []];
+        return [
+          {
+            ...reader,
+            selection:
+              message.anchor === null || message.quote === null || message.point === null
+                ? null
+                : { anchor: message.anchor, quote: message.quote, point: message.point },
+          },
+          [],
+        ];
+      case "ClickedEpubHighlight":
       case "CompletedReaderAction":
         return [reader, []];
     }
@@ -2119,7 +2030,7 @@ export const makeReaderSlice = ({
       ],
       [
         // Chrome hides in two steps, and both are CSS collapses rather than
-        // removals, so the bars animate out the way the React reader's do.
+        // removals, so the bars animate out.
         toolbar,
         ...(reader.searchOpen ? [searchRow, ...(searchCount === 0 ? [] : [searchResults])] : []),
         ...(reader.error === null ? [] : [h.p([h.Key("error"), h.Role("alert")], [reader.error])]),
@@ -2134,7 +2045,7 @@ export const makeReaderSlice = ({
           ],
         ),
         // The selection popup is placed at the point the renderer reported, in
-        // viewport coordinates, the same way the React reader places it.
+        // viewport coordinates.
         ...(reader.selection === null
           ? []
           : [
