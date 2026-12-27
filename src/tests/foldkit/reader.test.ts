@@ -45,6 +45,7 @@ const update = (
 const commandNames = (commands: readonly { name: string }[]) =>
   commands.map((command) => command.name);
 
+const account = { userId: "reader-1", groupId: "group-1" };
 const epubReader = openReader(
   SelectedReaderSource({ groupRef: "club", sourceId: "source-1", kind: "epub" }),
 );
@@ -169,11 +170,30 @@ describe("reader bookmarks", () => {
 
     const [restored] = update(
       placed,
-      RestoredReaderBookmarks({ sourceId: placed.sourceId, bookmarks: [red] }),
+      RestoredReaderBookmarks({ ...account, sourceId: placed.sourceId, bookmarks: [red] }),
     );
     const [opened, editCommands] = update(restored, PressedBookmarkButton());
     expect(opened.bookmarkMenuOpen).toBe(true);
     expect(editCommands).toEqual([]);
+  });
+
+  it("ignores another club or account's bookmarks for the same book", () => {
+    const current = { ...placed, bookmarksStatus: "loading" as const };
+    for (const scope of [
+      { ...account, groupId: "other-club" },
+      { ...account, userId: "other-reader" },
+    ]) {
+      const [model, commands] = update(
+        current,
+        RestoredReaderBookmarks({
+          ...scope,
+          sourceId: current.sourceId,
+          bookmarks: [{ ...red, groupId: scope.groupId }],
+        }),
+      );
+      expect(model).toBe(current);
+      expect(commands).toEqual([]);
+    }
   });
 
   it("changes or removes the color occupying the current location", () => {
@@ -389,7 +409,7 @@ describe("reader place", () => {
     // Rebuilding the session around a new element key downloads and opens the
     // book a second time, and destroys the first while it is still opening.
     const opened = run(
-      epubReader,
+      { ...epubReader, ...account },
       OpenedEpub({ sourceId: epubReader.sourceId, title: "Dorian", place: null }),
     )[0];
     expect(opened.loading).toBe(false);
@@ -397,6 +417,7 @@ describe("reader place", () => {
     const [restored, commands] = run(
       opened,
       RestoredReaderPosition({
+        ...account,
         sourceId: epubReader.sourceId,
         position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
       }),
@@ -408,6 +429,7 @@ describe("reader place", () => {
     const [other, otherCommands] = run(
       restored,
       RestoredReaderPosition({
+        ...account,
         sourceId: "another-source",
         position: { kind: "epub", cfi: "epubcfi(/6/2)", percentage: 0.1 },
       }),
@@ -416,12 +438,32 @@ describe("reader place", () => {
     expect(commandNames(otherCommands)).toEqual([]);
   });
 
+  it("ignores another club or account's place for the same book", () => {
+    const current = { ...epubReader, ...account, positionStatus: "loading" as const };
+    for (const scope of [
+      { ...account, groupId: "other-club" },
+      { ...account, userId: "other-reader" },
+    ]) {
+      const [model, commands] = run(
+        current,
+        RestoredReaderPosition({
+          ...scope,
+          sourceId: current.sourceId,
+          position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
+        }),
+      );
+      expect(model).toBe(current);
+      expect(commands).toEqual([]);
+    }
+  });
+
   it("seeds a restored place into a reader that has not opened yet", () => {
     // The reader Mount is withheld while synchronized restoration is pending,
     // so its first acquisition receives the restored place directly.
     const [waiting, waitingCommands] = run(
-      epubReader,
+      { ...epubReader, ...account },
       RestoredReaderPosition({
+        ...account,
         sourceId: epubReader.sourceId,
         position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
       }),
