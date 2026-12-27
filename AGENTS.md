@@ -39,5 +39,5 @@ Bookclub: a collaborative book-reading app. One Cloudflare Worker + a Foldkit SP
   envelopes, settled-result matching, or `Effect.runPromise` below a platform entrypoint.
 - Keep one Effect `HttpRouter` for structured routes, NoteAgent gating, Agents SDK fallback, native
   CORS, and assets. Do not reintroduce Hono, raw structured-route dispatch, or route modules.
-- Raw handlers are limited to uploads, streaming/dynamic binary responses, Agent routing, and asset
+- Raw handlers are limited to streaming/dynamic binary responses, Agent routing, and asset
   fallback. Preserve their byte, status, header, WebSocket, and error-body regression coverage.
