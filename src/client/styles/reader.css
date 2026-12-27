@@ -1,5 +1,10 @@
 .reader {
   --reader-page-turn-hit-width: clamp(28px, 4vw, 56px);
+  --bookmark-red: #d94b4b;
+  --bookmark-blue: #3578d4;
+  --bookmark-orange: #dc7a24;
+  --bookmark-purple: #8557c6;
+  --bookmark-green: #3f8f5f;
 
   display: flex;
   flex-direction: column;
@@ -135,31 +140,6 @@
   height: 11px;
   flex: none;
   border-radius: 50%;
-  background: currentColor;
-}
-
-.reader {
-  --bookmark-red: #d94b4b;
-  --bookmark-blue: #3578d4;
-  --bookmark-orange: #dc7a24;
-  --bookmark-purple: #8557c6;
-  --bookmark-green: #3f8f5f;
-}
-
-.bookmark-color--red {
-  color: var(--bookmark-red);
-}
-.bookmark-color--blue {
-  color: var(--bookmark-blue);
-}
-.bookmark-color--orange {
-  color: var(--bookmark-orange);
-}
-.bookmark-color--purple {
-  color: var(--bookmark-purple);
-}
-.bookmark-color--green {
-  color: var(--bookmark-green);
 }
 
 .book-menu {

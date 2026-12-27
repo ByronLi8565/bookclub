@@ -197,6 +197,7 @@
   color: var(--color-background);
 }
 
+.group-images-list,
 .group-books-list {
   list-style: none;
   margin: 0;
@@ -209,6 +210,7 @@
   }
 }
 
+.group-image-row,
 .group-book-row {
   display: flex;
   align-items: center;
@@ -318,24 +320,6 @@
 .group-images-error {
   font-size: var(--font-xs);
   opacity: var(--muted-opacity);
-}
-
-.group-images-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: var(--line);
-
-  & li {
-    padding: 12px 0;
-    border-bottom: var(--line);
-  }
-}
-
-.group-image-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 
 .group-image-info {

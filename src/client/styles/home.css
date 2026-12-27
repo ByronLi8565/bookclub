@@ -231,14 +231,8 @@
   flex-direction: column;
 }
 
-.home-info-cards {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-
-  &.note-panel {
-    padding: 16px;
-  }
+.home-info-cards.note-panel {
+  padding: 16px;
 }
 
 .home-info-empty {

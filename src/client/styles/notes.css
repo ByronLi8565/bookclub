@@ -190,22 +190,11 @@
   color: var(--color-background);
 }
 
-.note-filter-entry {
-  position: relative;
-}
-
-.note-filter-entry input {
-  min-width: 110px;
-  padding: 4px 7px;
-  border: var(--line-thin);
-  font: inherit;
-  font-size: 0.75rem;
-}
-
 .note-filter-suggestions {
   position: absolute;
   z-index: 8;
   top: 100%;
+  right: 0;
   left: 0;
   display: flex;
   min-width: 190px;
@@ -218,6 +207,9 @@
 }
 
 .note-filter-suggestions button {
+  display: grid;
+  grid-template-columns: 60px 1fr auto;
+  gap: 6px;
   padding: 6px 8px;
   border: 0;
   border-bottom: var(--line-thin);
@@ -303,22 +295,18 @@
 }
 
 .note-filter-entry {
+  position: relative;
   flex: 1;
   min-width: 90px;
 }
 
 .note-filter-entry input {
+  min-width: 110px;
+  padding: 4px 7px;
+  border: var(--line-thin);
+  font: inherit;
+  font-size: 0.75rem;
   width: 100%;
-}
-
-.note-filter-suggestions {
-  right: 0;
-}
-
-.note-filter-suggestions button {
-  display: grid;
-  grid-template-columns: 60px 1fr auto;
-  gap: 6px;
 }
 
 .note-filter-suggestions button > span {
@@ -590,11 +578,13 @@
   }
 }
 
+.note-editor-input .bc-highlight,
 .note-mark {
   display: inline-block;
   padding: 0 4px;
   background: var(--color-highlight);
   color: var(--color-text);
+  mix-blend-mode: normal;
   font-weight: 700;
 }
 
@@ -672,14 +662,6 @@
 
   & .bc-italic {
     font-style: italic;
-  }
-
-  & .bc-highlight {
-    display: inline-block;
-    padding: 0 4px;
-    background: var(--color-highlight);
-    color: var(--color-text);
-    font-weight: 700;
   }
 
   & .bc-quote {
