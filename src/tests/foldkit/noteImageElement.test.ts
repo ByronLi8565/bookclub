@@ -95,6 +95,21 @@ describe("note image widget", () => {
     expect(resizes.at(-1)).toEqual({ imageId: "image-1", width: MAX_NOTE_IMAGE_WIDTH - 5 });
   });
 
+  it("loads a posted image once however often the widget is redrawn", () => {
+    const widget = mount();
+    const picture = widget.querySelector("img")!;
+    const observer = new MutationObserver(() => {});
+    observer.observe(picture, { attributeFilter: ["src"] });
+
+    widget.width = 40;
+    widget.width = 60;
+    expect(observer.takeRecords()).toHaveLength(0);
+
+    widget.src = "/groups/club/images/image-2";
+    expect(observer.takeRecords()).toHaveLength(1);
+    expect(picture.getAttribute("src")).toBe("/groups/club/images/image-2");
+  });
+
   it("asks to be removed", () => {
     const widget = mount();
     const removals = emitted(widget, NOTE_IMAGE_REMOVED);
