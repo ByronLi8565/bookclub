@@ -19,9 +19,7 @@ import {
   type NoteOp,
 } from "../../../shared/types/notes.ts";
 import { apiOrigin, isNative, loadSessionToken } from "../../logic/net/api.ts";
-import { NoteStore, type NotePersistence, type NoteView } from "../../logic/notes/noteStore.ts";
-
-export type NoteSyncStatus = "syncing" | "online" | "offline";
+import { NoteStore, type NotePersistence } from "../../logic/notes/noteStore.ts";
 
 const SessionMode = Schema.Literals(["web", "native"]);
 export type SessionMode = typeof SessionMode.Type;
@@ -48,22 +46,12 @@ const OnlinePeerSchema = Schema.Struct({
   avatarImageId: Schema.optionalKey(Schema.String),
 });
 
-export const ConnectedNoteAgent = m("ConnectedNoteAgent", {
-  groupId: Schema.String,
-  agentName: Schema.String,
-});
+export const ConnectedNoteAgent = m("ConnectedNoteAgent", { groupId: Schema.String });
 export const FailedNoteAgentConnection = m("FailedNoteAgentConnection", {
   groupId: Schema.String,
   reason: Schema.String,
 });
 export const ReleasedNoteAgent = m("ReleasedNoteAgent");
-export const StampedNoteAgentIdentity = m("StampedNoteAgentIdentity", {
-  agentName: Schema.String,
-  agentClass: Schema.String,
-});
-export const ChangedNoteAgentStatus = m("ChangedNoteAgentStatus", {
-  status: Schema.Literals(["syncing", "online", "offline"]),
-});
 export const ChangedNoteAgentPresence = m("ChangedNoteAgentPresence", {
   peers: Schema.Array(OnlinePeerSchema),
 });
@@ -80,10 +68,8 @@ export const ChangedNotes = m("ChangedNotes", {
   notes: DecodedNotes,
   pendingNoteIds: Schema.Array(Schema.String),
   failedNoteIds: Schema.Array(Schema.String),
-  pendingCount: Schema.Number,
 });
 export const RejectedNoteOperations = m("RejectedNoteOperations", { count: Schema.Number });
-export const FailedNoteFlush = m("FailedNoteFlush", { reason: Schema.String });
 export const QueuedNoteOperation = m("QueuedNoteOperation", { noteId: Schema.String });
 export const DroppedNoteOperation = m("DroppedNoteOperation", {
   noteId: Schema.String,
@@ -94,45 +80,11 @@ export type NoteAgentMessage =
   | typeof ConnectedNoteAgent.Type
   | typeof FailedNoteAgentConnection.Type
   | typeof ReleasedNoteAgent.Type
-  | typeof StampedNoteAgentIdentity.Type
-  | typeof ChangedNoteAgentStatus.Type
   | typeof ChangedNoteAgentPresence.Type
   | typeof ChangedNotes.Type
   | typeof RejectedNoteOperations.Type
-  | typeof FailedNoteFlush.Type
   | typeof QueuedNoteOperation.Type
   | typeof DroppedNoteOperation.Type;
-
-export type NoteAgentEvent =
-  | { readonly kind: "identity"; readonly agentName: string; readonly agentClass: string }
-  | { readonly kind: "status"; readonly status: NoteSyncStatus }
-  | { readonly kind: "presence"; readonly peers: OnlinePeer[] }
-  | { readonly kind: "notes"; readonly view: NoteView }
-  | { readonly kind: "rejected"; readonly count: number }
-  | { readonly kind: "flushFailed"; readonly reason: string };
-
-export const noteAgentEventToMessage = (event: NoteAgentEvent): NoteAgentMessage => {
-  switch (event.kind) {
-    case "identity":
-      return StampedNoteAgentIdentity({ agentName: event.agentName, agentClass: event.agentClass });
-    case "status":
-      return ChangedNoteAgentStatus({ status: event.status });
-    case "presence":
-      return ChangedNoteAgentPresence({ peers: event.peers });
-    case "notes":
-      return ChangedNotes({
-        ready: event.view.ready,
-        notes: event.view.notes,
-        pendingNoteIds: [...event.view.pendingNoteIds],
-        failedNoteIds: [...event.view.failedNoteIds],
-        pendingCount: event.view.pendingCount,
-      });
-    case "rejected":
-      return RejectedNoteOperations({ count: event.count });
-    case "flushFailed":
-      return FailedNoteFlush({ reason: event.reason });
-  }
-};
 
 // Decoded once here, at the socket: everything past it trusts the shape.
 const decodeNoteChanges = Schema.decodeUnknownSync(NoteChanges);
@@ -145,8 +97,6 @@ export type SocketState = "connecting" | "open" | "closed";
  * partysocket surface from leaking into the Foldkit application.
  */
 export interface NoteAgentSocket {
-  readonly identified: boolean;
-  readonly ready: Promise<void>;
   readonly state: () => SocketState;
   readonly applyOperations: (ops: NoteOp[]) => Promise<ApplyOpsResult>;
   /** What changed since `cursor`, or everything when the cursor is null or stale. */
@@ -159,7 +109,6 @@ export interface NoteAgentConnectOptions {
   readonly sessionMode: SessionMode;
   readonly onChanges: (changes: NoteChanges) => void;
   readonly onPresence: (peers: OnlinePeer[]) => void;
-  readonly onIdentity: (agentName: string, agentClass: string) => void;
   readonly onSocketState: () => void;
 }
 
@@ -170,7 +119,6 @@ export const connectNoteAgent: NoteAgentConnect = ({
   sessionMode,
   onChanges,
   onPresence,
-  onIdentity,
   onSocketState,
 }) => {
   const native = sessionMode === "native";
@@ -181,7 +129,6 @@ export const connectNoteAgent: NoteAgentConnect = ({
     // null tokens are dropped by partysocket's query serializer, so an
     // unauthenticated socket simply omits the param (and the gate 401s).
     query: native ? async () => ({ token: await loadSessionToken() }) : undefined,
-    onIdentity,
   });
   client.addEventListener("message", (event) => {
     // SAFETY: the Agent websocket protocol sends JSON text messages with this envelope.
@@ -197,12 +144,6 @@ export const connectNoteAgent: NoteAgentConnect = ({
   client.addEventListener("close", onSocketState);
   client.addEventListener("error", onSocketState);
   return {
-    get identified() {
-      return client.identified;
-    },
-    get ready() {
-      return client.ready;
-    },
     state: () =>
       client.readyState === client.OPEN
         ? "open"
@@ -225,13 +166,10 @@ export const connectNoteAgent: NoteAgentConnect = ({
 
 export interface NoteAgentConnection {
   readonly groupId: string;
-  readonly agentName: string;
   readonly socket: NoteAgentSocket;
   readonly store: NoteStore;
-  readonly events: Queue.Dequeue<NoteAgentEvent>;
-  readonly status: () => NoteSyncStatus;
+  readonly events: Queue.Dequeue<NoteAgentMessage>;
   readonly enqueue: (op: NoteOp) => Effect.Effect<void>;
-  readonly requestFlush: Effect.Effect<void>;
 }
 
 export const NoteAgentResource = ManagedResource.tag<NoteAgentConnection>()("NoteAgent");
@@ -257,11 +195,8 @@ const defaultRetrySchedule = Schedule.exponential("300 millis").pipe(
 // oldest rather than block a socket callback.
 const EVENT_BUFFER = 128;
 
-export interface NoteAgentResourceConfig<Model> {
+export interface NoteAgentResourceConfig<Model> extends NoteAgentAcquireOptions {
   readonly modelToRequirements: (model: Model) => Option.Option<NoteAgentRequirements>;
-  readonly connect?: NoteAgentConnect;
-  readonly retrySchedule?: typeof defaultRetrySchedule;
-  readonly persistence?: NotePersistence;
 }
 
 export interface NoteAgentAcquireOptions {
@@ -279,9 +214,9 @@ export const acquireNoteAgent = (
     const connect = options.connect ?? connectNoteAgent;
     const retrySchedule = options.retrySchedule ?? defaultRetrySchedule;
 
-    const events = yield* Queue.sliding<NoteAgentEvent>(EVENT_BUFFER);
+    const events = yield* Queue.sliding<NoteAgentMessage>(EVENT_BUFFER);
     yield* Effect.addFinalizer(() => Queue.shutdown(events).pipe(Effect.asVoid));
-    const publish = (event: NoteAgentEvent): void => {
+    const publish = (event: NoteAgentMessage): void => {
       Queue.offerUnsafe(events, event);
     };
 
@@ -303,31 +238,23 @@ export const acquireNoteAgent = (
       Queue.offerUnsafe(syncSignals, undefined);
     };
 
-    const store =
-      options.persistence === undefined
-        ? new NoteStore(groupId, author, isOwner)
-        : new NoteStore(groupId, author, isOwner, options.persistence);
-    let identity = { agentName: groupId, agentClass: "note-agent" };
-    let socket: NoteAgentSocket | null = null;
+    const store = new NoteStore(groupId, author, isOwner, options.persistence);
 
     const ingest = (changes: NoteChanges) =>
       store
         .ingestChanges(changes)
         .pipe(Effect.tap((outcome) => Effect.sync(() => outcome === "gap" && requestSyncUnsafe())));
 
-    const status = (): NoteSyncStatus => {
-      const state = socket?.state() ?? "connecting";
-      if (state === "open") {
-        if (!socket?.identified) return "syncing";
-        return store.hasPending() ? "syncing" : "online";
-      }
-      return state === "connecting" ? "syncing" : "offline";
-    };
-    const publishStatus = (): void => publish({ kind: "status", status: status() });
-
     const unsubscribe = store.subscribe(() => {
-      publish({ kind: "notes", view: store.getView() });
-      publishStatus();
+      const view = store.getView();
+      publish(
+        ChangedNotes({
+          ready: view.ready,
+          notes: view.notes,
+          pendingNoteIds: [...view.pendingNoteIds],
+          failedNoteIds: [...view.failedNoteIds],
+        }),
+      );
     });
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 
@@ -339,14 +266,8 @@ export const acquireNoteAgent = (
           onChanges: (changes) => {
             Effect.runFork(ingest(changes));
           },
-          onPresence: (peers) => publish({ kind: "presence", peers }),
-          onIdentity: (agentName, agentClass) => {
-            identity = { agentName, agentClass };
-            publish({ kind: "identity", agentName, agentClass });
-            publishStatus();
-          },
+          onPresence: (peers) => publish(ChangedNoteAgentPresence({ peers })),
           onSocketState: () => {
-            publishStatus();
             // A reconnect re-triggers the flush the previous socket parked, and
             // catches up on whatever changed while it was away.
             requestFlushUnsafe();
@@ -355,10 +276,9 @@ export const acquireNoteAgent = (
         }),
       catch: (cause) => new NoteAgentConnectionError({ groupId, cause }),
     });
-    socket = live;
 
-    // Registered before the handshake is awaited: a handshake that never
-    // resolves must still release the socket when the scope closes.
+    // A handshake that never resolves must still release the socket when the
+    // scope closes.
     yield* Effect.addFinalizer(() => Effect.sync(() => live.close()));
 
     const flush = Effect.gen(function* () {
@@ -371,14 +291,12 @@ export const acquireNoteAgent = (
       }).pipe(Effect.retry(retrySchedule));
       yield* store.settle(result);
       if (result.rejectedOps.length > 0) {
-        publish({ kind: "rejected", count: result.rejectedOps.length });
+        publish(RejectedNoteOperations({ count: result.rejectedOps.length }));
       }
       if (store.hasPending()) yield* requestFlush;
     }).pipe(
       // Pending operations remain persisted and reconnect will retry them.
-      Effect.catch((error) =>
-        Effect.sync(() => publish({ kind: "flushFailed", reason: String(error) })),
-      ),
+      Effect.ignore,
     );
 
     yield* Effect.forkScoped(Stream.fromQueue(flushSignals).pipe(Stream.runForEach(() => flush)));
@@ -395,44 +313,16 @@ export const acquireNoteAgent = (
     yield* Effect.forkScoped(Stream.fromQueue(syncSignals).pipe(Stream.runForEach(() => sync)));
     requestSyncUnsafe();
 
-    /**
-     * Acquisition ends at the notes this device already holds, not at the
-     * handshake. A reader with no connection has their notes on disk, and
-     * waiting for a socket that will never open left them looking at a loading
-     * pane instead — the one thing the offline banner promises they can do.
-     *
-     * The handshake is still awaited, on a fiber of its own: it is what carries
-     * the socket's own rejection, and dropping it on the floor would surface as
-     * an unhandled rejection. Either way the status is republished, because
-     * "connecting" and "offline" read differently to a reader.
-     */
-    yield* Effect.forkScoped(
-      Effect.tryPromise({
-        try: () => live.ready,
-        catch: (cause) => new NoteAgentConnectionError({ groupId, cause }),
-      }).pipe(
-        Effect.catch(() => Effect.void),
-        Effect.andThen(Effect.sync(publishStatus)),
-      ),
-    );
-
-    // Status only, on both paths. A socket coming up already asks for a flush
-    // through `onSocketState`, and ops restored from disk asked above; asking
-    // again here would send every parked operation a second time, and retry
-    // each failure twice over.
-    publishStatus();
-
+    // Acquisition ends at the notes this device already holds, not at the
+    // handshake. A reader with no connection has their notes on disk, and
+    // waiting for a socket that will never open left them looking at a loading
+    // pane instead — the one thing the offline banner promises they can do.
     return {
       groupId,
-      get agentName() {
-        return identity.agentName;
-      },
       socket: live,
       store,
       events,
-      status,
       enqueue: (op: NoteOp) => store.enqueue(op).pipe(Effect.andThen(requestFlush)),
-      requestFlush,
     } satisfies NoteAgentConnection;
   });
 
@@ -441,17 +331,11 @@ export const makeNoteAgentResources = <Model>(config: NoteAgentResourceConfig<Mo
     noteAgent: entry(Schema.Option(NoteAgentRequirements), {
       resource: NoteAgentResource,
       modelToMaybeRequirements: config.modelToRequirements,
-      acquire: (requirements) =>
-        acquireNoteAgent(requirements, {
-          connect: config.connect,
-          retrySchedule: config.retrySchedule,
-          persistence: config.persistence,
-        }),
+      acquire: (requirements) => acquireNoteAgent(requirements, config),
       // Teardown is registered inside `acquire` as scope finalizers so that an
       // unfinished acquisition releases exactly like a finished one.
       release: () => Effect.void,
-      onAcquired: (connection) =>
-        ConnectedNoteAgent({ groupId: connection.groupId, agentName: connection.agentName }),
+      onAcquired: ({ groupId }) => ConnectedNoteAgent({ groupId }),
       onAcquireError: (error) =>
         FailedNoteAgentConnection({
           groupId: error instanceof NoteAgentConnectionError ? error.groupId : "",
@@ -469,7 +353,7 @@ export const makeNoteAgentResources = <Model>(config: NoteAgentResourceConfig<Mo
  * arrives, because a stream started before acquisition finishes has nothing to
  * read, and it must change with the resource key, because a group switch hands
  * out a new event queue. Events published before the stream starts stay
- * buffered, so no presence or status update is lost to the gap.
+ * buffered, so no presence update is lost to the gap.
  */
 export const makeNoteAgentSubscriptions = <Model>(
   modelToConnectionKey: (model: Model) => string | null,
@@ -487,7 +371,6 @@ export const makeNoteAgentSubscriptions = <Model>(
                 NoteAgentResource.get.pipe(
                   Effect.map((connection) =>
                     Stream.fromQueue(connection.events).pipe(
-                      Stream.map(noteAgentEventToMessage),
                       // Leaving a club shuts this queue down from the resource's
                       // finalizer, which reaches the reader here as an
                       // interruption before the Model has dropped the connection

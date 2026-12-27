@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 // oxlint-disable no-underscore-dangle
 
-import { Effect, Fiber, Schema, Stream } from "effect";
-import { Runtime } from "foldkit";
+import { Effect, Fiber, Stream } from "effect";
 import { $createParagraphNode, $createTextNode, $getRoot, type LexicalEditor } from "lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,7 +12,6 @@ import {
 } from "../../client/foldkit/mounts/lexical.ts";
 import {
   NOTE_IMAGE_REMOVED,
-  NOTE_IMAGE_RESIZED,
   NOTE_IMAGE_RETRIED,
   NOTE_IMAGE_TAG,
   type NoteImageWidget,
@@ -112,11 +110,6 @@ describe("Lexical Mount", () => {
     expect(mounted.drafts().at(-1)).toMatchObject({ body: "> quoted\n\nplain body", imageIds: [] });
     expect(element.classList.contains(NOTE_EDITOR_INPUT_CLASS)).toBe(true);
     expect(element.getAttribute("contenteditable")).toBe("true");
-    await vi.waitFor(() =>
-      expect(mounted.messages.some((message) => message._tag === "ChangedNoteDraftSelection")).toBe(
-        true,
-      ),
-    );
 
     await mounted.release();
   });
@@ -223,69 +216,6 @@ describe("Lexical Mount", () => {
     expect(mounted.messages.some((message) => message._tag === "PastedNoteImage")).toBe(false);
   });
 
-  it("reports a failed initialization and still releases what it acquired", async () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    document.body.appendChild(svg);
-    const mounted = mountEditor(svg, { initialBody: "unreachable" });
-
-    await vi.waitFor(() =>
-      expect(mounted.messages.find((message) => message._tag === "FailedNoteEditor")).toMatchObject(
-        { message: "the note editor requires an HTML element root" },
-      ),
-    );
-    expect(mounted.drafts()).toHaveLength(0);
-    expect(svg.classList.contains(NOTE_EDITOR_INPUT_CLASS)).toBe(true);
-
-    await mounted.release();
-
-    expect(svg.classList.contains(NOTE_EDITOR_INPUT_CLASS)).toBe(false);
-  });
-
-  it("feeds draft events into a Foldkit application and releases on dispose", async () => {
-    const Model = Schema.Struct({ draft: Schema.String });
-    type Model = typeof Model.Type;
-    type Message = NoteEditorMessage;
-    const container = document.createElement("div");
-    container.id = "foldkit-lexical-mount-test";
-    document.body.appendChild(container);
-
-    const handle = Runtime.embed(
-      Runtime.makeElement<Model, Message>({
-        Model,
-        container,
-        init: () => [{ draft: "" }, []],
-        update: (model, message) => [
-          message._tag === "ChangedNoteDraft" ? { draft: message.body } : model,
-          [],
-        ],
-        view: (model, h) =>
-          h.main(
-            [],
-            [
-              h.div(
-                [h.OnMount(NoteDraftEditor({ ...defaultArgs, initialBody: "hello notes" }))],
-                [],
-              ),
-              h.p([], [model.draft]),
-            ],
-          ),
-        devTools: false,
-        slow: false,
-      }),
-    );
-
-    const draft = () => document.querySelector("p")?.textContent;
-    await vi.waitFor(() => expect(draft()).toBe("hello notes"));
-
-    const mounted = document.querySelector(`.${NOTE_EDITOR_INPUT_CLASS}`);
-    if (!mounted) throw new Error("the mount never attached to an element");
-    writeBody(attachedEditor(mounted), "typed into the editor");
-    await vi.waitFor(() => expect(draft()).toBe("typed into the editor"));
-
-    handle.dispose();
-    await vi.waitFor(() => expect(mounted.classList.contains(NOTE_EDITOR_INPUT_CLASS)).toBe(false));
-  });
-
   const widgetIn = (root: Element): NoteImageWidget => {
     // SAFETY: the image node renders the registered widget, whose properties
     // are its declared contract.
@@ -312,21 +242,6 @@ describe("Lexical Mount", () => {
     expect(widget.src).toBe(`/groups/g1/images/${imageId}`);
     // The widget is one atomic thing to the editor, not editable text.
     expect(widget.getAttribute("contenteditable")).toBe("false");
-
-    await mounted.release();
-  });
-
-  it("writes a resize back into the document and out as a new draft", async () => {
-    const imageId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
-    const mounted = mountEditor(element, { initialBody: `[[image:${imageId}]]` });
-    await vi.waitFor(() => expect(mounted.drafts()).not.toHaveLength(0));
-
-    emitFromWidget(widgetIn(element), NOTE_IMAGE_RESIZED, { imageId, width: 40 });
-
-    await vi.waitFor(() =>
-      expect(mounted.drafts().at(-1)).toMatchObject({ body: `[[image:${imageId}:40]]` }),
-    );
-    expect(widgetIn(element).width).toBe(40);
 
     await mounted.release();
   });

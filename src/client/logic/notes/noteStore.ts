@@ -17,7 +17,6 @@ export interface NoteView {
   notes: Note[];
   pendingNoteIds: ReadonlySet<string>;
   failedNoteIds: ReadonlySet<string>;
-  pendingCount: number;
 }
 
 interface Internal {
@@ -72,8 +71,6 @@ export class NoteStore {
 
   getView = (): NoteView => this.view;
 
-  isHydrated = (): boolean => this.state.hydrated;
-
   pending = (): NoteOp[] => this.state.pendingOps;
 
   hasPending = (): boolean => this.state.pendingOps.length > 0;
@@ -122,17 +119,15 @@ export class NoteStore {
       const outcome = applyNoteChanges(this.state.snapshot, this.state.cursor, changes);
       if (outcome.kind !== "applied") return outcome.kind;
       const pendingBefore = this.state.pendingOps.length;
-      yield* Effect.sync(() => {
-        const applied = new Set(changes.appliedOpIds);
-        this.state = {
-          ...this.state,
-          hydrated: true,
-          snapshot: outcome.state,
-          cursor: outcome.cursor,
-          pendingOps: this.state.pendingOps.filter((op) => !applied.has(op.opId)),
-        };
-        this.recompute();
-      });
+      const applied = new Set(changes.appliedOpIds);
+      this.state = {
+        ...this.state,
+        hydrated: true,
+        snapshot: outcome.state,
+        cursor: outcome.cursor,
+        pendingOps: this.state.pendingOps.filter((op) => !applied.has(op.opId)),
+      };
+      this.recompute();
       if (this.state.pendingOps.length === pendingBefore) this.persistSoon();
       else yield* this.persist();
       return outcome.kind;
@@ -140,29 +135,25 @@ export class NoteStore {
   );
 
   enqueue = Effect.fn("NoteStore.enqueue")({ self: this }, function* (this: NoteStore, op: NoteOp) {
-    yield* Effect.sync(() => {
-      this.state = { ...this.state, pendingOps: [...this.state.pendingOps, op] };
-      this.recompute();
-    });
+    this.state = { ...this.state, pendingOps: [...this.state.pendingOps, op] };
+    this.recompute();
     yield* this.persist();
   });
 
   settle = Effect.fn("NoteStore.settle")(
     { self: this },
     function* (this: NoteStore, result: ApplyOpsResult) {
-      yield* Effect.sync(() => {
-        const applied = new Set(result.appliedOpIds);
-        const rejected = new Set(result.rejectedOps.map((rejection) => rejection.opId));
-        const failed = this.state.pendingOps.filter((op) => rejected.has(op.opId));
-        this.state = {
-          ...this.state,
-          pendingOps: this.state.pendingOps.filter(
-            (op) => !applied.has(op.opId) && !rejected.has(op.opId),
-          ),
-          failedOps: [...this.state.failedOps, ...failed],
-        };
-        this.recompute();
-      });
+      const applied = new Set(result.appliedOpIds);
+      const rejected = new Set(result.rejectedOps.map((rejection) => rejection.opId));
+      const failed = this.state.pendingOps.filter((op) => rejected.has(op.opId));
+      this.state = {
+        ...this.state,
+        pendingOps: this.state.pendingOps.filter(
+          (op) => !applied.has(op.opId) && !rejected.has(op.opId),
+        ),
+        failedOps: [...this.state.failedOps, ...failed],
+      };
+      this.recompute();
       yield* this.persist();
     },
   );
@@ -204,18 +195,11 @@ export class NoteStore {
       notes: state.notes,
       pendingNoteIds: new Set(pendingOps.map((op) => op.noteId)),
       failedNoteIds: new Set(failedOps.map((op) => op.noteId)),
-      pendingCount: pendingOps.length,
     };
     for (const listener of this.listeners) listener();
   }
 }
 
 function emptyView(): NoteView {
-  return {
-    ready: false,
-    notes: [],
-    pendingNoteIds: new Set(),
-    failedNoteIds: new Set(),
-    pendingCount: 0,
-  };
+  return { ready: false, notes: [], pendingNoteIds: new Set(), failedNoteIds: new Set() };
 }

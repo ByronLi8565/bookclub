@@ -42,7 +42,6 @@ import {
 } from "./notesFilters.ts";
 import {
   ChangedNoteDraft,
-  ChangedNoteDraftSelection,
   ExtractedNoteDraftTags,
   FailedNoteEditor,
   NoteDraftEditor,
@@ -53,16 +52,13 @@ import {
 } from "./mounts/lexical.ts";
 import {
   ChangedNoteAgentPresence,
-  ChangedNoteAgentStatus,
   ChangedNotes,
   ConnectedNoteAgent,
   DroppedNoteOperation,
   FailedNoteAgentConnection,
-  FailedNoteFlush,
   QueuedNoteOperation,
   RejectedNoteOperations,
   ReleasedNoteAgent,
-  StampedNoteAgentIdentity,
   enqueueNoteOperation,
 } from "./resources/noteAgent.ts";
 
@@ -177,16 +173,12 @@ export const NotesMessage = Schema.Union([
   ConnectedNoteAgent,
   FailedNoteAgentConnection,
   ReleasedNoteAgent,
-  StampedNoteAgentIdentity,
-  ChangedNoteAgentStatus,
   ChangedNoteAgentPresence,
   ChangedNotes,
   RejectedNoteOperations,
-  FailedNoteFlush,
   QueuedNoteOperation,
   DroppedNoteOperation,
   ChangedNoteDraft,
-  ChangedNoteDraftSelection,
   ExtractedNoteDraftTags,
   FailedNoteEditor,
   PastedNoteImage,
@@ -588,14 +580,10 @@ export const updateNotes = (
       return [{ ...model, connectionKey: message.groupId }, []];
     // The panel shows each note's own sync state, and the host raises a toast
     // for a rejection; nothing here keeps a connection-wide status line.
-    case "ChangedNoteAgentStatus":
-    case "FailedNoteFlush":
     case "DroppedNoteOperation":
     case "RejectedNoteOperations":
-    case "ChangedNoteDraftSelection":
     case "FailedNoteEditor":
     case "QueuedNoteOperation":
-    case "StampedNoteAgentIdentity":
       return [model, []];
   }
 };

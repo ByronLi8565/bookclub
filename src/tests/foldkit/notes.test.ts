@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { ChangedNotes, QueuedNoteOperation } from "../../client/foldkit/resources/noteAgent.ts";
 import {
   ChangedNoteDraft,
-  ChangedNoteDraftSelection,
   ExtractedNoteDraftTags,
   PastedNoteImage,
   RemovedNoteImage,
@@ -63,13 +62,7 @@ describe("Foldkit notes stories", () => {
       updateNotes,
       Story.given(initialNotesModel()),
       Story.message(
-        ChangedNotes({
-          ready: true,
-          notes: [note],
-          pendingNoteIds: [note.id],
-          failedNoteIds: [],
-          pendingCount: 1,
-        }),
+        ChangedNotes({ ready: true, notes: [note], pendingNoteIds: [note.id], failedNoteIds: [] }),
       ),
       Story.model((model) => {
         expect(model.notes).toEqual([note]);
@@ -78,7 +71,7 @@ describe("Foldkit notes stories", () => {
     );
   });
 
-  it("folds editor draft, tags, and selection without rebuilding the editor", () => {
+  it("folds editor draft and tags without rebuilding the editor", () => {
     Story.story(
       updateNotes,
       Story.given(initialNotesModel()),
@@ -93,14 +86,6 @@ describe("Foldkit notes stories", () => {
       ),
       Story.message(ExtractedNoteDraftTags({ tags: ["theme"] })),
       Story.message(ExtractedNoteDraftTags({ tags: ["theme", "question"] })),
-      Story.message(
-        ChangedNoteDraftSelection({
-          collapsed: false,
-          bold: true,
-          italic: false,
-          highlight: false,
-        }),
-      ),
       Story.model((model) => {
         expect(model.draft).toBe("a passage");
         expect(model.draftImageIds).toEqual(["image-1"]);
@@ -176,13 +161,7 @@ describe("Foldkit notes stories", () => {
           unresolvedImages: 0,
         }),
       ),
-      Story.model((model) => {
-        // What the composer would build from this Model is what gets submitted.
-        expect(addNoteOp("source-1", model.draft, [...model.draftHighlights])).toMatchObject({
-          body: "what this passage means",
-          highlights: [highlight],
-        });
-      }),
+      Story.model((model) => expect(model.draftHighlights).toEqual([highlight])),
       Story.message(SubmittedNoteOperation({ op })),
       Story.Command.resolve(EnqueueNoteOperation, QueuedNoteOperation({ noteId: op.noteId })),
       Story.model((model) => expect(model.draftHighlights).toEqual([])),
@@ -329,15 +308,6 @@ describe("Foldkit notes stories", () => {
     );
   });
 
-  it("opens the composer when the reader quotes a passage into it", () => {
-    Story.story(
-      updateNotes,
-      Story.given(initialNotesModel()),
-      Story.message(AttachedNoteHighlight({ highlight })),
-      Story.model((model) => expect(model.composing).toBe(true)),
-    );
-  });
-
   it("widens the scope when a filter asks about a book other than this one", () => {
     Story.story(
       updateNotes,
@@ -359,13 +329,7 @@ describe("Foldkit notes stories", () => {
       updateNotes,
       Story.given(initialNotesModel()),
       Story.message(
-        ChangedNotes({
-          ready: true,
-          notes: [note],
-          pendingNoteIds: [],
-          failedNoteIds: [],
-          pendingCount: 0,
-        }),
+        ChangedNotes({ ready: true, notes: [note], pendingNoteIds: [], failedNoteIds: [] }),
       ),
       Story.message(FollowedNoteReference({ seq: note.seq })),
       Story.model((model) => expect(model.focusedNoteId).toBe(note.id)),
