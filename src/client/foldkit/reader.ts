@@ -1929,7 +1929,14 @@ export const makeReaderSlice = ({
       ],
     );
     const colorDot = (color: BookmarkColorType) =>
-      h.span([h.Class(`bookmark-color bookmark-color--${color}`), h.AriaHidden(true)], []);
+      h.span(
+        [
+          h.Class("bookmark-color"),
+          h.Style({ background: `var(--bookmark-${color})` }),
+          h.AriaHidden(true),
+        ],
+        [],
+      );
     const bookmarkControls = h.div(
       [h.Class("reader-bookmarks")],
       [

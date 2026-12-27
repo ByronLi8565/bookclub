@@ -56,7 +56,6 @@
   touch-action: none;
 
   &:hover {
-    border-left-color: var(--color-border);
     box-shadow: 0 0 0 2px var(--color-border);
   }
 }
@@ -77,9 +76,6 @@
 }
 
 .pager-track {
-  flex: 1;
-  min-height: 0;
-  display: flex;
   transition: transform 0.25s ease;
 }
 
@@ -113,8 +109,6 @@
   }
 
   & .pager-add-note {
-    background: var(--color-background);
-    color: var(--color-text);
     font-weight: 700;
   }
 
@@ -150,20 +144,6 @@
   &:nth-child(3) {
     animation-delay: 0.4s;
   }
-}
-
-.loading-progress {
-  display: block;
-  width: min(180px, 100%);
-  height: 8px;
-  border: var(--line);
-  background: var(--color-background);
-}
-
-.loading-progress-fill {
-  display: block;
-  height: 100%;
-  background: var(--color-text);
 }
 
 .loading--home-clubs {
@@ -426,7 +406,6 @@
 }
 
 .upload-info-edit {
-  box-sizing: border-box;
   width: min(260px, 100%);
   font: inherit;
   line-height: inherit;
@@ -457,13 +436,31 @@
 }
 
 .upload-submit {
-  border: var(--line);
   padding: 8px 20px;
   box-shadow: var(--shadow-sm);
 
   &:disabled {
     opacity: var(--muted-opacity);
     box-shadow: none;
+  }
+}
+
+.note-avatar,
+.invite-avatar,
+.settings-user-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: var(--line);
+  background: var(--color-text);
+  color: var(--color-background);
+  font-weight: 700;
+
+  & img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
   }
 }
 

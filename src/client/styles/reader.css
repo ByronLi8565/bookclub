@@ -1,5 +1,10 @@
 .reader {
   --reader-page-turn-hit-width: clamp(28px, 4vw, 56px);
+  --bookmark-red: #d94b4b;
+  --bookmark-blue: #3578d4;
+  --bookmark-orange: #dc7a24;
+  --bookmark-purple: #8557c6;
+  --bookmark-green: #3f8f5f;
 
   display: flex;
   flex-direction: column;
@@ -21,7 +26,6 @@
 .reader-bar {
   min-height: calc(var(--control-min) + 16px + 3px);
   max-height: 112px;
-  opacity: 1;
   transition:
     min-height var(--chrome-collapse-duration) var(--chrome-ease),
     max-height var(--chrome-collapse-duration) var(--chrome-ease),
@@ -71,7 +75,6 @@
 }
 
 .reader-bookmark-button {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -137,31 +140,6 @@
   height: 11px;
   flex: none;
   border-radius: 50%;
-  background: currentColor;
-}
-
-.reader {
-  --bookmark-red: #d94b4b;
-  --bookmark-blue: #3578d4;
-  --bookmark-orange: #dc7a24;
-  --bookmark-purple: #8557c6;
-  --bookmark-green: #3f8f5f;
-}
-
-.bookmark-color--red {
-  color: var(--bookmark-red);
-}
-.bookmark-color--blue {
-  color: var(--bookmark-blue);
-}
-.bookmark-color--orange {
-  color: var(--bookmark-orange);
-}
-.bookmark-color--purple {
-  color: var(--bookmark-purple);
-}
-.bookmark-color--green {
-  color: var(--bookmark-green);
 }
 
 .book-menu {
@@ -196,7 +174,6 @@
 
 .book-menu-arrow {
   flex: none;
-  font: inherit;
   line-height: 1;
   padding: 2px 4px;
   border: none;
@@ -234,12 +211,10 @@
   display: block;
   width: 100%;
   text-align: left;
-  font: inherit;
   padding: 6px 8px;
   border: none;
   background: none;
   color: inherit;
-  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -581,7 +556,5 @@
   font-size: var(--font-xs);
   min-height: var(--control-min);
   padding: 0 16px;
-  background: var(--color-background);
-  border: var(--line);
   touch-action: manipulation;
 }
