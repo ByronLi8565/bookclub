@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PDFPageProxy } from "pdfjs-dist";
 import { JSDOM } from "jsdom";
-import { captureHighlight, epubAnchor, pdfAnchor } from "../client/logic/notes/highlights.ts";
+import { quoteForRange } from "../client/logic/notes/highlights.ts";
 import { pageGeometry, pageText } from "../client/logic/sources/pdf.ts";
 
 function textPage(
@@ -60,9 +60,9 @@ describe("PDF text extraction", () => {
     range.setStart(first, 0);
     range.setEnd(second, "the chief element".length);
 
-    const highlight = captureHighlight("book", pdfAnchor(1, []), range);
+    const quote = quoteForRange(range, "pdf-text");
 
-    expect(highlight.quote.exact).toBe("What is the chief element");
+    expect(quote.exact).toBe("What is the chief element");
   });
 
   it("preserves ordinary same-node selections", () => {
@@ -72,9 +72,9 @@ describe("PDF text extraction", () => {
     range.setStart(text, 5);
     range.setEnd(text, 17);
 
-    const highlight = captureHighlight("book", pdfAnchor(1, []), range);
+    const quote = quoteForRange(range, "pdf-text");
 
-    expect(highlight.quote.exact).toBe("is the chief");
+    expect(quote.exact).toBe("is the chief");
   });
 
   it("positions page geometry relative to a non-zero PDF page origin", async () => {
@@ -95,8 +95,8 @@ describe("PDF text extraction", () => {
     range.setStart(first, 0);
     range.setEnd(second, "the chief element".length);
 
-    const highlight = captureHighlight("book", epubAnchor("epubcfi(/6/2)"), range);
+    const quote = quoteForRange(range, "epub-cfi");
 
-    expect(highlight.quote.exact).toBe("What isthe chief element");
+    expect(quote.exact).toBe("What isthe chief element");
   });
 });

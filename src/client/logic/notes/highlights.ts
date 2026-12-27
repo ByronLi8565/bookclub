@@ -1,14 +1,5 @@
-import type * as Effect from "effect/Effect";
-import type { Highlight, HighlightAnchor, QuoteSelector } from "../../../shared/types/notes.ts";
+import type { HighlightAnchor, QuoteSelector } from "../../../shared/types/notes.ts";
 import { needsBoundarySpace } from "../text.ts";
-
-export type {
-  Highlight,
-  HighlightAnchor,
-  PdfRect,
-  QuoteSelector,
-} from "../../../shared/types/notes.ts";
-export { epubAnchor, pdfAnchor } from "../../../shared/types/notes.ts";
 
 const WORD = /[\p{L}\p{N}_'’-]/u;
 
@@ -100,20 +91,6 @@ export function quoteForRange(range: Range, kind: HighlightAnchor["kind"]): Quot
   };
 }
 
-export function captureHighlight(
-  sourceId: string,
-  anchor: HighlightAnchor,
-  range: Range,
-): Highlight {
-  return {
-    id: crypto.randomUUID(),
-    sourceId,
-    anchor,
-    quote: quoteForRange(range, anchor.kind),
-    createdAt: new Date().toISOString(),
-  };
-}
-
 export interface SearchMatch {
   anchor: HighlightAnchor;
   excerpt: string;
@@ -127,10 +104,6 @@ export interface SearchMatch {
     endNode: number;
     endOffset: number;
   };
-}
-
-export interface SourceReader {
-  search(query: string): Effect.Effect<SearchMatch[]>;
 }
 
 function rangeFromOffsets(root: Node, start: number, end: number): Range | null {

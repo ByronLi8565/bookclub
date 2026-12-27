@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { epubAnchor, type Highlight } from "../client/logic/notes/highlights.ts";
-import type { Note, NoteAuthor } from "../shared/types/notes.ts";
+import { epubAnchor, type Highlight, type Note, type NoteAuthor } from "../shared/types/notes.ts";
 import {
   addNote,
   addReply,

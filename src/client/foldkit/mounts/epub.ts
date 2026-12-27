@@ -5,14 +5,8 @@ import type Navigation from "epubjs/types/navigation";
 import type Section from "epubjs/types/section";
 import { Mount } from "foldkit";
 import { m } from "foldkit/message";
-import {
-  expandToWordBoundaries,
-  popupPoint,
-  quoteForRange,
-  type HighlightAnchor,
-  type SourceReader,
-} from "../../logic/notes/highlights.ts";
-import { QuoteSelector } from "../../../shared/types/notes.ts";
+import { expandToWordBoundaries, popupPoint, quoteForRange } from "../../logic/notes/highlights.ts";
+import { QuoteSelector, type HighlightAnchor } from "../../../shared/types/notes.ts";
 import {
   epubPageCount,
   measureEpubPagination,
@@ -765,7 +759,7 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
         ),
   );
 
-  const reader: SourceReader = makeEpubReader(() => live.get()?.book ?? null);
+  const reader = makeEpubReader(() => live.get()?.book ?? null);
 
   return {
     Mount: EpubSource,

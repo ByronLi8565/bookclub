@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import type { Book } from "epubjs";
 import type Section from "epubjs/types/section";
-import { epubAnchor, findAllRanges, type SourceReader } from "../notes/highlights.ts";
+import { epubAnchor } from "../../../shared/types/notes.ts";
+import { findAllRanges } from "../notes/highlights.ts";
 
 // One loaded spine item, presented to a per-section scan.
 interface SectionHandle {
@@ -12,7 +13,7 @@ interface SectionHandle {
 // Build the search reader over a live epub.js Book. `getBook` is consulted
 // lazily on every call so the reader can be created once yet always act on the
 // currently-open book (or no-op when none is loaded).
-export function makeEpubReader(getBook: () => Book | null): SourceReader {
+export function makeEpubReader(getBook: () => Book | null) {
   const withBook = Effect.fn("EpubReader.withBook")(function* <A>(
     fallback: A,
     use: (book: Book) => Effect.Effect<A>,

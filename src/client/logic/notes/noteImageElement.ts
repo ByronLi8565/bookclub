@@ -39,8 +39,7 @@ const defineNoteImageElement = (): CustomElementConstructor =>
     #readOnly = false;
     /** The width being dragged, which is shown but not yet reported. */
     #draggingWidth: number | null = null;
-    #drag: { pointerId: number; startX: number; startWidth: number; trackWidth: number } | null =
-      null;
+    #drag: { startX: number; startWidth: number; trackWidth: number } | null = null;
     #built = false;
 
     #picture = document.createElement("img");
@@ -122,7 +121,6 @@ const defineNoteImageElement = (): CustomElementConstructor =>
 
       this.#resize.type = "button";
       this.#resize.className = "note-editor-image-resize";
-      this.#resize.title = "Resize image";
       this.#resize.setAttribute("aria-label", "Resize image");
       this.#resize.addEventListener("pointerdown", (event) => this.#startDrag(event));
       this.#resize.addEventListener("pointermove", (event) => this.#moveDrag(event));
@@ -175,10 +173,6 @@ const defineNoteImageElement = (): CustomElementConstructor =>
       this.#resize.title = `Resize image (${width}%)`;
     }
 
-    #trackWidth(): number {
-      return this.parentElement?.clientWidth || 1;
-    }
-
     #startDrag(event: PointerEvent): void {
       event.preventDefault();
       event.stopPropagation();
@@ -186,10 +180,9 @@ const defineNoteImageElement = (): CustomElementConstructor =>
       // browser supports it; without it the drag still tracks over the handle.
       this.#resize.setPointerCapture?.(event.pointerId);
       this.#drag = {
-        pointerId: event.pointerId,
         startX: event.clientX,
         startWidth: this.#width,
-        trackWidth: this.#trackWidth(),
+        trackWidth: this.parentElement?.clientWidth || 1,
       };
       this.#draggingWidth = this.#width;
       this.#render();
@@ -204,11 +197,7 @@ const defineNoteImageElement = (): CustomElementConstructor =>
     }
 
     #endDrag(event: PointerEvent): void {
-      const drag = this.#drag;
-      if (drag === null) return;
-      if (this.#resize.hasPointerCapture?.(drag.pointerId) === true) {
-        this.#resize.releasePointerCapture(drag.pointerId);
-      }
+      if (this.#drag === null) return;
       const width = this.#draggingWidth ?? this.#width;
       this.#drag = null;
       this.#draggingWidth = null;
