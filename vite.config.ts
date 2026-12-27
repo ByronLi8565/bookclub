@@ -140,7 +140,6 @@ export default defineConfig(({ command }) => ({
       // registrations, but never register it from a newly loaded page.
       selfDestroying: true,
       injectRegister: false,
-      includeAssets: ["icon-192.png", "icon-512.png"],
       manifest: {
         name: "Bookclub",
         short_name: "Bookclub",
@@ -155,13 +154,6 @@ export default defineConfig(({ command }) => ({
           { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
-      devOptions: { enabled: false },
     }),
   ],
-  resolve: {
-    alias: {
-      "@": new URL("./src", import.meta.url).pathname,
-      "@assets": new URL("./assets", import.meta.url).pathname,
-    },
-  },
 }));

@@ -12,9 +12,7 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["@cloudflare/workers-types", "vite/client"],
-    "baseUrl": ".",
-    "paths": { "@/*": ["src/*"], "@assets/*": ["assets/*"] }
+    "types": ["@cloudflare/workers-types", "vite/client"]
   },
   "include": ["src"]
 }
