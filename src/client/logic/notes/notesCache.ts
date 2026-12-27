@@ -14,19 +14,30 @@ export const StoredNotes = Schema.Struct({
 });
 export interface StoredNotes extends SchemaType<typeof StoredNotes> {}
 
-export const loadNotes = Effect.fn("NotesCache.load")(function* (
-  groupId: string,
-): Effect.fn.Return<StoredNotes | null, PersistError> {
-  const value = yield* idbGet<unknown>(NOTES_STORE, groupId);
-  if (value === undefined) return null;
-  return yield* Schema.decodeUnknownEffect(StoredNotes)(value).pipe(
-    Effect.mapError((cause) => new PersistError({ operation: "NotesCache.decode", cause })),
-  );
+const accountKey = (groupId: string, userId: string): string =>
+  `account:${JSON.stringify([groupId, userId])}`;
+
+interface NoteCacheStorage {
+  get: (key: string) => Effect.Effect<unknown, PersistError>;
+  put: (key: string, value: StoredNotes) => Effect.Effect<void, PersistError>;
+}
+
+export const makeNoteCache = ({ get, put }: NoteCacheStorage) => ({
+  load: Effect.fn("NotesCache.load")(function* (groupId: string, userId: string) {
+    const scoped = yield* get(accountKey(groupId, userId));
+    // Older versions saved a single copy by group. Only the author can recover
+    // it; the next normal save writes their merged copy under the account key.
+    const value = scoped === undefined ? yield* get(groupId) : scoped;
+    if (value === undefined) return null;
+    const stored = yield* Schema.decodeUnknownEffect(StoredNotes)(value).pipe(
+      Effect.mapError((cause) => new PersistError({ operation: "NotesCache.decode", cause })),
+    );
+    return stored.userId === userId ? stored : null;
+  }),
+  save: (groupId: string, value: StoredNotes) => put(accountKey(groupId, value.userId), value),
 });
 
-export const saveNotes = Effect.fn("NotesCache.save")(function* (
-  groupId: string,
-  value: StoredNotes,
-): Effect.fn.Return<void, PersistError> {
-  yield* idbPut(NOTES_STORE, groupId, value);
+export const { load: loadNotes, save: saveNotes } = makeNoteCache({
+  get: (key) => idbGet<unknown>(NOTES_STORE, key),
+  put: (key, value) => idbPut(NOTES_STORE, key, value),
 });
