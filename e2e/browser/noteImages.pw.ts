@@ -100,8 +100,77 @@ test("Notes · removing a pasted image takes it out of the note but keeps the te
   await image.getByRole("button", { name: "Remove image" }).click();
   await expect(image, "the image leaves the draft").toHaveCount(0);
 
+  await editor.press("ControlOrMeta+z");
+  await expect(image.locator("img"), "undo brings the picture back").not.toHaveJSProperty(
+    "naturalWidth",
+    0,
+  );
+  await image.hover();
+  await image.getByRole("button", { name: "Remove image" }).click();
+  await expect(image).toHaveCount(0);
+
   await compose.getByRole("button", { name: "Publish" }).click();
   const note = page.locator(".note-result").filter({ hasText: "Words that stay" });
   await expect(note, "the text publishes on its own").toBeVisible({ timeout: 30_000 });
   await expect(note.locator("note-image")).toHaveCount(0);
+});
+
+test("Notes · abandoning an edit leaves the posted note's image where it was", async ({ page }) => {
+  // The club's owner may delete any image, so nothing but the composer's own
+  // restraint protects the picture here.
+  const { ref } = await seedWorkspace(page.context());
+  await openWorkspace(page, ref);
+  const { compose, editor } = await beginNote(page);
+  await editor.pressSequentially("A picture worth keeping");
+  await pasteImage(editor);
+  await expect(compose.getByRole("button", { name: "Publish" })).toBeEnabled({ timeout: 30_000 });
+  await compose.getByRole("button", { name: "Publish" }).click();
+  const note = page.locator(".note-result").filter({ hasText: "A picture worth keeping" });
+  await expect(note.locator("note-image")).toHaveCount(1, { timeout: 30_000 });
+
+  const editing = page.locator(".note.editing");
+  await note.getByRole("button", { name: "edit", exact: true }).click();
+  await expect(editing.locator("note-image")).toHaveCount(1);
+  await editing.getByRole("button", { name: "Cancel" }).click();
+  await expect(editing).toHaveCount(0);
+
+  await note.getByRole("button", { name: "edit", exact: true }).click();
+  await editing.locator("note-image").hover();
+  await editing.getByRole("button", { name: "Remove image" }).click();
+  await expect(editing.locator("note-image")).toHaveCount(0);
+  await editing.getByRole("button", { name: "Cancel" }).click();
+  await expect(editing).toHaveCount(0);
+
+  await openWorkspace(page, ref);
+  await expect(note.locator("note-image"), "the note still shows its image").toHaveCount(1, {
+    timeout: 30_000,
+  });
+  await expect(note.locator("img"), "and the picture still loads").not.toHaveJSProperty(
+    "naturalWidth",
+    0,
+  );
+});
+
+test("Notes · following a reference brings the note it names into view", async ({ page }) => {
+  const { ref } = await seedWorkspace(page.context());
+  await openWorkspace(page, ref);
+  const first = await beginNote(page);
+  await first.editor.pressSequentially("The note being cited");
+  await first.compose.getByRole("button", { name: "Publish" }).click();
+  const cited = page.locator("#note-1");
+  await expect(cited).toBeVisible({ timeout: 30_000 });
+
+  const second = await beginNote(page);
+  for (let line = 0; line < 40; line += 1) {
+    await second.editor.pressSequentially("filler");
+    await second.editor.press("Enter");
+  }
+  await second.editor.pressSequentially("As said in [[1]] ");
+  await second.compose.getByRole("button", { name: "Publish" }).click();
+  const reference = page.locator("#note-2 .note-ref");
+  await reference.scrollIntoViewIfNeeded({ timeout: 30_000 });
+  await expect(cited).not.toBeInViewport();
+
+  await reference.click();
+  await expect(cited).toBeInViewport();
 });
