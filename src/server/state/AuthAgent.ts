@@ -3,7 +3,11 @@ import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import { monotonicFactory } from "ulidx";
 import { constantTimeEqual, sha256Hex } from "../../shared/crypto.ts";
 import type { StoredReadingPosition } from "../../shared/types/readingPositions.ts";
-import type { BookmarkColor, StoredBookmark } from "../../shared/types/bookmarks.ts";
+import {
+  sameBookmark,
+  type BookmarkColor,
+  type StoredBookmark,
+} from "../../shared/types/bookmarks.ts";
 import type { PasskeyInfo } from "../../shared/types/passkeys.ts";
 import { mergeUserPrefs, type UserPrefs } from "../../shared/types/userPrefs.ts";
 import type { Env } from "../env.ts";
@@ -423,7 +427,11 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   setBookmark(bookmark: StoredBookmark): StoredBookmark[] {
     const key = bookmarkKey(bookmark.groupId, bookmark.sourceId, bookmark.color);
     const existing = this.state.bookmarks?.[key];
-    if (!existing || Date.parse(existing.updatedAt) <= Date.parse(bookmark.updatedAt)) {
+    if (
+      !existing ||
+      (Date.parse(existing.updatedAt) <= Date.parse(bookmark.updatedAt) &&
+        !sameBookmark(existing, bookmark))
+    ) {
       this.setState({ ...this.state, bookmarks: { ...this.state.bookmarks, [key]: bookmark } });
     }
     return this.getBookmarks(bookmark.groupId, bookmark.sourceId);

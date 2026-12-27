@@ -24,6 +24,8 @@ export const StoredBookmark = Schema.Struct({
 });
 export interface StoredBookmark extends SchemaType<typeof StoredBookmark> {}
 
+export const sameBookmark = Schema.toEquivalence(StoredBookmark);
+
 export const BookmarksResponse = Schema.Struct({
   bookmarks: Schema.mutable(Schema.Array(StoredBookmark)),
 });
