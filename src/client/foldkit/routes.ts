@@ -3,7 +3,7 @@ import { Route } from "foldkit";
 import type { Url } from "foldkit/url";
 
 /**
- * The application's two URLs, as React serves them: the clubs card at `/` and a
+ * The application's two URLs: the clubs card at `/` and a
  * club's workspace at `/clubs/:groupRef`. A club URL may carry an invite token
  * and the book that should open after membership is established.
  */
@@ -31,11 +31,7 @@ const clubRouter = pipe(
   Route.mapTo(Club),
 );
 
-/**
- * A URL the app does not serve lands on the clubs card. React renders nothing at
- * all for one — `Switch` with no matching `Route` — which reads as a broken
- * page; this is the one place the Foldkit client deliberately does better.
- */
+/** A URL the app does not serve lands on the clubs card rather than an empty page. */
 export const routeOf: (url: Url) => AppRoute = Route.parseUrlWithFallback(
   Route.oneOf(homeRouter, clubRouter),
   { make: (_notFound: { path: string }) => Home() },

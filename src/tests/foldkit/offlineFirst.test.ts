@@ -116,13 +116,11 @@ describe("asking who is signed in", () => {
 
   it("keeps the reader signed in when the server never answers", async () => {
     localStorage.setItem("bookclub.session.user", JSON.stringify(user));
-    unreachable();
     expect(await Effect.runPromise(LoadSession().effect)).toEqual(LoadedSession({ user }));
     expect(localStorage.getItem("bookclub.session.user")).not.toBeNull();
   });
 
   it("is anonymous when the server never answers and nothing was cached", async () => {
-    unreachable();
     expect(await Effect.runPromise(LoadSession().effect)).toEqual(NoSession());
   });
 
@@ -154,7 +152,6 @@ describe("asking who is signed in", () => {
 
 describe("the club list without a connection", () => {
   it("writes the list down when the server answers", async () => {
-    localStorage.setItem("bookclub.session.user", JSON.stringify(user));
     answers(200, { groups: [group] });
     expect(await Effect.runPromise(LoadGroups({ userId: user.id }).effect)).toEqual(
       LoadedGroups({ userId: user.id, groups: [group] }),
@@ -201,6 +198,8 @@ describe("the club list without a connection", () => {
       Story.Command.resolve(DismissToastLater, DismissedToast({ id: "not-this-one" })),
       Story.model((model) => {
         expect(model.toasts[0]?.title).toBe("Couldn't load your clubs");
+        expect(model.toasts[0]?.message).toBe("You appear to be offline. Try again later.");
+        expect(model.toasts[0]?.type).toBe("error");
       }),
     );
   });
@@ -237,14 +236,12 @@ describe("opening a club without a connection", () => {
   it("opens a club it has read before when the server never answers", async () => {
     localStorage.setItem("bookclub.session.user", JSON.stringify(user));
     localStorage.setItem(`bookclub.groupview.${user.id}.club-alpha-public-1`, JSON.stringify(view));
-    unreachable();
     expect(await Effect.runPromise(LoadGroup({ groupRef: "club-alpha-public-1" }).effect)).toEqual(
       LoadedGroup({ groupRef: "club-alpha-public-1", ...view }),
     );
   });
 
   it("admits it is offline for a club it has never read", async () => {
-    unreachable();
     expect(await Effect.runPromise(LoadGroup({ groupRef: "club-alpha-public-1" }).effect)).toEqual(
       FailedGroup({ groupRef: "club-alpha-public-1", reason: "offline" }),
     );

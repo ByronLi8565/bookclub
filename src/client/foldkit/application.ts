@@ -153,7 +153,7 @@ import { settingsUserCommands } from "./settings.ts";
 const reader = makeReaderSlice(browserReaderEnvironment);
 const { update: updateReader, view: readerView } = reader;
 
-export const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";
+const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";
 
 const SessionUser = Schema.Struct({
   id: Schema.String,
@@ -169,8 +169,7 @@ export const AuthenticatedSession = ts("AuthenticatedSession", { user: SessionUs
 export const Session = Schema.Union([LoadingSession, AnonymousSession, AuthenticatedSession]);
 export type Session = typeof Session.Type;
 
-/** Which overlay is up. React keeps one `activeModal` per surface; a single
- *  tagged value says the same thing once for the whole application. */
+/** Which overlay is up: one tagged value for the whole application. */
 export const NoOverlay = ts("NoOverlay");
 export const LoginOverlay = ts("LoginOverlay");
 export const InfoOverlay = ts("InfoOverlay");
@@ -180,7 +179,6 @@ export const UploadOverlay = ts("UploadOverlay");
 export const CommandPaletteOverlay = ts("CommandPaletteOverlay");
 export const InviteOverlay = ts("InviteOverlay", {
   groupRef: Schema.String,
-  displayName: Schema.String,
   sourceId: Schema.optionalKey(Schema.String),
 });
 export const Overlay = Schema.Union([
@@ -860,13 +858,12 @@ export const JoinGroup = Command.define("JoinGroup", {
 export const DismissToastLater = Command.define("DismissToastLater", {
   args: { id: Schema.String, durationMs: Schema.Number },
   messages: [DismissedToast],
-  // React's store sets a `setTimeout` per toast; the Command is that timer.
   execute: ({ id, durationMs }) =>
     Effect.sleep(Duration.millis(durationMs)).pipe(Effect.as(DismissedToast({ id }))),
 });
 
-/** React leaves the success note up for a beat before the modal goes away, and
- *  a sign-in that vanishes instantly reads as a failure. */
+/** A sign-in that vanishes instantly reads as a failure, so the success note
+ *  stays up for a beat before the modal goes away. */
 export const CloseLoginAfterSuccess = Command.define("CloseLoginAfterSuccess", {
   messages: [DismissedLogin],
   execute: Effect.sleep("1200 millis").pipe(Effect.as(DismissedLogin())),
@@ -986,9 +983,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       keywords: ["invite link", "share"],
       message: OpenedOverlay({
         overlay: InviteOverlay(
-          model.reader === null
-            ? { groupRef, displayName: group.displayName }
-            : { groupRef, displayName: group.displayName, sourceId: model.reader.sourceId },
+          model.reader === null ? { groupRef } : { groupRef, sourceId: model.reader.sourceId },
         ),
       }),
     });
@@ -1244,8 +1239,8 @@ const sameHighlights = (a: readonly { id: string }[], b: readonly { id: string }
  */
 const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
   const [notes, commands] = updateNotes(model.notes, message);
-  // React reports a rejected operation as a toast rather than in the panel, so
-  // the note list never carries an error line of its own.
+  // A rejected operation is a toast rather than a line in the panel, so the
+  // note list never carries an error of its own.
   const withNotes =
     message._tag === "RejectedNoteOperations"
       ? withToast(
@@ -1267,12 +1262,6 @@ const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
 };
 
 /**
- * Arriving at a route, however the reader got there: a link click, a redirect
- * after creating a club, or the first paint of a URL typed into the bar.
- * Leaving a club puts its book away. A jump held for a book belongs to the page
- * it was made on, so no route carries one forward.
- */
-/**
  * Whether a reply about the club with `publicId` still describes the club the
  * route shows. A reply can outlive the navigation that made it stale, and
  * adopting it then would point `currentGroup` — and with it the note socket — at
@@ -1283,6 +1272,12 @@ const routeShowsClub = (model: Model, publicId: string | null): boolean =>
   model.route._tag === "Club" &&
   publicIdFromGroupUrl(model.route.groupRef) === publicId;
 
+/**
+ * Arriving at a route, however the reader got there: a link click, a redirect
+ * after creating a club, or the first paint of a URL typed into the bar.
+ * Leaving a club puts its book away. A jump held for a book belongs to the page
+ * it was made on, so no route carries one forward.
+ */
 const navigateTo = (model: Model, route: AppRoute): Update => {
   if (route._tag === "Home") {
     return [
@@ -1601,11 +1596,8 @@ const reconcileGroupCatalog = (previous: Model, [model, commands]: Update): Upda
   ];
 };
 
-/**
- * Replays a jump that was waiting on its book. A reader still loading cannot
- * resolve an anchor, so this waits for the book to report itself open — the
- * same thing React waited on before running a pending jump.
- */
+/** Replays a jump that was waiting on its book. A reader still loading cannot
+ *  resolve an anchor, so this waits for the book to report itself open. */
 const reconcilePendingJump = ([model, commands]: Update): Update => {
   const { pendingJump, reader: currentReader } = model;
   if (pendingJump === null || currentReader === null) return [model, commands];
@@ -1813,7 +1805,7 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [{ ...model, toasts: model.toasts.filter((toast) => toast.id !== message.id) }, []];
     case "OpenedOverlay": {
       // A reopened modal starts over rather than showing whatever the last one
-      // left behind; React gets that from remounting the component.
+      // left behind.
       const opened =
         message.overlay._tag === "LoginOverlay"
           ? { ...model, overlay: message.overlay, ...blankLogin }
@@ -1914,9 +1906,9 @@ const updateSlices = (model: Model, message: Message): Update => {
       ];
     case "ChangedOnline": {
       const online = { ...model, online: message.online };
-      // Coming back is the moment everything held from cache is stale. React
-      // refetched on reconnect; without it the app stays in whatever failed
-      // state it landed in until the reader thinks to reload.
+      // Coming back is the moment everything held from cache is stale; without
+      // a refetch the app stays in whatever failed state it landed in until the
+      // reader thinks to reload.
       if (!message.online) return [online, []];
       return [
         online,
@@ -2002,7 +1994,6 @@ const updateSlices = (model: Model, message: Message): Update => {
         ? [model, []]
         : [{ ...model, newGroupPending: true }, [CreateGroup({ displayName: model.newGroupName })]];
     case "FailedCreateGroup": {
-      // React says it twice: inline under the field, and as a toast.
       const sentence = clubNameErrorMessage(message.error);
       return withToast(
         { ...model, newGroupPending: false, newGroupError: sentence },
@@ -2061,7 +2052,7 @@ const updateSlices = (model: Model, message: Message): Update => {
         return [model, []];
       }
       // An invite link is only spent once the club says this reader is not
-      // already in it, which is the order React redeems in too.
+      // already in it.
       if (!message.membership.isMember && model.pendingInvite !== null) {
         return [
           { ...model, pendingInvite: null },
@@ -2210,18 +2201,9 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [{ ...model, newPassword: message.password }, []];
     case "SignedOut":
       return [
-        {
-          ...model,
-          // Signing out leaves you on the clubs card as an anonymous reader,
-          // not staring at the form you just left.
-          session: AnonymousSession(),
-          groups: [],
-          groupsStatus: "idle",
-          accountPasskeys: [],
-          hasPassword: false,
-          accountSecurityStatus: "idle",
-          accountBusy: false,
-        },
+        // Signing out leaves you on the clubs card as an anonymous reader, not
+        // staring at the form you just left.
+        { ...updateSlices(model, NoSession())[0], accountBusy: false },
         [PushUrl({ href: hrefFor(Home()) })],
       ];
     case "RequestedSignOut":
@@ -2292,8 +2274,8 @@ const paletteSubscriptions = makePaletteSubscriptions<Model>(
   (model) => model.overlay._tag === "CommandPaletteOverlay",
 );
 
-/** The workspace layout follows the same breakpoint the React workspace uses;
- *  a media-query listener is the browser fact, the Model holds the answer. */
+/** The workspace layout follows one breakpoint: a media-query listener is the
+ *  browser fact, the Model holds the answer. */
 const viewportSubscriptions = Subscription.make<Model, Message>()((entry) => ({
   viewport: entry(
     {},
@@ -2336,8 +2318,6 @@ const overlaySubscriptions = Subscription.make<Model, Message>()((entry) => ({
     { open: Schema.Boolean },
     {
       modelToDependencies: (model) => ({ open: model.overlay._tag !== "NoOverlay" }),
-      // React's modal closes on Escape and on a press outside its body; both
-      // only exist while one is up.
       dependenciesToStream: ({ open }) =>
         Stream.when(
           Stream.merge(
@@ -2445,7 +2425,7 @@ const notesPanelView = (
       showTags: prefs.showHashtags,
       extractTags: prefs.hashtagsAddTags,
       // Avatars are a preference; without the resolver the panel falls through
-      // to React's avatar-less markup, which is what turning them off means.
+      // to its avatar-less markup, which is what turning them off means.
       avatarFor: prefs.showAvatars
         ? (author) => {
             const member = membersById.get(author.id);
@@ -2694,8 +2674,6 @@ export const overlayView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
             ...roster,
             viewerId: model.session._tag === "AuthenticatedSession" ? model.session.user.id : "",
             onClose: ClosedOverlay(),
-            // React nests the roster inside the invite controls and puts the
-            // backup controls at the head of the books page.
             inviteControls: inviteControlsView(
               model.invite,
               model.reader === null
@@ -2745,8 +2723,8 @@ const settingsBook = (model: Model, group: GroupSummary) => {
   return { groupId: group.groupId, slug: group.slug, publicId: group.publicId, profile };
 };
 
-/** React's `RenamableText`: a double-click turns the text into a field that
- *  saves on blur or Enter and abandons on Escape. */
+/** A double-click turns the text into a field that saves on blur or Enter and
+ *  abandons on Escape. */
 const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): Html =>
   model.renamingClub
     ? h.input([
@@ -2769,6 +2747,33 @@ const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): H
         [value],
       );
 
+const backToClubs = (className: string, h: HtmlBuilder<Message>): Html =>
+  h.a([h.Class(className), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")], ["\u2039"]);
+
+const settingsButton = (className: string, h: HtmlBuilder<Message>): Html =>
+  h.button(
+    [
+      h.Type("button"),
+      h.Class(`${className} icon-button`),
+      h.AriaLabel("settings"),
+      h.Title("Settings"),
+      h.OnClick(InvokedUserCommand({ id: "app.settings" })),
+    ],
+    [settingsIconView(h)],
+  );
+
+const infoButton = (className: string, h: HtmlBuilder<Message>): Html =>
+  h.button(
+    [
+      h.Type("button"),
+      h.Class(className),
+      h.AriaLabel("open info"),
+      h.Title("About & release log"),
+      h.OnClick(InvokedUserCommand({ id: "app.info" })),
+    ],
+    ["i"],
+  );
+
 export const workspaceHeaderView = (
   model: Model,
   displayName: string,
@@ -2777,36 +2782,15 @@ export const workspaceHeaderView = (
   h.header(
     [h.Class("topbar")],
     [
-      h.a(
-        [h.Class("topbar-home"), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")],
-        ["\u2039"],
-      ),
+      backToClubs("topbar-home", h),
       renamableTitle(model, displayName, h),
       presenceIndicatorView(model.notes.peers.length, InvokedUserCommand({ id: "club.people" }), h),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("settings-button icon-button"),
-          h.AriaLabel("settings"),
-          h.Title("Settings"),
-          h.OnClick(InvokedUserCommand({ id: "app.settings" })),
-        ],
-        [settingsIconView(h)],
-      ),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("workspace-info-button"),
-          h.AriaLabel("open info"),
-          h.Title("About & release log"),
-          h.OnClick(InvokedUserCommand({ id: "app.info" })),
-        ],
-        ["i"],
-      ),
+      settingsButton("settings-button", h),
+      infoButton("workspace-info-button", h),
     ],
   );
 
-/** The club, open on its book: React's `.app` shell, its header, and the split.
+/** The club, open on its book: the `.app` shell, its header, and the split.
  *  Chrome hiding is a class on the shell, which is what the CSS keys off. */
 const workspaceView = (
   model: Model,
@@ -2822,7 +2806,7 @@ const workspaceView = (
     ],
   );
 
-/** The card the whole signed-out and club-picking experience sits on. React's
+/** The card the whole signed-out and club-picking experience sits on.
  *  `home.css` draws its stacked border, its centre rule, and its bookmark. */
 const homeCard = (h: HtmlBuilder<Message>, children: Html[]): Html =>
   h.div([h.Class("home")], [h.div([h.Class("home-card")], children)]);
@@ -2833,29 +2817,9 @@ const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
     [h.Class("home-top-buttons")],
     [
       ...(model.session._tag === "AuthenticatedSession"
-        ? [
-            h.button(
-              [
-                h.Type("button"),
-                h.Class("home-settings-button icon-button"),
-                h.AriaLabel("settings"),
-                h.Title("Settings"),
-                h.OnClick(InvokedUserCommand({ id: "app.settings" })),
-              ],
-              [settingsIconView(h)],
-            ),
-          ]
+        ? [settingsButton("home-settings-button", h)]
         : []),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("home-info-button"),
-          h.AriaLabel("open info"),
-          h.Title("About & release log"),
-          h.OnClick(InvokedUserCommand({ id: "app.info" })),
-        ],
-        ["i"],
-      ),
+      infoButton("home-info-button", h),
     ],
   );
 
@@ -2896,12 +2860,6 @@ const loginCorner = (model: Model, h: HtmlBuilder<Message>): Html =>
           ],
   );
 
-const backToClubs = (h: HtmlBuilder<Message>): Html =>
-  h.a(
-    [h.Class("home-back"), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")],
-    ["\u2039"],
-  );
-
 const clubList = (model: Model, h: HtmlBuilder<Message>): Html =>
   model.session._tag === "LoadingSession"
     ? loadingView(h, "loading--home-clubs")
@@ -2917,23 +2875,18 @@ const clubList = (model: Model, h: HtmlBuilder<Message>): Html =>
                   : "no clubs yet \u2014 create one above",
               ],
             )
-        : model.groupsStatus === "loading"
+        : model.groupsStatus === "loading" || model.groupsStatus === "failed"
           ? h.div(
               [h.Class("home-club-results")],
               [
                 clubListItems(model, h),
-                h.span([h.Class("home-clubs-status"), h.Role("status")], ["refreshing clubs…"]),
+                h.span(
+                  [h.Class("home-clubs-status"), h.Role("status")],
+                  [model.groupsStatus === "loading" ? "refreshing clubs…" : "showing saved clubs"],
+                ),
               ],
             )
-          : model.groupsStatus === "failed"
-            ? h.div(
-                [h.Class("home-club-results")],
-                [
-                  clubListItems(model, h),
-                  h.span([h.Class("home-clubs-status"), h.Role("status")], ["showing saved clubs"]),
-                ],
-              )
-            : clubListItems(model, h)
+          : clubListItems(model, h)
       : h.span([h.Class("home-existing-label")], ["sign in to see your clubs"]);
 
 const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -2950,12 +2903,7 @@ const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
               h.Class("login-link plain-button"),
               h.Title("Invite people"),
               h.OnClick(
-                OpenedOverlay({
-                  overlay: InviteOverlay({
-                    groupRef: groupUrlName(group),
-                    displayName: group.displayName,
-                  }),
-                }),
+                OpenedOverlay({ overlay: InviteOverlay({ groupRef: groupUrlName(group) }) }),
               ),
             ],
             ["invite"],
@@ -3023,8 +2971,8 @@ const homeView = (model: Model, h: HtmlBuilder<Message>): Html =>
     h.div([h.Class("home-corner home-corner--credit")], ["a project by Byron Li"]),
   ]);
 
-/** Signing in is a modal over whatever page is showing, the way React presents
- *  it, rather than a page of its own. */
+/** Signing in is a modal over whatever page is showing, rather than a page of
+ *  its own. */
 export const loginModalView = (model: Model, h: HtmlBuilder<Message>): Html =>
   modalView({ title: "sign in", onClose: DismissedLogin() }, h, [
     h.div([h.Class("modal-body")], loginBody(model, h)),
@@ -3114,8 +3062,8 @@ const loginCodeForm = (model: Model, h: HtmlBuilder<Message>): Html =>
     ],
   );
 
-/** React's `AccountSettings`, which is a page of the settings modal rather than
- *  a screen of its own. */
+/** Account settings are a page of the settings modal rather than a screen of
+ *  their own. */
 export const accountSectionView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
   if (model.accountSecurityStatus === "loading") {
     return [loadingView(h, "loading--settings-detail")];
@@ -3276,14 +3224,14 @@ export const accountSectionView = (model: Model, h: HtmlBuilder<Message>): Html[
 /** A club that cannot be shown, on the same card the clubs list lives on. */
 const clubMessageView = (h: HtmlBuilder<Message>, title: string, body: string): Html =>
   homeCard(h, [
-    backToClubs(h),
+    backToClubs("home-back", h),
     h.div([h.Class("home-main")], [h.h1([h.Class("home-title")], [title]), h.p([], [body])]),
   ]);
 
 /** A club with no book yet: the one place a book gets added from. */
 const noBookView = (group: GroupSummary, h: HtmlBuilder<Message>): Html =>
   homeCard(h, [
-    backToClubs(h),
+    backToClubs("home-back", h),
     h.div(
       [h.Class("home-main")],
       [
@@ -3370,8 +3318,8 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html =>
     ],
   );
 
-/** A club, in whichever of React's states it is in: still resolving, closed to
- *  you, empty, or open on its book. */
+/** A club, in whichever state it is in: still resolving, closed to you, empty,
+ *  or open on its book. */
 const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): Html => {
   if (model.session._tag === "AnonymousSession") {
     return homeCard(h, [
@@ -3395,7 +3343,7 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
     );
   }
   const group = model.currentGroup;
-  if (group === null || group.publicId !== groupRef.slice(groupRef.lastIndexOf("-") + 1)) {
+  if (group === null || !routeShowsClub(model, group.publicId)) {
     return workspaceLoadingView(model, h);
   }
   if (model.membership !== null && !model.membership.isMember) {
@@ -3417,8 +3365,8 @@ const pageView = (model: Model, h: HtmlBuilder<Message>): Html => {
   }
 };
 
-/** React's `ToastViewport`: newest first, each dismissable, each carrying the
- *  dwell time the stylesheet animates against. */
+/** Toasts, newest first, each dismissable, each carrying the dwell time the
+ *  stylesheet animates against. */
 const toastViewportView = (model: Model, h: HtmlBuilder<Message>): Html[] =>
   model.toasts.length === 0
     ? []
@@ -3463,9 +3411,9 @@ const offlineBannerView = (h: HtmlBuilder<Message>): Html =>
   );
 
 /**
- * React's `App`: a banner, the route, and the toasts. The page owns its own
- * full-screen chrome — the workspace renders `.app` and the card pages render
- * `.home` — so the shell adds none of its own.
+ * A banner, the route, and the toasts. The page owns its own full-screen
+ * chrome — the workspace renders `.app` and the card pages render `.home` — so
+ * the shell adds none of its own.
  */
 export const shellView = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
