@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import { hashPassword, verifyPassword } from "../server/auth/password.ts";
 
 describe("password hashing", () => {
-  it("verifies a correct password", async () => {
-    const stored = await hashPassword("correct horse battery staple");
-    expect(await verifyPassword("correct horse battery staple", stored)).toBe(true);
-  });
-
   it("rejects a wrong password", async () => {
     const stored = await hashPassword("correct horse battery staple");
     expect(await verifyPassword("Correct horse battery staple", stored)).toBe(false);

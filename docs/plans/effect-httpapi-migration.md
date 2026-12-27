@@ -372,8 +372,8 @@ purpose:
 
 `src/server/http/nativeCors.ts` implements this and is covered by `src/tests/httpapi/nativeCors.test.ts`.
 Hono is gone, so this is now the single active CORS owner: `live.ts` applies it as
-`NativeCorsLayer` (a `global` `HttpRouter.middleware`), and `e2e/scenarios/http-protocol.test.ts`
-proves the preflight contract against a real booted worker.
+`NativeCorsLayer` (a `global` `HttpRouter.middleware`), and `src/tests/httpapi/workerSeam.test.ts`
+proves the Worker handler answers a native preflight. No test runs it against a booted worker.
 
 One coverage gap survives: undici refuses to construct a status-101 `Response`, so the genuine-101
 branch is proven only at middleware level and never through `toWebHandler`. A live-worker test

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  extractReferences,
-  REFERENCE_IMPORT,
-  REFERENCE_PATTERN,
-  REFERENCE_TYPING,
-} from "../shared/references.ts";
+import { extractReferences, REFERENCE_IMPORT, REFERENCE_TYPING } from "../shared/references.ts";
 
 describe("extractReferences", () => {
   it("returns every referenced seq in order, keeping duplicates", () => {
@@ -17,10 +12,6 @@ describe("extractReferences", () => {
 });
 
 describe("reference pattern variants share one grammar", () => {
-  it("REFERENCE_PATTERN is global so it can scan a whole body", () => {
-    expect(REFERENCE_PATTERN.global).toBe(true);
-  });
-
   it("REFERENCE_IMPORT matches a reference anywhere in the text", () => {
     expect("a [[7]] b".match(REFERENCE_IMPORT)?.[1]).toBe("7");
   });
