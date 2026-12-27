@@ -27,6 +27,12 @@ function formatNoteTimestamp(createdAt: string): string {
   });
   return noteTimestamp.format(new Date(createdAt));
 }
+
+/** Tombstones stored before the time moved here name it in the server's zone. */
+export function deletedNoteBody(deletedAt: string): string {
+  return `*This note was deleted on ${formatNoteTimestamp(deletedAt)}*`;
+}
+
 export function noteSnippet(note: Note, max = 80): string {
   const body = note.body
     .replaceAll(REFERENCE_PATTERN, (_whole, digits: string) => `#${digits}`)

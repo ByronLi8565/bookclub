@@ -128,19 +128,15 @@ export function removeNote(
     );
   }
 
-  const deletedAtLabel = new Date(now).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
   return setNotes(
     state,
     state.notes.map((note) =>
       note.id === id
         ? {
             ...note,
-            body: `*This note was deleted on ${deletedAtLabel}*`,
+            // Without the time: this runs in the server's zone, and each
+            // reader's client words it from `deletedAt` in their own.
+            body: "*This note was deleted*",
             highlights: [],
             editedAt: now,
             deletedAt: now,

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { applyOperations, emptyNoteState } from "../shared/notes/noteState.ts";
 import { NoteStore, type NotePersistence } from "../client/logic/notes/noteStore.ts";
 import type { StoredNotes } from "../client/logic/notes/notesCache.ts";
-import { addOp, everything } from "./fixtures/notes.ts";
+import { addOp, everything, makeNote } from "./fixtures/notes.ts";
 
 const author = { id: "u1", name: "Alice" };
 const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e);
@@ -128,5 +128,51 @@ describe("NoteStore", () => {
     const view = store.getView();
     expect(store.pending()).toHaveLength(0);
     expect(view.failedNoteIds.has("n2")).toBe(true);
+    expect(view.notes.map((note) => note.body)).toContain("bad");
+  });
+
+  it("drops a note's failure mark once a later change to it applies", async () => {
+    const store = new NoteStore("g1", author, false);
+    const { state } = applyOperations(emptyNoteState(), [addOp("op1", "n1", "first")], {
+      author,
+      isOwner: false,
+    });
+    await run(store.ingestChanges(everything(state)));
+    const edit = (opId: string, minute: number) =>
+      ({
+        opId,
+        noteId: "n1",
+        kind: "edit",
+        body: opId,
+        at: `2026-01-01T00:0${minute}:00.000Z`,
+      }) as const;
+
+    await run(store.enqueue(edit("refused", 1)));
+    await run(
+      store.settle({ appliedOpIds: [], rejectedOps: [{ opId: "refused", reason: "forbidden" }] }),
+    );
+    expect([...store.getView().failedNoteIds]).toEqual(["n1"]);
+    expect(store.getView().notes.map((note) => note.body)).toEqual(["first"]);
+
+    await run(store.enqueue(edit("accepted", 2)));
+    await run(store.settle({ appliedOpIds: ["accepted"], rejectedOps: [] }));
+    expect([...store.getView().failedNoteIds]).toEqual([]);
+  });
+
+  it("words a deletion in the reader's own time, whatever the stored text says", async () => {
+    const store = new NoteStore("g1", author, false);
+    const deletedAt = "2026-03-04T01:00:00.000Z";
+    const tombstone = makeNote({ body: "*This note was deleted on Jan 1, 3:33 AM*", deletedAt });
+    await run(store.ingestChanges(everything({ notes: [tombstone], nextSeq: 2 })));
+
+    const local = new Date(deletedAt).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(store.getView().notes.map((note) => note.body)).toEqual([
+      `*This note was deleted on ${local}*`,
+    ]);
   });
 });

@@ -346,6 +346,46 @@ describe("NoteAgent managed resource", () => {
     );
   });
 
+  it("saves what is due when it is released, and never over the next connection's notes", async () => {
+    const disk: StoredNotes[] = [];
+    const persistence: NotePersistence = {
+      load: () => Effect.sync(() => disk.at(-1) ?? null),
+      save: (_groupId, value) => Effect.sync(() => void disk.push(value)),
+    };
+    const transport = makeTransport({ hangHandshake: true });
+    const acquire = acquireNoteAgent(requirementsFor("club-alpha"), {
+      connect: transport.connect,
+      persistence,
+    });
+    const { state } = applyOperations(emptyNoteState(), [addNoteOp("source-1", "theirs", [])], {
+      author,
+      isOwner: false,
+    });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          acquire.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => transport.connections[0]?.options.onChanges(everything(state))),
+            ),
+          ),
+        ),
+      );
+      expect(disk.at(-1)?.snapshot.notes, "the change due to be saved is on disk").toHaveLength(1);
+
+      const offline = addNoteOp("source-1", "written offline", []);
+      await Effect.runPromise(
+        Effect.scoped(acquire.pipe(Effect.flatMap(({ enqueue }) => enqueue(offline)))),
+      );
+      vi.advanceTimersByTime(5_000);
+      expect(disk.at(-1)?.pendingOps).toEqual([offline]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("catches up from the copy on disk, asking only for what changed since it", async () => {
     const stored = applyOperations(emptyNoteState(), [addNoteOp("source-1", "kept", [])], {
       author,
