@@ -10,6 +10,7 @@ import {
   type SourceMeta,
 } from "../../shared/types/groups.ts";
 import type { SourceKind } from "../../shared/types/sources.ts";
+import type { Identity } from "../../shared/http/middleware.ts";
 import { groupUrlName, slugForGroup } from "../../shared/groupUrls.ts";
 import { canonicalEmail } from "../../shared/email.ts";
 import { deleteImagesForScope } from "../services/images.ts";
@@ -52,12 +53,6 @@ export interface GroupState {
   createdAt: string;
   /** Set when the Group is deleted: who still holds it in their account index. */
   pendingDeletion?: { members: Identity[] };
-}
-
-export interface Identity {
-  id: string;
-  name: string;
-  email: string;
 }
 
 type GroupFailure = { ok: false; reason: GroupFailureReason };

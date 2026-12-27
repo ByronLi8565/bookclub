@@ -1,5 +1,5 @@
 import type { Env } from "../env.ts";
-import type { Identity } from "../state/GroupAgent.ts";
+import type { Identity } from "../../shared/http/middleware.ts";
 import type { User } from "../state/AuthAgent.ts";
 import { SESSION_TTL_MS, signSession, verifySession } from "./session.ts";
 
