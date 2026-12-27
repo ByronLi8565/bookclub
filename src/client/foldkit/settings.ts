@@ -9,7 +9,7 @@ import {
 } from "../../shared/backups/bookclubArchive.ts";
 import { formatBytes } from "../../shared/format.ts";
 import { groupUrlName } from "../../shared/groupUrls.ts";
-import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
+import { IMAGE_CONTENT_TYPES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import {
   avatarImagePath,
   ClubProfile,
@@ -863,7 +863,7 @@ export const settingsView = <Message>(
                 h.Id(AVATAR_INPUT_ID),
                 h.Hidden(true),
                 h.Type("file"),
-                h.Accept("image/jpeg,image/png,image/webp,image/gif"),
+                h.Accept(IMAGE_CONTENT_TYPES.join(",")),
                 h.OnFileChange((files) =>
                   files[0] === undefined
                     ? CompletedSettingsAction()
