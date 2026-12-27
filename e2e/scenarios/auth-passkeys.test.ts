@@ -5,7 +5,7 @@ scenario("Auth · a registered passkey signs you in on its own", {}, async (ctx)
   const api = ctx.need("api");
   const auth = ctx.need("auth");
 
-  const member = await api.newIdentity({ label: "member" });
+  const member = await api.newIdentity();
 
   const authenticator = await auth.registerPasskey(member, "MacBook Touch ID");
 
@@ -26,7 +26,7 @@ scenario("Auth · a registered passkey signs you in on its own", {}, async (ctx)
     user: { id: member.user.id, email: member.user.email },
   });
 
-  const stranger = await api.newIdentity({ label: "no-passkeys" });
+  const stranger = await api.newIdentity();
   const options = await api.request(stranger, "/auth/passkey/login/options", {
     method: "POST",
     body: JSON.stringify({ email: stranger.user.email }),

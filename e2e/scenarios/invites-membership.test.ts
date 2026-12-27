@@ -7,8 +7,8 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
 
-    const owner = await api.newIdentity({ label: "owner" });
-    const reader = await api.newIdentity({ label: "reader" });
+    const owner = await api.newIdentity();
+    const reader = await api.newIdentity();
     const group = await api.createGroup(owner, "Rotating Invite Club");
     const ref = api.refFor(group);
 

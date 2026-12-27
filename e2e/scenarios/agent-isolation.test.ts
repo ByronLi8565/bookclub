@@ -46,8 +46,8 @@ scenario(
   {},
   async (ctx) => {
     const api = ctx.need("api");
-    const victim = await api.newIdentity({ label: "victim" });
-    const attacker = await api.newIdentity({ label: "attacker" });
+    const victim = await api.newIdentity();
+    const attacker = await api.newIdentity();
     const group = await api.createGroup(victim, "Private Club");
 
     for (const path of [
@@ -76,8 +76,8 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity({ label: "owner" });
-    const member = await api.newIdentity({ label: "member" });
+    const owner = await api.newIdentity();
+    const member = await api.newIdentity();
     const group = await api.createGroup(owner, "Guarded Notes Club");
     const ref = api.refFor(group);
     await api.join(member, ref, await api.inviteLink(owner, ref));

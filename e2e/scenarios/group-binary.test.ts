@@ -17,7 +17,7 @@ scenario(
   {},
   async (ctx) => {
     const api = ctx.need("api");
-    const owner = await api.newIdentity({ label: "owner" });
+    const owner = await api.newIdentity();
     const group = await api.createGroup(owner, "Binary Compatibility Club");
     const ref = api.refFor(group);
 

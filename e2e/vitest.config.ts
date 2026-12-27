@@ -1,20 +1,21 @@
 import { defineConfig } from "vitest/config";
 
-const ROOT = import.meta.dirname;
-
-const project = (name: string, overrides: Record<string, unknown> = {}) => ({
+export default defineConfig({
   test: {
-    name,
-    include: ["scenarios/**/*.test.ts", `${name}/**/*.test.ts`],
-    env: { E2E_TARGET: name },
-    globalSetup: [`./setup/${name}.globalsetup.ts`],
-    // Scenarios boot real servers and open sockets — keep them serial and give
-    // the worker room to answer.
-    fileParallelism: false,
-    testTimeout: 120_000,
-    hookTimeout: 120_000,
-    ...overrides,
+    root: import.meta.dirname,
+    projects: [
+      {
+        test: {
+          name: "wrangler",
+          include: ["scenarios/**/*.test.ts"],
+          env: { E2E_TARGET: "wrangler" },
+          globalSetup: ["./setup/wrangler.globalsetup.ts"],
+          // Scenarios boot real servers and open sockets — keep them serial and give
+          // the worker room to answer.
+          fileParallelism: false,
+          testTimeout: 120_000,
+        },
+      },
+    ],
   },
 });
-
-export default defineConfig({ test: { root: ROOT, projects: [project("wrangler")] } });

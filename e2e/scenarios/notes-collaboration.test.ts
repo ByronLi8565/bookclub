@@ -5,9 +5,9 @@ scenario("Notes · a member's note reaches another member live, server-stamped",
   const api = ctx.need("api");
   const notes = ctx.need("notes");
 
-  const owner = await api.newIdentity({ label: "owner" });
-  const reader = await api.newIdentity({ label: "reader" });
-  const outsider = await api.newIdentity({ label: "outsider" });
+  const owner = await api.newIdentity();
+  const reader = await api.newIdentity();
+  const outsider = await api.newIdentity();
   const group = await api.createGroup(owner, "Moby-Dick Club");
   const ref = api.refFor(group);
   const token = await api.inviteLink(owner, ref);

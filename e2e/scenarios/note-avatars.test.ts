@@ -23,7 +23,7 @@ scenario(
     const api = ctx.need("api");
     const notes = ctx.need("notes");
 
-    const author = await api.newIdentity({ label: "author" });
+    const author = await api.newIdentity();
     const group = await api.createGroup(author, "Portrait Reading Club");
     const ref = api.refFor(group);
 
