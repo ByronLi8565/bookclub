@@ -413,7 +413,7 @@ export const updatePresence = (
       return [{ ...model, deletingId: null }, []];
     case "LoadedGroupImages":
       return message.groupRef === model.groupRef
-        ? [{ ...model, images: message.images }, []]
+        ? [{ ...model, images: message.images, imageError: null }, []]
         : [model, []];
     case "FailedGroupImages":
       return message.groupRef === model.groupRef

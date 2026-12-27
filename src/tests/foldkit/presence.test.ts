@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
+import { Effect } from "effect";
 import { Story } from "foldkit/test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AskToDeleteImage,
   CancelledBookDelete,
@@ -16,6 +17,9 @@ import {
   DeleteGroupImage,
   DeletedBook,
   DeletedGroupImage,
+  DownloadBookCopy,
+  FailedBookDownload,
+  FailedGroupImages,
   LoadGroupImages,
   LoadedGroupImages,
   OpenedPresence,
@@ -35,6 +39,9 @@ import {
 } from "../../client/foldkit/presence.ts";
 import { renderFoldkit } from "../parity/render.ts";
 import { GroupRole, type GroupSummary, type RosterEntry } from "../../shared/types/groups.ts";
+
+let respond: () => Promise<Response> = () => Promise.reject(new TypeError("Failed to fetch"));
+vi.stubGlobal("fetch", () => respond());
 
 const GROUP_REF = "parity-club-abc123";
 
@@ -138,6 +145,36 @@ describe("Foldkit presence stories", () => {
     );
 
     expect(afterLateAnswer).toBe(current);
+  });
+
+  it("takes the load error away once a retry brings the images", () => {
+    Story.story(
+      updatePresence,
+      Story.given(opened()),
+      Story.message(ChangedPresencePage({ page: "images" })),
+      Story.Command.resolve(LoadGroupImages, FailedGroupImages({ groupRef: GROUP_REF })),
+      Story.model((model) => expect(model.imageError).toBe("Could not load images.")),
+      Story.message(ChangedPresencePage({ page: "books" })),
+      Story.message(ChangedPresencePage({ page: "images" })),
+      Story.Command.resolve(
+        LoadGroupImages,
+        LoadedGroupImages({ groupRef: GROUP_REF, images: [image] }),
+      ),
+      Story.model((model) => expect(model.imageError).toBeNull()),
+    );
+  });
+
+  it.each([
+    ["the server cannot be reached", () => Promise.reject(new TypeError("Failed to fetch"))],
+    [
+      "the server refuses",
+      () =>
+        Promise.resolve(Response.json({ _tag: "NotFound", error: "not_found" }, { status: 404 })),
+    ],
+  ])("answers a book download with a failure, not a crash, when %s", async (_, answer) => {
+    respond = answer;
+    const download = DownloadBookCopy({ groupRef: GROUP_REF, sourceId: "source-1" });
+    expect(await Effect.runPromise(download.effect)).toEqual(FailedBookDownload());
   });
 
   it("asks before it deletes an upload, then drops that upload", () => {
