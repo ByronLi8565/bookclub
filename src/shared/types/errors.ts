@@ -1,46 +1,34 @@
 import * as Schema from "effect/Schema";
 import { GroupFailureReason } from "./groups.ts";
 
-export const ApiError = {
-  InternalError: "internal_error",
-  Unauthenticated: "unauthenticated",
-  InvalidRequest: "invalid_request",
-  InvalidName: "invalid_name",
-  InvalidEmail: "invalid_email",
-  IdExhausted: "id_exhausted",
-  UnsupportedType: "unsupported_type",
-  NoBook: "no_book",
-  KindMismatch: "kind_mismatch",
-  TooLarge: "too_large",
-  InvalidBackup: "invalid_backup",
-  BackupClubMismatch: "backup_club_mismatch",
-  MissingKey: "missing_key",
-  RestoreFailed: "restore_failed",
-  RateLimited: "rate_limited",
-  NoPending: "no_pending",
-  Expired: "expired",
-  TooManyAttempts: "too_many_attempts",
-  BadCode: "bad_code",
-  NoPassword: "no_password",
-  BadPassword: "bad_password",
-  NoUser: "no_user",
-  BadCurrent: "bad_current",
-  WeakPassword: "weak_password",
-  ChallengeExpired: "challenge_expired",
-  VerificationFailed: "verification_failed",
-  NoPasskeys: "no_passkeys",
-  UnknownCredential: "unknown_credential",
-} as const;
-
-export type ApiError = (typeof ApiError)[keyof typeof ApiError] | GroupFailureReason;
-
-export const ApiErrorReason = { Empty: "empty", TooLong: "too_long" } as const;
-
-export type ApiErrorReason = string;
-
-export const ApiErrorSchema = Schema.Union([
-  ...Object.values(ApiError).map(Schema.Literal),
-  ...Object.values(GroupFailureReason).map(Schema.Literal),
+export const ApiErrorSchema = Schema.Literals([
+  "internal_error",
+  "unauthenticated",
+  "invalid_request",
+  "invalid_name",
+  "invalid_email",
+  "id_exhausted",
+  "unsupported_type",
+  "no_book",
+  "kind_mismatch",
+  "too_large",
+  "invalid_backup",
+  "backup_club_mismatch",
+  "missing_key",
+  "restore_failed",
+  "rate_limited",
+  "no_pending",
+  "expired",
+  "too_many_attempts",
+  "bad_code",
+  "no_password",
+  "bad_password",
+  "no_user",
+  "bad_current",
+  "weak_password",
+  "challenge_expired",
+  "verification_failed",
+  "no_passkeys",
+  "unknown_credential",
+  ...Object.values(GroupFailureReason),
 ]);
-
-export const ApiErrorReasonSchema = Schema.String;

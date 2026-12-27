@@ -1,5 +1,3 @@
-export type SourceHealthStatus = "ok" | "warn" | "error";
-
 export interface SourceCapabilities {
   selectableText: boolean;
   textAnchors: boolean;
@@ -8,11 +6,9 @@ export interface SourceCapabilities {
 }
 
 export type SourceWarningCode =
-  | "partial_text_layer"
   | "low_text_coverage"
   | "large_file"
   | "mixed_page_support"
-  | "rotated_pages"
   | "unusual_text_encoding";
 
 export type SourceErrorCode =
@@ -20,36 +16,29 @@ export type SourceErrorCode =
   | "parse_failed"
   | "encrypted"
   | "no_text_layer"
-  | "anchor_capture_failed"
-  | "anchor_locate_failed";
+  | "anchor_capture_failed";
 
 export interface SourceHealthIssue {
   code: SourceWarningCode | SourceErrorCode;
   message: string;
-  page?: number;
 }
 
 export type SourceHealth =
-  | { status: "ok"; capabilities: SourceCapabilities; checkedAt: string }
-  | {
-      status: "warn";
-      capabilities: SourceCapabilities;
-      warnings: SourceHealthIssue[];
-      checkedAt: string;
-    }
-  | { status: "error"; errors: SourceHealthIssue[]; checkedAt: string };
+  | { status: "ok"; capabilities: SourceCapabilities }
+  | { status: "warn"; capabilities: SourceCapabilities; warnings: SourceHealthIssue[] }
+  | { status: "error"; errors: SourceHealthIssue[] };
 
 export function healthOk(capabilities: SourceCapabilities): SourceHealth {
-  return { status: "ok", capabilities, checkedAt: new Date().toISOString() };
+  return { status: "ok", capabilities };
 }
 
 export function healthWarn(
   capabilities: SourceCapabilities,
   warnings: SourceHealthIssue[],
 ): SourceHealth {
-  return { status: "warn", capabilities, warnings, checkedAt: new Date().toISOString() };
+  return { status: "warn", capabilities, warnings };
 }
 
 export function healthError(errors: SourceHealthIssue[]): SourceHealth {
-  return { status: "error", errors, checkedAt: new Date().toISOString() };
+  return { status: "error", errors };
 }

@@ -2,8 +2,6 @@ import * as Schema from "effect/Schema";
 import { Note } from "../types/notes.ts";
 import { APPLIED_OP_RING, type NoteState } from "./noteState.ts";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 /**
  * Where a copy of a club's notes stands. `rev` counts the server's commits;
  * `epoch` names one unbroken history of them, and changes whenever the history
@@ -11,7 +9,7 @@ type SchemaType<S extends Schema.Top> = S["Type"];
  * number is never compared across two different histories.
  */
 export const NoteCursor = Schema.Struct({ epoch: Schema.String, rev: Schema.Number });
-export interface NoteCursor extends SchemaType<typeof NoteCursor> {}
+export interface NoteCursor extends Schema.Schema.Type<typeof NoteCursor> {}
 
 /**
  * The notes that changed between two revisions, each in its state at `rev`.
@@ -28,7 +26,7 @@ export const NoteChanges = Schema.Struct({
   appliedOpIds: Schema.mutable(Schema.Array(Schema.String)),
   nextSeq: Schema.Number,
 });
-export interface NoteChanges extends SchemaType<typeof NoteChanges> {}
+export interface NoteChanges extends Schema.Schema.Type<typeof NoteChanges> {}
 
 /** The socket frame that carries a commit's changes to every reader. */
 export const NOTES_CHANGED = "notes";

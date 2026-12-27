@@ -1,7 +1,5 @@
 import * as Schema from "effect/Schema";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
-
 const EpubReadingPosition = Schema.Struct({
   kind: Schema.tag("epub"),
   cfi: Schema.String,
@@ -48,12 +46,7 @@ export const ReadingPositionResponse = Schema.Struct({
   position: Schema.NullOr(StoredReadingPosition),
 });
 
-const ReadingPositionSyncStatus = Schema.Union([
-  Schema.Literal("dirty"),
-  Schema.Literal("syncing"),
-  Schema.Literal("clean"),
-  Schema.Literal("error"),
-]);
+const ReadingPositionSyncStatus = Schema.Literals(["dirty", "syncing", "clean", "error"]);
 
 export const ReadingPositionRecord = Schema.Struct({
   position: StoredReadingPosition,
@@ -69,4 +62,4 @@ export const ReadingPositionCache = Schema.Record(Schema.String, ReadingPosition
 
 export type SourceReadingPosition = typeof SourceReadingPosition.Type;
 export type StoredReadingPosition = typeof StoredReadingPosition.Type;
-export interface ReadingPositionRecord extends SchemaType<typeof ReadingPositionRecord> {}
+export interface ReadingPositionRecord extends Schema.Schema.Type<typeof ReadingPositionRecord> {}

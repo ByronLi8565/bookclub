@@ -11,7 +11,7 @@ import {
   RosterEntry,
   type SourceMeta,
 } from "../../shared/types/groups.ts";
-import { contentTypeFor, extensionFor, type SourceKind } from "../../shared/types/sources.ts";
+import { contentTypeFor, type SourceKind } from "../../shared/types/sources.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { downloadFile } from "../logic/files/browserDownload.ts";
@@ -287,9 +287,7 @@ const fetchBookFile = (groupRef: string, sourceId: string): Effect.Effect<File> 
     // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
     const blob = new Blob([...bytes] as BlobPart[]);
     const kind = sniffSourceKind(await blob.slice(0, 4).arrayBuffer());
-    const file = new File([blob], `${sourceId}.${extensionFor(kind)}`, {
-      type: contentTypeFor(kind),
-    });
+    const file = new File([blob], `${sourceId}.${kind}`, { type: contentTypeFor(kind) });
     await putCachedSource(sourceId, file);
     return file;
   });

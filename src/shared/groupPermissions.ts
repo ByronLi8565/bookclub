@@ -2,15 +2,8 @@ import { GroupRole } from "./types/groups.ts";
 
 export const GroupAction = {
   ViewClub: "view-club",
-  ViewRoster: "view-roster",
   ReadBook: "read-book",
-  TrackReadingPosition: "track-reading-position",
   CreateNote: "create-note",
-  ReplyToNote: "reply-to-note",
-  EditOwnNote: "edit-own-note",
-  DeleteOwnNote: "delete-own-note",
-  RebindOwnHighlight: "rebind-own-highlight",
-  RebindAnyHighlight: "rebind-any-highlight",
   UploadNoteImage: "upload-note-image",
   DeleteAnyImage: "delete-any-image",
   InviteMember: "invite-member",
@@ -37,17 +30,10 @@ const ROLE_LEVEL = {
   [GroupRole.Owner]: 3,
 } satisfies Record<GroupRole, number>;
 
-export const ACTION_MINIMUM_ROLE = {
+const ACTION_MINIMUM_ROLE = {
   [GroupAction.ViewClub]: GroupRole.Visitor,
-  [GroupAction.ViewRoster]: GroupRole.Visitor,
   [GroupAction.ReadBook]: GroupRole.Visitor,
-  [GroupAction.TrackReadingPosition]: GroupRole.Visitor,
   [GroupAction.CreateNote]: GroupRole.Member,
-  [GroupAction.ReplyToNote]: GroupRole.Member,
-  [GroupAction.EditOwnNote]: GroupRole.Member,
-  [GroupAction.DeleteOwnNote]: GroupRole.Member,
-  [GroupAction.RebindOwnHighlight]: GroupRole.Member,
-  [GroupAction.RebindAnyHighlight]: GroupRole.Admin,
   [GroupAction.UploadNoteImage]: GroupRole.Member,
   [GroupAction.DeleteAnyImage]: GroupRole.Admin,
   [GroupAction.InviteMember]: GroupRole.Member,

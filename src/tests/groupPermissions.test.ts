@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ACTION_MINIMUM_ROLE, GroupAction, permits } from "../shared/groupPermissions.ts";
+import { GroupAction, permits } from "../shared/groupPermissions.ts";
 import { GroupRole } from "../shared/types/groups.ts";
 
 describe("group permissions", () => {
-  it("keeps every action in the policy table", () => {
-    expect(Object.keys(ACTION_MINIMUM_ROLE).toSorted()).toEqual(
-      Object.values(GroupAction).toSorted(),
-    );
-  });
-
   it("gives visitors read-only access", () => {
     expect(permits(GroupRole.Visitor, GroupAction.ViewClub)).toBe(true);
     expect(permits(GroupRole.Visitor, GroupAction.ReadBook)).toBe(true);

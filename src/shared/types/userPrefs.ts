@@ -1,18 +1,10 @@
 import * as Schema from "effect/Schema";
-import { Appearance, DEFAULT_APPEARANCE, ThemeId, ThemeTokens } from "./theme.ts";
+import * as Struct from "effect/Struct";
+import { Appearance, DEFAULT_APPEARANCE } from "./theme.ts";
 
-type SchemaType<S extends Schema.Top> = S["Type"];
+export const SmartArrows = Schema.Literals(["off", "smooth", "instant"]);
 
-export const SmartArrows = Schema.Union([
-  Schema.Literal("off"),
-  Schema.Literal("smooth"),
-  Schema.Literal("instant"),
-]);
-
-export const ReadingPositionOpenPolicy = Schema.Union([
-  Schema.Literal("prefer-local"),
-  Schema.Literal("prefer-sync"),
-]);
+export const ReadingPositionOpenPolicy = Schema.Literals(["prefer-local", "prefer-sync"]);
 
 // "auto" shows a two-page (book) spread for PDFs only when it fits nicely
 // (wide enough viewport); otherwise it falls back to a single page.
@@ -37,26 +29,9 @@ export const UserPrefs = Schema.Struct({
 });
 
 export const UserPrefsPatch = Schema.Struct({
-  reader: Schema.optionalKey(
-    Schema.Struct({
-      smartArrows: Schema.optionalKey(SmartArrows),
-      readingPositionOpenPolicy: Schema.optionalKey(ReadingPositionOpenPolicy),
-      pdfPageLayout: Schema.optionalKey(PdfPageLayout),
-    }),
-  ),
-  notes: Schema.optionalKey(
-    Schema.Struct({
-      showAvatars: Schema.optionalKey(Schema.Boolean),
-      hashtagsAddTags: Schema.optionalKey(Schema.Boolean),
-      showHashtags: Schema.optionalKey(Schema.Boolean),
-    }),
-  ),
-  appearance: Schema.optionalKey(
-    Schema.Struct({
-      themeId: Schema.optionalKey(ThemeId),
-      customColors: Schema.optionalKey(ThemeTokens),
-    }),
-  ),
+  reader: Schema.optionalKey(ReaderPrefs.mapFields(Struct.map(Schema.optionalKey))),
+  notes: Schema.optionalKey(NotesPrefs.mapFields(Struct.map(Schema.optionalKey))),
+  appearance: Schema.optionalKey(Appearance.mapFields(Struct.map(Schema.optionalKey))),
 });
 
 export const UserPrefsResponse = Schema.Struct({ prefs: UserPrefs });
@@ -65,8 +40,8 @@ export const SetUserPrefsRequest = Schema.Struct({ prefs: UserPrefs });
 export type SmartArrows = typeof SmartArrows.Type;
 export type ReadingPositionOpenPolicy = typeof ReadingPositionOpenPolicy.Type;
 export type PdfPageLayout = typeof PdfPageLayout.Type;
-export interface UserPrefs extends SchemaType<typeof UserPrefs> {}
-export interface UserPrefsPatch extends SchemaType<typeof UserPrefsPatch> {}
+export interface UserPrefs extends Schema.Schema.Type<typeof UserPrefs> {}
+export interface UserPrefsPatch extends Schema.Schema.Type<typeof UserPrefsPatch> {}
 
 export const DEFAULT_USER_PREFS: UserPrefs = {
   reader: {
@@ -85,5 +60,3 @@ export function mergeUserPrefs(raw: UserPrefsPatch | null | undefined): UserPref
     appearance: { ...DEFAULT_USER_PREFS.appearance, ...raw?.appearance },
   };
 }
-
-export { THEME_LABELS, THEME_PRESETS, ThemeId, ThemeTokens, resolveThemeTokens } from "./theme.ts";

@@ -1,17 +1,7 @@
+import { HIGHLIGHT_TAG } from "../types/notes.ts";
+
 export const MAX_NOTE_TAGS = 30;
 export const MAX_NOTE_TAG_LENGTH = 100;
-
-export interface SemanticTagDefinition {
-  reserved: boolean;
-  hidden?: boolean;
-}
-
-// Semantic tags share the user-facing namespace so they remain composable with
-// ordinary tags. Reserved tags are changed by their owning workflow rather than
-// by the generic tag editor.
-export const SEMANTIC_TAGS = new Map<string, SemanticTagDefinition>([
-  ["highlight", { reserved: true, hidden: true }],
-]);
 
 export function normalizeTag(input: string): string | null {
   const normalized = input
@@ -26,7 +16,6 @@ export function normalizeTag(input: string): string | null {
     .replaceAll(/\/{2,}/gu, "/")
     .replaceAll(/^[-/]+|[-/]+$/gu, "");
   if (!normalized || normalized.length > MAX_NOTE_TAG_LENGTH) return null;
-  if (normalized.split("/").some((segment) => segment.length === 0)) return null;
   return normalized;
 }
 
@@ -40,18 +29,13 @@ export function normalizeTags(inputs: readonly string[]): string[] {
   return [...tags].toSorted();
 }
 
+// Reserved tags are changed by their owning workflow, not the generic tag editor.
 export function isReservedTag(tag: string): boolean {
-  const definition = SEMANTIC_TAGS.get(tag);
-  return definition?.reserved ?? false;
+  return tag === HIGHLIGHT_TAG;
 }
 
 export function isHiddenTag(tag: string): boolean {
-  const definition = SEMANTIC_TAGS.get(tag);
-  return definition?.hidden ?? false;
-}
-
-export function editableTags(tags: readonly string[] | undefined): string[] {
-  return normalizeTags(tags ?? []).filter((tag) => !isReservedTag(tag));
+  return tag === HIGHLIGHT_TAG;
 }
 
 const INLINE_TAG_PATTERN = /(^|[\s([{])##([\p{Letter}\p{Number}_][\p{Letter}\p{Number}_/-]*)/gu;

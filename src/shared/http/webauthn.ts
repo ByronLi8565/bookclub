@@ -20,11 +20,8 @@ const hasCredentialEnvelope = (value: unknown): value is CredentialEnvelope =>
   isRecord(value) &&
   hasString(value, "id") &&
   hasString(value, "rawId") &&
-  "type" in value &&
   value.type === "public-key" &&
-  "clientExtensionResults" in value &&
   isRecord(value.clientExtensionResults) &&
-  "response" in value &&
   isRecord(value.response) &&
   hasString(value.response, "clientDataJSON");
 

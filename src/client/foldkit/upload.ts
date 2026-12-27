@@ -38,11 +38,7 @@ const BookCapabilities = Schema.Struct({
   pageNavigation: Schema.Boolean,
 });
 
-const BookHealthIssue = Schema.Struct({
-  code: Schema.String,
-  message: Schema.String,
-  page: Schema.NullOr(Schema.Number),
-});
+const BookHealthIssue = Schema.Struct({ code: Schema.String, message: Schema.String });
 
 /**
  * `SourceHealth` is a union whose error arm carries no capabilities; flattened
@@ -132,14 +128,9 @@ export type UploadMessage = typeof UploadMessage.Type;
 
 export const isUploadMessage = tagGuard(UploadMessage);
 
-const healthIssue = (issue: {
-  code: string;
-  message: string;
-  page?: number;
-}): typeof BookHealthIssue.Type => ({
+const healthIssue = (issue: { code: string; message: string }): typeof BookHealthIssue.Type => ({
   code: issue.code,
   message: issue.message,
-  page: issue.page ?? null,
 });
 
 const bookHealth = (health: SourceHealth): BookHealth =>
@@ -373,7 +364,7 @@ const CAPABILITY_ROWS: readonly {
 const healthRows = (health: BookHealth): readonly InfoRow[] => {
   if (health.status === "error") {
     return health.issues.map((issue) => ({
-      key: `error:${issue.code}:${issue.page ?? "all"}`,
+      key: `error:${issue.code}`,
       label: "Problem",
       value: issue.message,
       status: "error" as const,
@@ -390,7 +381,7 @@ const healthRows = (health: BookHealth): readonly InfoRow[] => {
           status: capabilities[key] ? ("ok" as const) : ("error" as const),
         }))),
     ...health.issues.map((issue) => ({
-      key: `warning:${issue.code}:${issue.page ?? "all"}`,
+      key: `warning:${issue.code}`,
       label: "Warning",
       value: issue.message,
       status: "warn" as const,

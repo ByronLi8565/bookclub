@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   completedNoteHashtagCursor,
-  editableTags,
   isHiddenTag,
   isReservedTag,
   normalizeTag,
@@ -42,6 +41,5 @@ describe("note tags", () => {
   it("keeps semantic tags in the common namespace while reserving their editing", () => {
     expect(isReservedTag("highlight")).toBe(true);
     expect(isHiddenTag("highlight")).toBe(true);
-    expect(editableTags(["highlight", "question"])).toEqual(["question"]);
   });
 });

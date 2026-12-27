@@ -19,6 +19,14 @@ import {
 
 const Image = Schema.Struct({ id: Schema.String, contentType: Schema.String, size: Schema.Number });
 
+const BookErrors = [
+  BadRequestError,
+  UnauthenticatedError,
+  ForbiddenError,
+  NotFoundError,
+  InternalErrorSchema,
+] as const;
+
 export const AccountsHttp = HttpApiGroup.make("accounts")
   .add(
     HttpApiEndpoint.get("prefs", "/me/prefs", {
@@ -33,24 +41,12 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
     HttpApiEndpoint.get("readingPosition", "/me/reading-position", {
       query: { groupId: Schema.String, sourceId: Schema.String },
       success: ReadingPositionResponse,
-      error: [
-        BadRequestError,
-        UnauthenticatedError,
-        ForbiddenError,
-        NotFoundError,
-        InternalErrorSchema,
-      ],
+      error: BookErrors,
     }),
     HttpApiEndpoint.put("setReadingPosition", "/me/reading-position", {
       payload: SetReadingPositionRequest,
       success: ReadingPositionResponse,
-      error: [
-        BadRequestError,
-        UnauthenticatedError,
-        ForbiddenError,
-        NotFoundError,
-        InternalErrorSchema,
-      ],
+      error: BookErrors,
     }),
     HttpApiEndpoint.get("bookmarks", "/me/bookmarks", {
       query: { groupId: Schema.String, sourceId: Schema.String },
@@ -60,13 +56,7 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
     HttpApiEndpoint.put("setBookmark", "/me/bookmarks", {
       payload: SetBookmarkRequest,
       success: BookmarksResponse,
-      error: [
-        BadRequestError,
-        UnauthenticatedError,
-        ForbiddenError,
-        NotFoundError,
-        InternalErrorSchema,
-      ],
+      error: BookErrors,
     }),
     HttpApiEndpoint.put("uploadAvatar", "/me/avatar", {
       payload: FileUpload(MAX_IMAGE_UPLOAD_BYTES),

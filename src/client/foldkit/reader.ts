@@ -10,12 +10,7 @@ import {
   type BookmarkColor as BookmarkColorType,
 } from "../../shared/types/bookmarks.ts";
 import { SourceReadingPosition } from "../../shared/types/readingPositions.ts";
-import {
-  contentTypeFor,
-  extensionFor,
-  SourceKind,
-  type SourceSummary,
-} from "../../shared/types/sources.ts";
+import { contentTypeFor, SourceKind, type SourceSummary } from "../../shared/types/sources.ts";
 import {
   PdfPageLayout,
   ReadingPositionOpenPolicy,
@@ -463,9 +458,7 @@ const loadBookBytes = async (sourceId: string, groupRef: string): Promise<ArrayB
   // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
   const blob = new Blob([...bytes] as BlobPart[]);
   const kind = sniffSourceKind(await blob.slice(0, 4).arrayBuffer());
-  const file = new File([blob], `${sourceId}.${extensionFor(kind)}`, {
-    type: contentTypeFor(kind),
-  });
+  const file = new File([blob], `${sourceId}.${kind}`, { type: contentTypeFor(kind) });
   void putCachedSource(sourceId, file);
   return file.arrayBuffer();
 };

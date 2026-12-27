@@ -3,8 +3,7 @@ export function canonicalEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export function normalizeEmail(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
+export function normalizeEmail(raw: string): string | null {
   const email = canonicalEmail(raw);
   return /^[^@\s]+@[^@\s]+$/u.test(email) ? email : null;
 }
