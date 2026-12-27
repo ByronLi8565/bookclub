@@ -5,8 +5,8 @@
   display: flex;
 }
 
+.home-info-button,
 .presence-indicator,
-.settings-button,
 .workspace-info-button {
   height: 32px;
   display: inline-flex;
@@ -14,8 +14,10 @@
   justify-content: center;
 }
 
+.home-settings-button,
 .settings-button {
   width: 32px;
+  height: 32px;
 
   & svg {
     width: 16px;
@@ -24,6 +26,7 @@
   }
 }
 
+.home-info-button,
 .workspace-info-button {
   width: 32px;
   padding: 0;
@@ -93,22 +96,10 @@
 }
 
 .settings-user-avatar {
-  display: grid;
-  place-items: center;
   width: 72px;
   height: 72px;
   overflow: hidden;
-  border: var(--line);
-  background: var(--color-text);
-  color: var(--color-background);
   font-size: 28px;
-  font-weight: 700;
-
-  & img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
 }
 
 .modal-body .settings-text-submit-form {

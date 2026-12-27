@@ -350,25 +350,10 @@
 }
 
 .note-avatar {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
   width: 40px;
   height: 40px;
-  border: var(--line);
-  background: var(--color-text);
-  color: var(--color-background);
-  font-weight: 700;
   font-size: 15px;
   overflow: hidden;
-
-  & img {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
-  }
 }
 
 /* Replies sit under a smaller avatar so the thread hierarchy still reads. */
