@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import type { Command } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
-import { infoCards, type InfoCard } from "../logic/info/infoCards.ts";
+import { infoCards } from "../logic/info/infoCards.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView, type ModalTab } from "./modal.ts";
 import { noteBodyView } from "./noteBody.ts";
@@ -14,16 +14,13 @@ interface InfoPageTab extends ModalTab<InfoPage> {
   readonly empty: string;
 }
 
-/** React's `PAGES`: the tab row, the modal title, and the empty line all come
- *  from the same table, so a page cannot show one page's cards under another's
- *  heading. */
+/** One table, so a page cannot show its cards under another page's heading. */
 const PAGES: readonly [InfoPageTab, InfoPageTab] = [
   { id: "info", label: "INFO", empty: "no info cards yet" },
   { id: "release", label: "RELEASE LOG", empty: "no release cards yet" },
 ];
 
-/** Info cards carry no references, and React hands `NoteCardView` an empty map
- *  so a `[[1]]` in a card stays literal text. */
+/** Empty, so a `[[1]]` in a card stays literal text. */
 const NO_REFS: ReadonlyMap<number, string> = new Map();
 
 export const InfoModel = Schema.Struct({ page: InfoPage });
@@ -50,14 +47,8 @@ export const updateInfo = (
 
 export interface InfoViewContext<Message> {
   readonly onClose: Message;
-  /** The cards to show. Defaults to the ones bundled from `info_cards/`, which
-   *  is where React reads them from; a caller supplying its own is how the
-   *  screen is exercised against a card set it chooses. */
-  readonly cards?: readonly InfoCard[];
 }
 
-/** React's `NoteCardView` as the info screen uses it: no id, no jump button, no
- *  tags, no actions — a sequence number, a title, and the body. */
 const infoCardView = <Message>(
   seq: number,
   title: string,
@@ -85,11 +76,11 @@ const infoCardView = <Message>(
 
 export const infoView = <Message>(
   model: InfoModel,
-  { onClose, cards: source = infoCards }: InfoViewContext<Message>,
+  { onClose }: InfoViewContext<Message>,
   h: HtmlBuilder<Message | InfoMessage>,
 ): Html => {
   const activePage = PAGES.find((page) => page.id === model.page) ?? PAGES[0];
-  const cards = source.filter((card) => card.page === model.page);
+  const cards = infoCards.filter((card) => card.page === model.page);
 
   return modalView({ title: activePage.label, className: "home-info-panel", onClose }, h, [
     h.div(

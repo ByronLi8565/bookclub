@@ -60,8 +60,6 @@ export const InspectedBook = Schema.Struct({
   token: Schema.String,
   fileName: Schema.String,
   fileSize: Schema.Number,
-  kind: Schema.String,
-  contentType: Schema.String,
   title: Schema.NullOr(Schema.String),
   author: Schema.NullOr(Schema.String),
   wordCount: Schema.NullOr(Schema.Number),
@@ -101,7 +99,6 @@ export const SelectedBookFile = m("SelectedBookFile", { file: FoldkitFile.File }
 export const CompletedBookInspection = m("CompletedBookInspection", { book: InspectedBook });
 export const FailedBookInspection = m("FailedBookInspection", {
   token: Schema.String,
-  reason: Schema.Literals(["unsupported_type", "read_failed"]),
   message: Schema.String,
 });
 export const StartedBookFieldEdit = m("StartedBookFieldEdit", {
@@ -168,8 +165,6 @@ export const InspectBook = Command.define("InspectBook", {
                 token,
                 fileName: file.name,
                 fileSize: file.size,
-                kind: inspection.kind,
-                contentType: inspection.contentType,
                 title: inspection.metadata.title,
                 author: inspection.metadata.author,
                 wordCount: inspection.metadata.wordCount,
@@ -177,7 +172,7 @@ export const InspectBook = Command.define("InspectBook", {
                 health: bookHealth(inspection.health),
               },
             })
-          : FailedBookInspection({ token, reason: inspection.reason, message: inspection.message }),
+          : FailedBookInspection({ token, message: inspection.message }),
       ),
     ),
 });

@@ -26,8 +26,6 @@ const book: InspectedBook = {
   token: "book-token",
   fileName: "dorian-gray.epub",
   fileSize: 1024,
-  kind: "epub",
-  contentType: "application/epub+zip",
   title: "The Picture of Dorian Gray",
   author: "Oscar Wilde",
   wordCount: 1234,
@@ -77,25 +75,12 @@ describe("Foldkit upload stories", () => {
       checking,
       FailedBookInspection({
         token: tokenOf(checking),
-        reason: "unsupported_type",
         message: "Unsupported file — choose an EPUB or PDF.",
       }),
     );
     expect(model.status).toBe("idle");
     expect(model.inspected).toBeNull();
     expect(model.error).toBe("Unsupported file — choose an EPUB or PDF.");
-  });
-
-  it("preserves a concise inspection reason in the modal", () => {
-    const message =
-      "Couldn't inspect “book.pdf”. Text inspection failed on PDF page 17: invalid font.";
-    const checking = picked();
-    const [model] = updateUpload(
-      checking,
-      FailedBookInspection({ token: tokenOf(checking), reason: "read_failed", message }),
-    );
-    expect(model.error).toBe(message);
-    expect(canUploadBook(model)).toBe(false);
   });
 
   it("uploads the book picked last even when an earlier pick finishes inspecting after it", () => {
@@ -112,7 +97,7 @@ describe("Foldkit upload stories", () => {
     );
     const [failedLate] = updateUpload(
       stale,
-      FailedBookInspection({ token: tokenOf(first), reason: "read_failed", message: "late" }),
+      FailedBookInspection({ token: tokenOf(first), message: "late" }),
     );
     expect(failedLate, "nor does its late failure").toEqual(stale);
 

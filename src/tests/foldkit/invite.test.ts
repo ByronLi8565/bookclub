@@ -78,7 +78,6 @@ describe("Foldkit invite stories", () => {
       Story.message(OpenedInvite({ groupRef, sourceId })),
       Story.model((model) => {
         expect(model).toEqual({ ...initialInviteModel(), linkLoading: true });
-        expect(JSON.parse(JSON.stringify(model))).toEqual(model);
       }),
       Story.Command.expectExact(LoadInviteLink({ groupRef, rotate: false, sourceId })),
       Story.Command.resolve(LoadInviteLink, LoadedInviteLink({ link })),

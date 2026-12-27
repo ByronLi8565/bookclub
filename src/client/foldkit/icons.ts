@@ -1,22 +1,17 @@
 import type { Html, HtmlBuilder } from "foldkit/html";
 
-/**
- * These feather icons used to be `<img src="...svg">`, but an `<img>` loads an
- * SVG as its own isolated document — `stroke="currentColor"` inside it
- * resolves against that document's own default color, never the host page's
- * `--color-text`, so the icon stayed black under every theme. Inlining the
- * markup (as `upload.ts`'s icon already did) lets it inherit like any other
- * element.
- */
-const strokeIcon = <Message>(
+/** Inlined, not `<img>`: an external SVG resolves `currentColor` against its own
+ *  document, so the icon would ignore the theme. */
+export const strokeIcon = <Message>(
   h: HtmlBuilder<Message>,
   strokeWidth: string,
   children: readonly Html[],
+  size = "24",
 ): Html =>
   h.svg(
     [
-      h.Width("24"),
-      h.Height("24"),
+      h.Width(size),
+      h.Height(size),
       h.ViewBox("0 0 24 24"),
       h.Fill("none"),
       h.Stroke("currentColor"),
