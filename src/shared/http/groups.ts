@@ -122,7 +122,7 @@ export const GroupsHttp = HttpApiGroup.make("groups")
       },
       payload: FileUpload(MAX_BOOK_UPLOAD_BYTES),
       success: Schema.Struct({ hash: Schema.String }),
-      error: GroupErrors,
+      error: [TooLargeError, ...GroupErrors],
     }),
     HttpApiEndpoint.get("book", "/groups/:groupRef/book", {
       params: GroupRef,
