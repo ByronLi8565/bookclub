@@ -439,6 +439,22 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     });
   }
 
+  dataAccess(
+    callerId: string,
+    action: GroupAction,
+  ): GroupResult<{ groupId: string; role: GroupRole }> {
+    const access = this.requireAction(callerId, action);
+    return access.ok ? { ...access, groupId: this.state.groupId } : access;
+  }
+
+  dataAccessWithSummary(
+    callerId: string,
+    action: GroupAction,
+  ): GroupResult<{ summary: GroupSummary }> {
+    const access = this.requireAction(callerId, action);
+    return access.ok ? { ok: true, summary: this.summary() } : access;
+  }
+
   getSummary(): GroupSummary | null {
     return this.state.groupId === "" ? null : this.summary();
   }
