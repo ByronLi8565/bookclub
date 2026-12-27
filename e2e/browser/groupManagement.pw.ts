@@ -214,6 +214,40 @@ test("Library · deleting the open book requires its title and opens the remaini
   expect(deletedSource.status(), "the removed book is no longer downloadable").toBe(404);
 });
 
+test("Library · choosing a PDF shows how much of it has been checked, then its editable details", async ({
+  page,
+}) => {
+  const { ref } = await seedWorkspace(page.context(), books.epub);
+  await openWorkspace(page, ref, books.epub.ready);
+  // The bar is gone once the check ends, so every value it takes is recorded as it renders.
+  const checked = await page.evaluateHandle(() => {
+    const seen: number[] = [];
+    new MutationObserver(() => {
+      const bar = document.querySelector('.modal--upload [role="progressbar"]');
+      if (bar !== null) seen.push(Number(bar.getAttribute("aria-valuenow")));
+    }).observe(document.body, { attributes: true, childList: true, subtree: true });
+    return seen;
+  });
+
+  const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
+  await expect(dialog.getByTitle("Upload book")).toBeEnabled({ timeout: 30_000 });
+  await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+  const seen = await checked.jsonValue();
+  expect(seen, "the bar only moves forward").toEqual(seen.toSorted((a, b) => a - b));
+  expect(
+    seen.some((percent) => percent > 0 && percent < 100),
+    "the reader sees the check part-way through",
+  ).toBe(true);
+
+  await dialog.getByTitle("Double-click to edit title").dblclick();
+  const title = dialog.getByRole("textbox", { name: "title" });
+  await expect(title, "the field sits in its row rather than filling the modal").toHaveCSS(
+    "padding",
+    "0px 4px",
+  );
+  expect((await title.boundingBox())?.width).toBeLessThanOrEqual(260);
+});
+
 test("Library · an open reader can add a PDF after inspection assets retire", async ({ page }) => {
   const { ref } = await seedWorkspace(page.context(), books.epub);
   await openWorkspace(page, ref, books.epub.ready);

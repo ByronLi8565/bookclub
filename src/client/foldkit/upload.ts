@@ -1,11 +1,11 @@
-import { Effect, Option, Schema } from "effect";
-import { Command } from "foldkit";
+import { Effect, Option, Schema, Stream } from "effect";
+import { Command, Subscription } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { formatBytes } from "../../shared/format.ts";
 import { groupUrlName, type GroupUrlParts } from "../../shared/groupUrls.ts";
-import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
+import { MAX_BOOK_UPLOAD_BYTES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import type { SourceHealth } from "../../shared/types/sourceHealth.ts";
 import { inspectSource } from "../logic/sources/checkHealth.ts";
 // The reader and the presence modal both import this outright, so it is in the
@@ -29,6 +29,29 @@ const selectedFiles = new Map<string, File>();
 const rememberSelectedFile = (token: string, file: File): void => {
   selectedFiles.clear();
   selectedFiles.set(token, file);
+};
+
+interface InspectionProgress {
+  readonly token: string;
+  readonly percent: number;
+}
+
+const INSPECTION_PROGRESS_EVENT = "inspection-progress";
+
+/** A Command answers with one Message, so how far `InspectBook` has got goes out
+ *  as events that a Subscription turns into Messages. */
+const inspections = new EventTarget();
+
+/** A book reports every page or chapter; only a changed percent is worth a render. */
+const announceProgress = (token: string): ((fraction: number) => void) => {
+  let announced = 0;
+  return (fraction) => {
+    const percent = Math.round(fraction * 100);
+    if (percent === announced) return;
+    announced = percent;
+    const detail: InspectionProgress = { token, percent };
+    inspections.dispatchEvent(new CustomEvent(INSPECTION_PROGRESS_EVENT, { detail }));
+  };
 };
 
 const BookCapabilities = Schema.Struct({
@@ -69,6 +92,7 @@ export const UploadModel = Schema.Struct({
   /** The file the reader picked last. An earlier, slower inspection can finish
    *  after it, and adopting that one would upload a book they replaced. */
   inspectingToken: Schema.NullOr(Schema.String),
+  inspectedPercent: Schema.Number,
   inspected: Schema.NullOr(InspectedBook),
   error: Schema.NullOr(Schema.String),
   dragging: Schema.Boolean,
@@ -82,6 +106,7 @@ export type UploadModel = typeof UploadModel.Type;
 export const initialUploadModel = (): UploadModel => ({
   status: "idle",
   inspectingToken: null,
+  inspectedPercent: 0,
   inspected: null,
   error: null,
   dragging: false,
@@ -92,6 +117,10 @@ export const initialUploadModel = (): UploadModel => ({
 export const DraggedOverBookDrop = m("DraggedOverBookDrop");
 export const LeftBookDrop = m("LeftBookDrop");
 export const SelectedBookFile = m("SelectedBookFile", { file: FoldkitFile.File });
+export const AdvancedBookInspection = m("AdvancedBookInspection", {
+  token: Schema.String,
+  percent: Schema.Number,
+});
 export const CompletedBookInspection = m("CompletedBookInspection", { book: InspectedBook });
 export const FailedBookInspection = m("FailedBookInspection", {
   token: Schema.String,
@@ -104,13 +133,21 @@ export const ChangedBookFieldDraft = m("ChangedBookFieldDraft", { value: Schema.
 export const CancelledBookFieldEdit = m("CancelledBookFieldEdit");
 export const CommittedBookFieldEdit = m("CommittedBookFieldEdit");
 export const SubmittedBookUpload = m("SubmittedBookUpload", { groupRef: Schema.String });
-export const UploadedBook = m("UploadedBook", { groupRef: Schema.String, sourceId: Schema.String });
-export const FailedBookUpload = m("FailedBookUpload", { message: Schema.String });
+export const UploadedBook = m("UploadedBook", {
+  groupRef: Schema.String,
+  token: Schema.String,
+  sourceId: Schema.String,
+});
+export const FailedBookUpload = m("FailedBookUpload", {
+  token: Schema.String,
+  message: Schema.String,
+});
 
 export const UploadMessage = Schema.Union([
   DraggedOverBookDrop,
   LeftBookDrop,
   SelectedBookFile,
+  AdvancedBookInspection,
   CompletedBookInspection,
   FailedBookInspection,
   StartedBookFieldEdit,
@@ -147,7 +184,7 @@ export const InspectBook = Command.define("InspectBook", {
   execute: ({ token, file }) =>
     Effect.promise(() => {
       rememberSelectedFile(token, file);
-      return inspectSource(file);
+      return inspectSource(file, announceProgress(token));
     }).pipe(
       Effect.map((inspection) =>
         inspection.ok
@@ -168,6 +205,28 @@ export const InspectBook = Command.define("InspectBook", {
     ),
 });
 
+export const makeUploadSubscriptions = <Model>(selectUpload: (model: Model) => UploadModel) =>
+  Subscription.make<Model, typeof AdvancedBookInspection.Type>()((entry) => ({
+    bookInspectionProgress: entry(
+      { checking: Schema.Boolean },
+      {
+        modelToDependencies: (model) => ({ checking: selectUpload(model).status === "checking" }),
+        dependenciesToStream: ({ checking }) =>
+          Stream.when(
+            Subscription.fromEvent<
+              CustomEvent<InspectionProgress>,
+              typeof AdvancedBookInspection.Type
+            >({
+              target: inspections,
+              type: INSPECTION_PROGRESS_EVENT,
+              toMessage: ({ detail }) => AdvancedBookInspection(detail),
+            }),
+            Effect.sync(() => checking),
+          ),
+      },
+    ),
+  }));
+
 /**
  * The book rides the generated client on the shared contract as a multipart
  * part, so the browser streams it from disk and the file never lands in the
@@ -184,9 +243,10 @@ export const UploadBook = Command.define("UploadBook", {
   },
   messages: [UploadedBook, FailedBookUpload],
   execute: ({ groupRef, token, title, author, wordCount }) => {
+    const failed = (message: string) => Effect.succeed(FailedBookUpload({ token, message }));
     const file = selectedFiles.get(token);
     if (file === undefined) {
-      return Effect.succeed(FailedBookUpload({ message: "no_file" }));
+      return failed("no_file");
     }
     const payload = new FormData();
     payload.append(UPLOAD_FILE_FIELD, file);
@@ -207,24 +267,19 @@ export const UploadBook = Command.define("UploadBook", {
           } catch {
             // A book that failed to cache is still uploaded; it downloads again.
           }
-          return UploadedBook({ groupRef, sourceId: hash });
+          return UploadedBook({ groupRef, token, sourceId: hash });
         }),
       ),
       Effect.catchTag("Unauthenticated", () =>
-        Effect.succeed(
-          FailedBookUpload({ message: "Your session expired. Sign in again to upload this book." }),
-        ),
+        failed("Your session expired. Sign in again to upload this book."),
       ),
       Effect.catchTag("Forbidden", () =>
-        Effect.succeed(
-          FailedBookUpload({
-            message: "You no longer have permission to upload books to this club.",
-          }),
-        ),
+        failed("You no longer have permission to upload books to this club."),
       ),
-      Effect.catch(() =>
-        Effect.succeed(FailedBookUpload({ message: "Couldn't upload that file. Try again." })),
+      Effect.catchTag("TooLarge", () =>
+        failed(`That book is over the ${formatBytes(MAX_BOOK_UPLOAD_BYTES)} limit.`),
       ),
+      Effect.catch(() => failed("Couldn't upload that file. Try again.")),
     );
   },
 });
@@ -233,6 +288,10 @@ export type UploadCommand = ReturnType<typeof InspectBook> | ReturnType<typeof U
 
 const isBusy = (model: UploadModel): boolean =>
   model.status === "checking" || model.status === "uploading";
+
+/** An upload outlives its modal, and a reopened modal may already hold another book. */
+export const showsBook = (model: UploadModel, token: string): boolean =>
+  model.inspected?.token === token;
 
 export const canUploadBook = (model: UploadModel): boolean =>
   model.inspected !== null && model.inspected.health.status !== "error";
@@ -263,6 +322,7 @@ export const updateUpload = (
           ...model,
           status: "checking",
           inspectingToken: token,
+          inspectedPercent: 0,
           inspected: null,
           error: null,
           dragging: false,
@@ -272,6 +332,10 @@ export const updateUpload = (
         [InspectBook({ token, file: message.file })],
       ];
     }
+    case "AdvancedBookInspection":
+      return model.status === "checking" && message.token === model.inspectingToken
+        ? [{ ...model, inspectedPercent: message.percent }, []]
+        : [model, []];
     case "CompletedBookInspection":
       return message.book.token === model.inspectingToken
         ? [{ ...model, status: "ready", inspected: message.book, error: null }, []]
@@ -331,9 +395,11 @@ export const updateUpload = (
     case "UploadedBook":
       // The book is stored; the club reloads and the modal closes on the host's
       // side, so what is left here is a modal ready to take the next book.
-      return [initialUploadModel(), []];
+      return [showsBook(model, message.token) ? initialUploadModel() : model, []];
     case "FailedBookUpload":
-      return [{ ...model, status: "ready", error: message.message }, []];
+      return showsBook(model, message.token)
+        ? [{ ...model, status: "ready", error: message.message }, []]
+        : [model, []];
   }
 };
 
@@ -533,6 +599,25 @@ export const uploadView = <Message>(
                   [h.Class("upload-checking")],
                   [
                     loadingView(h, "loading--inline"),
+                    h.div(
+                      [
+                        h.Class("upload-progress"),
+                        h.Role("progressbar"),
+                        h.AriaLabel("Book checked"),
+                        h.AriaValuemin(0),
+                        h.AriaValuemax(100),
+                        h.AriaValuenow(model.inspectedPercent),
+                      ],
+                      [
+                        h.div(
+                          [
+                            h.Class("upload-progress-fill"),
+                            h.Style({ width: `${model.inspectedPercent}%` }),
+                          ],
+                          [],
+                        ),
+                      ],
+                    ),
                     h.span([], ["checking whether highlights will work…"]),
                   ],
                 ),
