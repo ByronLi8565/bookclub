@@ -124,12 +124,7 @@ describe("Bookclub Worker HttpApi seam", () => {
     });
     agents.set("group-1", {
       // oxlint-disable-next-line require-await
-      membership: async () => ({ isMember: true, role: "member" }),
-      // oxlint-disable-next-line require-await
-      getSummary: async () => ({
-        sources: [position.sourceId],
-        sourceMeta: { [position.sourceId]: { kind: "epub" } },
-      }),
+      memberSourceKind: async () => ({ ok: true, kind: "epub" }),
     });
     const token = await mintSessionToken(bindings, user);
     const request = (path: string, init?: RequestInit) =>

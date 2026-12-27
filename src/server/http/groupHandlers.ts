@@ -44,12 +44,19 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
         const me = yield* CurrentIdentity;
         const auth = yield* authAgent(me.email);
         const ids = yield* io(() => auth.getGroupIds());
-        const groups = yield* Effect.forEach(ids, (id) =>
-          Effect.gen(function* () {
-            const group = yield* groupAgent(id);
-            const summary = yield* io(() => group.getSummary());
-            return summary ? yield* ensurePublicUrl(group, summary) : null;
-          }),
+        const entries = yield* Effect.forEach(
+          ids,
+          (id) =>
+            Effect.gen(function* () {
+              const group = yield* groupAgent(id);
+              const summary = yield* io(() => group.getSummary());
+              return { group, summary };
+            }),
+          { concurrency: 4 },
+        );
+        // Legacy URL assignment can write to the same registry for several clubs.
+        const groups = yield* Effect.forEach(entries, ({ group, summary }) =>
+          summary ? ensurePublicUrl(group, summary) : Effect.succeed(null),
         );
         return { groups: groups.filter((group) => group !== null) };
       }),

@@ -230,10 +230,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
     .handle("passkeys", () =>
       Effect.gen(function* () {
         const auth = yield* myAccount;
-        return {
-          passkeys: yield* io(() => auth.listPasskeys()),
-          hasPassword: yield* io(() => auth.hasPassword()),
-        };
+        return yield* io(() => auth.getAccountSecurity());
       }),
     )
     .handle("removePasskey", ({ params }) =>

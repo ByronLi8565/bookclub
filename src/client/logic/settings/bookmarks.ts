@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { decode } from "../../../shared/schema.ts";
 import {
+  sameBookmark,
   StoredBookmark,
   type BookmarkColor,
   type StoredBookmark as StoredBookmarkType,
@@ -9,6 +10,7 @@ import {
 import type { SourceReadingPosition } from "../../../shared/types/readingPositions.ts";
 import { readLocal, writeLocal } from "../storage.ts";
 
+const syncingKeys = new Set<string>();
 const STORAGE_KEY = "bookclub.bookmarks:v1";
 const BookmarkCache = Schema.Record(Schema.String, Schema.mutable(Schema.Array(StoredBookmark)));
 
@@ -104,17 +106,34 @@ export const syncBookmarksWith = Effect.fn("Bookmarks.syncWith")(function* <E>(
   groupId: string,
   sourceId: string,
 ): Effect.fn.Return<StoredBookmarkType[], never> {
+  const key = keyFor(userId, groupId, sourceId);
   const local = getLocalBookmarks(userId, groupId, sourceId);
-  yield* Effect.forEach(
-    local,
-    (bookmark) =>
-      transport.push(bookmark).pipe(
-        Effect.tap((remote) =>
-          Effect.sync(() => mergeBookmarks(userId, groupId, sourceId, remote)),
+  if (local.length === 0 || syncingKeys.has(key)) return local;
+  syncingKeys.add(key);
+  return yield* Effect.gen(function* () {
+    const remote = yield* transport.fetch(groupId, sourceId).pipe(Effect.orElseSucceed(() => []));
+    const current = getLocalBookmarks(userId, groupId, sourceId);
+    const pending = current.filter((bookmark) => {
+      const saved = remote.find(({ color }) => color === bookmark.color);
+      return !saved || (newer(bookmark, saved) === bookmark && !sameBookmark(bookmark, saved));
+    });
+    // Preserve local edits on timestamp ties until a write answers with the server's winner.
+    const settled = remote.filter((saved) => {
+      const cached = current.find(({ color }) => color === saved.color);
+      return !cached || newer(cached, saved) === saved;
+    });
+    if (settled.length > 0) mergeBookmarks(userId, groupId, sourceId, settled);
+    yield* Effect.forEach(
+      pending,
+      (bookmark) =>
+        transport.push(bookmark).pipe(
+          Effect.tap((saved) =>
+            Effect.sync(() => mergeBookmarks(userId, groupId, sourceId, saved)),
+          ),
+          Effect.orElseSucceed(() => []),
         ),
-        Effect.orElseSucceed(() => []),
-      ),
-    { concurrency: 1, discard: true },
-  );
-  return getLocalBookmarks(userId, groupId, sourceId);
+      { discard: true },
+    );
+    return getLocalBookmarks(userId, groupId, sourceId);
+  }).pipe(Effect.ensuring(Effect.sync(() => syncingKeys.delete(key))));
 });

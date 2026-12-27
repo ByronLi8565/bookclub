@@ -3,8 +3,11 @@ import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import { monotonicFactory } from "ulidx";
 import { constantTimeEqual, sha256Hex } from "../../shared/crypto.ts";
 import type { StoredReadingPosition } from "../../shared/types/readingPositions.ts";
-import type { BookmarkColor, StoredBookmark } from "../../shared/types/bookmarks.ts";
-import type { PasskeyInfo } from "../../shared/types/passkeys.ts";
+import {
+  sameBookmark,
+  type BookmarkColor,
+  type StoredBookmark,
+} from "../../shared/types/bookmarks.ts";
 import { mergeUserPrefs, type UserPrefs } from "../../shared/types/userPrefs.ts";
 import type { Env } from "../env.ts";
 import { hashPassword, verifyPassword, type PasswordHash } from "../auth/password.ts";
@@ -264,10 +267,6 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     });
   }
 
-  hasPassword(): boolean {
-    return Boolean(this.state.password);
-  }
-
   // Every password guess, at sign-in or when changing it, draws on one window,
   // so a stolen session cannot brute-force the current password either.
   private async checkPassword(
@@ -329,12 +328,15 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return this.state.credentials ?? [];
   }
 
-  listPasskeys(): PasskeyInfo[] {
-    return (this.state.credentials ?? []).map((c) => ({
-      id: c.id,
-      label: c.label,
-      createdAt: c.createdAt,
-    }));
+  getAccountSecurity() {
+    return {
+      passkeys: (this.state.credentials ?? []).map((credential) => ({
+        id: credential.id,
+        label: credential.label,
+        createdAt: credential.createdAt,
+      })),
+      hasPassword: Boolean(this.state.password),
+    };
   }
 
   getCredentialById(id: string): StoredCredential | null {
@@ -423,7 +425,11 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   setBookmark(bookmark: StoredBookmark): StoredBookmark[] {
     const key = bookmarkKey(bookmark.groupId, bookmark.sourceId, bookmark.color);
     const existing = this.state.bookmarks?.[key];
-    if (!existing || Date.parse(existing.updatedAt) <= Date.parse(bookmark.updatedAt)) {
+    if (
+      !existing ||
+      (Date.parse(existing.updatedAt) <= Date.parse(bookmark.updatedAt) &&
+        !sameBookmark(existing, bookmark))
+    ) {
       this.setState({ ...this.state, bookmarks: { ...this.state.bookmarks, [key]: bookmark } });
     }
     return this.getBookmarks(bookmark.groupId, bookmark.sourceId);
