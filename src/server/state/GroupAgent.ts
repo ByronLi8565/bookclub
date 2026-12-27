@@ -9,6 +9,7 @@ import {
   type RosterEntry,
   type SourceMeta,
 } from "../../shared/types/groups.ts";
+import type { SourceKind } from "../../shared/types/sources.ts";
 import { slugForGroup } from "../../shared/groupUrls.ts";
 import { canonicalEmail } from "../../shared/email.ts";
 import { deleteImagesForScope } from "../services/images.ts";
@@ -309,6 +310,17 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   membership(userId: string): { isMember: boolean; role: GroupRole | null } {
     const member = this.state.members[userId];
     return member ? { isMember: true, role: member.role } : { isMember: false, role: null };
+  }
+
+  memberSourceKind(userId: string, sourceId: string): GroupResult<{ kind: SourceKind }> {
+    if (!this.membership(userId).isMember) {
+      return { ok: false, reason: GroupFailureReason.NotMember };
+    }
+    const meta = this.state.sourceMeta?.[sourceId];
+    if (this.state.groupId === "" || !this.state.sources?.includes(sourceId) || !meta) {
+      return { ok: false, reason: GroupFailureReason.BadSource };
+    }
+    return { ok: true, kind: meta.kind };
   }
 
   async setMemberRole(

@@ -9,6 +9,7 @@ import {
   TooLarge,
   Unauthenticated,
 } from "../../shared/http/errors.ts";
+import { GroupFailureReason } from "../../shared/types/groups.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { avatarScope, getImage, storeImage } from "../services/images.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
@@ -21,14 +22,12 @@ const myAccount = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
 const sourceKind = Effect.fn("sourceKind")(function* (groupId: string, sourceId: string) {
   const me = yield* CurrentIdentity;
   const group = yield* groupAgent(groupId);
-  const { isMember } = yield* io(() => group.membership(me.id));
-  if (!isMember) return yield* new Forbidden({ error: "not_member" });
-  const summary = yield* io(() => group.getSummary());
-  const meta = summary?.sourceMeta[sourceId];
-  if (!summary?.sources.includes(sourceId) || !meta) {
-    return yield* new NotFound({ error: "bad_source" });
+  const result = yield* io(() => group.memberSourceKind(me.id, sourceId));
+  if (result.ok) return result.kind;
+  if (result.reason === GroupFailureReason.NotMember) {
+    return yield* new Forbidden({ error: "not_member" });
   }
-  return meta.kind;
+  return yield* new NotFound({ error: "bad_source" });
 });
 
 export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (handlers) =>
