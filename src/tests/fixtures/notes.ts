@@ -22,7 +22,15 @@ export const addOp = (
   noteId: string,
   body: string,
   createdAt = "2026-01-01T00:00:00.000Z",
-): NoteOp => ({ opId, kind: "add", noteId, sourceId: "src", body, highlights: [], createdAt });
+): Extract<NoteOp, { kind: "add" }> => ({
+  opId,
+  kind: "add",
+  noteId,
+  sourceId: "src",
+  body,
+  highlights: [],
+  createdAt,
+});
 
 /** The server's whole history at `rev`, as a reader with no copy receives it. */
 export const everything = (state: NoteState, rev = 1): NoteChanges => ({

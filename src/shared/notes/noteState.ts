@@ -27,11 +27,6 @@ export const NoteState = Schema.Struct({
 });
 export interface NoteState extends Schema.Schema.Type<typeof NoteState> {}
 
-export interface NoteStamp {
-  id(): string;
-  now(): string;
-}
-
 // How many recently-applied op ids to retain. Generous enough to cover any
 // realistic offline window; correctness does not depend on this number.
 export const APPLIED_OP_RING = 2000;
@@ -40,31 +35,7 @@ export function emptyNoteState(): NoteState {
   return { notes: [], nextSeq: 1, appliedOpIds: [] };
 }
 
-export function addNote(
-  state: NoteState,
-  sourceId: string,
-  author: NoteAuthor,
-  body: string,
-  highlights: Highlight[],
-  stamp: NoteStamp,
-  tags: string[] = [],
-): NoteState {
-  return append(state, stamp.id(), sourceId, author, null, body, highlights, stamp.now(), tags);
-}
-
-export function addReply(
-  state: NoteState,
-  sourceId: string,
-  author: NoteAuthor,
-  parent: string,
-  body: string,
-  stamp: NoteStamp,
-  tags: string[] = [],
-): NoteState {
-  return append(state, stamp.id(), sourceId, author, parent, body, [], stamp.now(), tags);
-}
-
-export function updateNoteTags(
+function updateNoteTags(
   state: NoteState,
   id: string,
   delta: { add: readonly string[]; remove: readonly string[] },
@@ -89,7 +60,7 @@ export function updateNoteTags(
   );
 }
 
-export function editNote(
+function editNote(
   state: NoteState,
   id: string,
   body: string,
@@ -106,7 +77,7 @@ export function editNote(
   );
 }
 
-export function removeNote(
+function removeNote(
   state: NoteState,
   id: string,
   now: string,
@@ -155,7 +126,7 @@ export function removeSourceNotes(state: NoteState, sourceId: string): NoteState
   return { ...state, notes: state.notes.filter((note) => note.sourceId !== sourceId) };
 }
 
-export function rebindHighlight(
+function rebindHighlight(
   state: NoteState,
   noteId: string,
   highlightId: string,
