@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { blobToBase64 } from "../files/blobData.ts";
 
@@ -8,11 +9,9 @@ const FOLDER = "books";
 const blobPath = (sourceId: string): string => `${FOLDER}/${encodeURIComponent(sourceId)}`;
 const metaPath = (sourceId: string): string => `${blobPath(sourceId)}.meta`;
 
-interface SourceMeta {
-  name: string;
-  type: string;
-  size: number;
-}
+const SourceMeta = Schema.fromJsonString(
+  Schema.Struct({ name: Schema.String, type: Schema.String, size: Schema.Number }),
+);
 
 async function base64ToBlob(base64: string, type: string): Promise<Blob> {
   const res = await fetch(`data:${type || "application/octet-stream"};base64,${base64}`);
@@ -21,31 +20,39 @@ async function base64ToBlob(base64: string, type: string): Promise<Blob> {
 
 export async function putNativeSource(sourceId: string, file: File): Promise<void> {
   const data = await blobToBase64(file);
-  await Filesystem.writeFile({ path: blobPath(sourceId), data, directory: DIR, recursive: true });
-  const meta: SourceMeta = { name: file.name, type: file.type, size: file.size };
-  await Filesystem.writeFile({
-    path: metaPath(sourceId),
-    data: JSON.stringify(meta),
-    directory: DIR,
-    encoding: Encoding.UTF8,
-  });
+  const { name, type, size } = file;
+  try {
+    await Filesystem.writeFile({ path: blobPath(sourceId), data, directory: DIR, recursive: true });
+    await Filesystem.writeFile({
+      path: metaPath(sourceId),
+      data: Schema.encodeSync(SourceMeta)({ name, type, size }),
+      directory: DIR,
+      encoding: Encoding.UTF8,
+    });
+  } catch (cause) {
+    await Promise.allSettled(
+      [blobPath(sourceId), metaPath(sourceId)].map((path) =>
+        Filesystem.deleteFile({ path, directory: DIR }),
+      ),
+    );
+    throw cause;
+  }
 }
 
+/** Null unless the whole copy is there: the app can be killed between or during the two writes, and
+ *  a book that counts as not cached is downloaded again. */
 export async function getNativeSource(sourceId: string): Promise<File | null> {
-  let base64: string;
   try {
-    // SAFETY: Capacitor returns string data because no encoding is requested for this binary file.
-    base64 = (await Filesystem.readFile({ path: blobPath(sourceId), directory: DIR }))
-      .data as string;
+    const [source, sidecar] = await Promise.all([
+      Filesystem.readFile({ path: blobPath(sourceId), directory: DIR }),
+      Filesystem.readFile({ path: metaPath(sourceId), directory: DIR, encoding: Encoding.UTF8 }),
+    ]);
+    // SAFETY: Capacitor returns string data on native, where this store is the only writer.
+    const [base64, metaJson] = [source.data as string, sidecar.data as string];
+    const meta = Schema.decodeSync(SourceMeta)(metaJson);
+    const blob = await base64ToBlob(base64, meta.type);
+    return blob.size === meta.size ? new File([blob], meta.name, { type: meta.type }) : null;
   } catch {
     return null;
   }
-  // SAFETY: metadata is always written with UTF-8 encoding by this store.
-  const raw = (
-    await Filesystem.readFile({ path: metaPath(sourceId), directory: DIR, encoding: Encoding.UTF8 })
-  ).data as string;
-  // SAFETY: only writeNativeSource creates this private metadata file using SourceMeta fields.
-  const meta = JSON.parse(raw) as SourceMeta;
-  const blob = await base64ToBlob(base64, meta.type);
-  return new File([blob], meta.name, { type: meta.type });
 }
