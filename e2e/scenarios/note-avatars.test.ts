@@ -42,6 +42,13 @@ scenario(
       "the note author's roster entry points at their upload",
     ).toBe(avatar.id);
 
+    const later = await api.createGroup(author, "Later Reading Club");
+    const laterView = await api.request(author, `/groups/${api.refFor(later)}`);
+    expect(
+      await laterView.json(),
+      "a club created after the upload shows the picture too",
+    ).toMatchObject({ members: [{ id: author.user.id, avatarImageId: avatar.id }] });
+
     const shown = await api.request(author, `/users/${note.author.id}/avatar/${avatar.id}`);
     expect(shown.status, "the note's avatar URL serves the image").toBe(200);
     expect(shown.headers.get("Content-Type"), "it is served as an image").toBe("image/png");

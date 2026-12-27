@@ -209,8 +209,8 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
         members: [],
       };
     }
-    // Re-links a club list that drifted before joins reconciled durably. Off
-    // the response path: the add is a no-op once the index holds the Group.
+    // Re-links a club list and refreshes a roster entry that drifted from the
+    // account. Off the response path: both are no-ops once the two agree.
     this.ctx.waitUntil(this.indexMember(user));
     return {
       group: this.summary(),
@@ -519,12 +519,14 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     );
   }
 
-  /** Links this Group into a member's account index (AuthAgent.addGroup dedupes). */
+  /** Links this Group into a member's account index (AuthAgent.addGroup dedupes)
+   *  and takes up the profile the account already has. */
   async indexMember(user: Identity): Promise<void> {
     await this.reconcile("indexMember", user, async () => {
       if (!this.state.members[user.id]) return;
       const auth = await getAgentByName(this.env.AuthAgent, canonicalEmail(user.email));
-      await auth.addGroup(this.name, user);
+      const { name, avatarImageId } = await auth.addGroup(this.name, user);
+      await this.setMemberProfile(user.id, name, avatarImageId);
     });
   }
 

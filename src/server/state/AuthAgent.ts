@@ -28,6 +28,17 @@ export interface User {
   clubDisplayNames?: Record<string, string>;
 }
 
+/** How an account appears in one club's roster. */
+interface ClubProfile {
+  name: string;
+  avatarImageId?: string;
+}
+
+function clubProfile(user: User, groupId: string): ClubProfile {
+  const name = user.clubDisplayNames?.[groupId] ?? user.displayName;
+  return user.avatarImageId ? { name, avatarImageId: user.avatarImageId } : { name };
+}
+
 function positionKey(groupId: string, sourceId: string): string {
   return `${groupId}:${sourceId}`;
 }
@@ -214,9 +225,11 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   async purgeRetiredAvatars(): Promise<void> {
     const user = this.state.user;
-    const cutoff = Date.now() - AVATAR_GRACE_SECONDS * 1000;
+    // The schedule keeps whole seconds, so a run can come up to a second before
+    // the grace period ends to the millisecond, and it is the only one.
+    const cutoff = Math.floor(Date.now() / 1000) - AVATAR_GRACE_SECONDS;
     const due = Object.entries(this.state.retiredAvatars ?? {}).flatMap(([id, retiredAt]) =>
-      retiredAt <= cutoff ? [id] : [],
+      Math.floor(retiredAt / 1000) <= cutoff ? [id] : [],
     );
     if (!user || due.length === 0) return;
     await this.reconcile("purgeRetiredAvatars", undefined, async () => {
@@ -250,9 +263,9 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
         groupIds.map(async (groupId) => {
           const user = this.state.user;
           if (!user) return;
-          const name = user.clubDisplayNames?.[groupId] ?? user.displayName;
+          const { name, avatarImageId } = clubProfile(user, groupId);
           const group = await getAgentByName(this.env.GroupAgent, groupId);
-          await group.setMemberProfile(user.id, name, user.avatarImageId);
+          await group.setMemberProfile(user.id, name, avatarImageId);
         }),
       );
     });
@@ -426,8 +439,9 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return this.getBookmarks(bookmark.groupId, bookmark.sourceId);
   }
 
-  // Self-heals a missing user record from the caller's signed-session identity.
-  addGroup(groupId: string, identity: { id: string; email: string; name: string }): void {
+  /** Links a Group into this account and answers with the profile its roster should show.
+   *  Self-heals a missing user record from the caller's signed-session identity. */
+  addGroup(groupId: string, identity: { id: string; email: string; name: string }): ClubProfile {
     const user = this.state.user ?? {
       id: identity.id,
       email: identity.email,
@@ -435,8 +449,10 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       createdAt: new Date().toISOString(),
       groupIds: [],
     };
-    if (user.groupIds.includes(groupId)) return;
-    this.setState({ ...this.state, user: { ...user, groupIds: [...user.groupIds, groupId] } });
+    if (!user.groupIds.includes(groupId)) {
+      this.setState({ ...this.state, user: { ...user, groupIds: [...user.groupIds, groupId] } });
+    }
+    return clubProfile(user, groupId);
   }
 
   removeGroup(groupId: string): void {
