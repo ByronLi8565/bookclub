@@ -17,6 +17,8 @@ import {
   type PdfMountMessage,
   type PdfRenderTask,
 } from "../../client/foldkit/mounts/pdf.ts";
+import type { PdfPageLayout } from "../../shared/types/userPrefs.ts";
+import { pdfAnchor } from "../../shared/types/notes.ts";
 import { pageGeometry, type PDFDocumentProxy } from "../../client/logic/sources/pdf.ts";
 
 const MOBY_DICK = readFileSync(`${process.cwd()}/assets/moby-dick.pdf`);
@@ -92,6 +94,37 @@ const pendingTask = (): PendingTask => {
   return task;
 };
 
+interface ExclusiveRender {
+  readonly page: number;
+  readonly finish: () => void;
+}
+
+// Like pdf.js, refuses a canvas another unfinished render is still drawing into.
+const exclusiveRasterizer = () => {
+  const inUse = new Set<HTMLCanvasElement>();
+  const renders: ExclusiveRender[] = [];
+  const rasterize: PdfMountEnvironment["rasterize"] = ({ page, canvas }) => {
+    if (inUse.has(canvas)) {
+      return { promise: Promise.reject(new Error("Cannot use the same canvas")), cancel: () => {} };
+    }
+    inUse.add(canvas);
+    let finish!: () => void;
+    let fail!: (error: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }).finally(() => inUse.delete(canvas));
+    renders.push({ page: page.pageNumber, finish });
+    return { promise, cancel: () => fail(new Error("Rendering cancelled")) };
+  };
+  return { rasterize, renders };
+};
+
+const sizePane = (width: number, height: number): void => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
+};
+
 const stubCanvasContext = (): void => {
   // SAFETY: copying a raster only draws into the context.
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions
@@ -119,7 +152,11 @@ type Message = PdfMountMessage | typeof OpenedSource.Type;
 
 // One reader element per source: the keyed element makes a source switch a
 // destroy/insert, which is what releases the prior Mount's live resources.
-function runReader(environment: PdfMountEnvironment, initialSourceId = "source-a") {
+function runReader(
+  environment: PdfMountEnvironment,
+  initialSourceId = "source-a",
+  { layout = "single", page = 1 }: { layout?: PdfPageLayout; page?: number } = {},
+) {
   const received: Message[] = [];
   const container = document.createElement("div");
   container.id = "foldkit-pdf-mount-test";
@@ -131,7 +168,7 @@ function runReader(environment: PdfMountEnvironment, initialSourceId = "source-a
     Runtime.makeElement<Model, Message>({
       Model,
       container,
-      init: () => [{ sourceId: initialSourceId, page: 1 }, []],
+      init: () => [{ sourceId: initialSourceId, page }, []],
       update: (model, message) => {
         received.push(message);
         return [
@@ -153,7 +190,7 @@ function runReader(environment: PdfMountEnvironment, initialSourceId = "source-a
                     groupRef: "club-abc123",
                     initialPage: model.page,
                     zoom: 100,
-                    layout: "single",
+                    layout,
                     colors: { background: "#fff", text: "#000" },
                     smartArrows: "instant",
                   }),
@@ -172,6 +209,9 @@ function runReader(environment: PdfMountEnvironment, initialSourceId = "source-a
 
 const messagesOf = (received: readonly Message[], tag: Message["_tag"]) =>
   received.filter((message) => message._tag === tag);
+
+const spreadsOf = (received: readonly Message[]) =>
+  received.filter((message) => message._tag === "PdfSpreadRendered");
 
 const switchSource = () => document.querySelector("button")?.click();
 
@@ -327,6 +367,160 @@ describe("PDF Foldkit Mount", () => {
     const canvas = document.querySelector<HTMLCanvasElement>(".pdf-pane canvas");
     expect(canvas?.style.visibility).toBe("visible");
 
+    handle.dispose();
+  }, 10_000);
+
+  it("shows the newest page when turns outrun the page still being drawn", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { rasterize, renders } = exclusiveRasterizer();
+    const { adapter, handle, received } = runReader(testEnvironment({ rasterize }));
+    await vi.waitFor(() => expect(renders.map(({ page }) => page)).toEqual([1]), {
+      timeout: 5_000,
+    });
+
+    const second = Effect.runPromise(adapter.turnPage("next"));
+    await vi.waitFor(() => expect(renders.map(({ page }) => page)).toEqual([1, 2]));
+    const third = Effect.runPromise(adapter.turnPage("next"));
+    await vi.waitFor(() => expect(renders.map(({ page }) => page)).toEqual([1, 2, 3]));
+    renders.at(-1)?.finish();
+    await Promise.all([second, third]);
+
+    await vi.waitFor(() => expect(spreadsOf(received).map(({ pages }) => pages)).toEqual([[3]]));
+    expect(document.querySelector<HTMLElement>(".pdf-pane canvas")?.style.visibility).toBe(
+      "visible",
+    );
+    expect(errors, "a cancelled render is not a failure").not.toHaveBeenCalled();
+    expect(messagesOf(received, "PdfDocumentLoadFailed")).toEqual([]);
+    handle.dispose();
+  }, 10_000);
+
+  it("reports a page that fails to draw instead of taking it for a cancelled one", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const damaged = new Error("damaged page");
+    const { adapter, handle, received } = runReader(
+      testEnvironment({
+        rasterize: ({ page }) =>
+          page.pageNumber === 2
+            ? { promise: Promise.reject(damaged), cancel: () => {} }
+            : settledTask(),
+      }),
+    );
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+
+    await Effect.runPromise(adapter.turnPage("next"));
+    expect(errors).toHaveBeenCalledWith("PDF reader command failed", damaged);
+    handle.dispose();
+
+    const opening = runReader(
+      testEnvironment({
+        rasterize: () => ({ promise: Promise.reject(damaged), cancel: () => {} }),
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(opening.received).toContainEqual(
+        PdfDocumentLoadFailed({ sourceId: "source-a", message: "damaged page" }),
+      ),
+    );
+    opening.handle.dispose();
+  }, 10_000);
+
+  it("fits a double page to the spread it shows, however it got there", async () => {
+    sizePane(1200, 800);
+    const { adapter, handle, received } = runReader(testEnvironment(), "source-a", {
+      layout: "auto",
+      page: 200,
+    });
+    const shown = () => spreadsOf(received).at(-1);
+    await vi.waitFor(() => expect(shown()?.pages).toEqual([200, 201]), { timeout: 5_000 });
+    const opened = shown()?.zoom;
+    await Effect.runPromise(adapter.fitToText);
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(2));
+    expect(opened).toBe(shown()?.zoom);
+
+    await Effect.runPromise(adapter.goTo(pdfAnchor(303, [])));
+    await vi.waitFor(() => expect(shown()?.pages).toEqual([302, 303]));
+    const jumped = shown()?.zoom;
+    await Effect.runPromise(adapter.fitToText);
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(4));
+    expect(jumped).toBe(shown()?.zoom);
+    handle.dispose();
+  }, 10_000);
+
+  it("keeps the newest page's fit when an earlier page is measured last", async () => {
+    sizePane(1200, 800);
+    let releaseSlowPage = () => {};
+    const slowPage = new Promise<void>((resolve) => {
+      releaseSlowPage = resolve;
+    });
+    const { adapter, handle, received } = runReader(
+      testEnvironment({
+        loadDocument: async (bytes) => {
+          const doc = await loadRealDocument(bytes);
+          const getPage = doc.getPage.bind(doc);
+          doc.getPage = async (page) => {
+            if (page === 2) await slowPage;
+            return getPage(page);
+          };
+          return doc;
+        },
+      }),
+    );
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+
+    const turned = Effect.runPromise(adapter.turnPage("next"));
+    await Effect.runPromise(adapter.goTo(pdfAnchor(200, [])));
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(2));
+    releaseSlowPage();
+    await turned;
+    await Effect.runPromise(adapter.setColors({ background: "#000000", text: "#ffffff" }));
+    await vi.waitFor(() => expect(spreadsOf(received).length).toBeGreaterThan(2));
+
+    const [, fitted, ...later] = spreadsOf(received);
+    expect(fitted?.pages).toEqual([200]);
+    expect(later.map(({ zoom }) => zoom)).toEqual(later.map(() => fitted?.zoom));
+    handle.dispose();
+  }, 10_000);
+
+  it("prefetches the page before the last one", async () => {
+    stubCanvasContext();
+    const rasterized: number[] = [];
+    const { handle } = runReader(
+      testEnvironment({
+        prefetchAdjacentPages: true,
+        rasterize: ({ page, canvas }) => {
+          canvas.width = 100;
+          canvas.height = 120;
+          rasterized.push(page.pageNumber);
+          return settledTask();
+        },
+      }),
+      "source-a",
+      { page: 468 },
+    );
+
+    await vi.waitFor(() => expect(rasterized).toEqual([468, 467]), { timeout: 5_000 });
+    handle.dispose();
+  }, 10_000);
+
+  it("fails a search over an unreadable page without crashing the reader", async () => {
+    const { adapter, handle, received } = runReader(
+      testEnvironment({
+        loadDocument: async (bytes) => {
+          const doc = await loadRealDocument(bytes);
+          const getPage = doc.getPage.bind(doc);
+          doc.getPage = (page) =>
+            page === 3 ? Promise.reject(new Error("damaged page")) : getPage(page);
+          return doc;
+        },
+      }),
+    );
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+
+    const outcome = adapter.search("whale").pipe(
+      Effect.as("found"),
+      Effect.catch(() => Effect.succeed("failed")),
+    );
+    await expect(Effect.runPromise(outcome)).resolves.toBe("failed");
     handle.dispose();
   }, 10_000);
 

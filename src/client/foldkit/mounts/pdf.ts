@@ -259,7 +259,9 @@ interface Session {
    *  turn rebuilds the panes, so the session repaints from this rather than
    *  from what the previous panes held. */
   readonly highlights: Map<string, HighlightAnchor>;
-  readonly renderTasks: Set<PdfRenderTask>;
+  /** The render drawing into the visible panes, with the moment it lets go of
+   *  their canvas. pdf.js refuses a second render on a canvas still in use. */
+  visibleRender: { readonly task: PdfRenderTask; readonly settled: Promise<void> } | null;
   readonly rasterCache: PdfRasterCache;
   /** In-flight speculative rasterizations, by raster key. */
   readonly prefetches: Map<string, { task: PdfRenderTask; completed: Promise<void> }>;
@@ -267,6 +269,7 @@ interface Session {
   readonly emit: (message: PdfMountMessage) => void;
   document: PDFDocumentProxy | null;
   renderSeq: number;
+  fitSeq: number;
   page: number;
   spread: boolean;
   searchMatch: SearchMatch | null;
@@ -523,8 +526,17 @@ async function computeFitZoomAt(
   return zoom >= 1 ? Math.floor(zoom) : zoom;
 }
 
-const computeFitZoom = (session: Session): Promise<number | null> =>
-  computeFitZoomAt(session, session.page, session.spread);
+/** Zooms the session to fit the pages it is about to show. Resolves false when
+ *  a newer fit or a manual zoom took over while this one was measuring. */
+async function adoptFitZoom(session: Session, doc: PDFDocumentProxy): Promise<boolean> {
+  const seq = ++session.fitSeq;
+  session.spread = spreadFits(session.layout, doc.numPages, session.scroller.clientWidth);
+  session.page = spreadStart(session.page, session.spread);
+  const zoom = await computeFitZoomAt(session, session.page, session.spread);
+  if (seq !== session.fitSeq || !session.fitToPage) return false;
+  if (zoom !== null) session.zoom = zoom;
+  return true;
+}
 
 function openSession(
   element: Element,
@@ -563,13 +575,14 @@ function openSession(
     panes: [],
     geometry: new Map(),
     highlights: new Map(),
-    renderTasks: new Set(),
+    visibleRender: null,
     rasterCache: new PdfRasterCache(),
     prefetches: new Map(),
     teardown: [],
     emit,
     document: null,
     renderSeq: 0,
+    fitSeq: 0,
     page: Math.max(1, Math.round(args.initialPage)),
     spread: false,
     searchMatch: null,
@@ -599,12 +612,14 @@ function openSession(
       const spreadFlipped =
         spreadFits(session.layout, session.document?.numPages ?? 1, scroller.clientWidth) !==
         session.spread;
-      void (session.fitToPage || spreadFlipped
-        ? fitSession(session, environment)
-        : renderSpread(session, environment).then(() => {
-            const newMax = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-            scroller.scrollTop = ratio * newMax;
-          }));
+      void (
+        session.fitToPage || spreadFlipped
+          ? fitSession(session, environment)
+          : renderSpread(session, environment).then(() => {
+              const newMax = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+              scroller.scrollTop = ratio * newMax;
+            })
+      ).catch((error: unknown) => console.error("PDF resize render failed", error));
     });
     observer.observe(scroller);
     session.teardown.push(() => observer.disconnect());
@@ -627,8 +642,7 @@ function closeSession(session: Session): void {
   session.released = true;
   session.renderSeq += 1;
   discardRasters(session);
-  for (const task of session.renderTasks) task.cancel();
-  session.renderTasks.clear();
+  session.visibleRender?.task.cancel();
   if (session.snapshotTimer !== null) clearTimeout(session.snapshotTimer);
   for (const off of session.teardown) off();
   session.teardown.length = 0;
@@ -647,7 +661,6 @@ function cancelPrefetch(session: Session, retainedKey?: string): void {
   for (const [key, { task }] of session.prefetches) {
     if (key === retainedKey) continue;
     task.cancel();
-    session.renderTasks.delete(task);
     session.prefetches.delete(key);
   }
 }
@@ -859,23 +872,32 @@ async function rasterizeVisiblePage(
   canvas: HTMLCanvasElement,
   viewport: PdfViewport,
   dpr: number,
+  stale: () => boolean,
 ): Promise<void> {
   const key = rasterKey(page.pageNumber, viewport, dpr, session.colors);
   cancelPrefetch(session, key);
   // A failed prefetch only means there is nothing cached; render it here.
   await session.prefetches.get(key)?.completed.catch(() => {});
+  if (stale()) return;
   const cached = session.rasterCache.get(key);
   if (cached && copyRaster(cached, canvas, viewport)) {
     return;
   }
 
   const task = environment.rasterize({ page, canvas, viewport, dpr, colors: session.colors });
-  session.renderTasks.add(task);
+  const render = {
+    task,
+    settled: task.promise.then(
+      () => {},
+      () => {},
+    ),
+  };
+  session.visibleRender = render;
   try {
     await task.promise;
     if (environment.prefetchAdjacentPages) cacheRaster(session, key, canvas);
   } finally {
-    session.renderTasks.delete(task);
+    if (session.visibleRender === render) session.visibleRender = null;
   }
 }
 
@@ -895,7 +917,6 @@ async function prefetchPage(
   if (session.rasterCache.get(key) || session.prefetches.has(key)) return;
   const canvas = document.createElement("canvas");
   const task = environment.rasterize({ page, canvas, viewport, dpr, colors: session.colors });
-  session.renderTasks.add(task);
   const completed = task.promise.then(() => {
     if (session.released) return;
     session.rasterCache.put(key, canvas);
@@ -906,10 +927,7 @@ async function prefetchPage(
   } catch {
     // Prefetch is speculative; the foreground render remains the recovery path.
   } finally {
-    if (session.prefetches.get(key)?.task === task) {
-      session.renderTasks.delete(task);
-      session.prefetches.delete(key);
-    }
+    if (session.prefetches.get(key)?.task === task) session.prefetches.delete(key);
   }
 }
 
@@ -922,7 +940,8 @@ async function prefetchNeighbors(
   if (!doc || session.released || !environment.prefetchAdjacentPages) return;
   const step = session.spread ? 2 : 1;
   for (const candidate of [renderedPage + step, renderedPage - step]) {
-    if (candidate < 1 || candidate > doc.numPages || session.page !== renderedPage) return;
+    if (session.page !== renderedPage) return;
+    if (candidate < 1 || candidate > doc.numPages) continue;
     const left = spreadStart(candidate, session.spread);
     const pages = spreadPages(left, session.spread, doc.numPages);
     const first = await doc.getPage(pages[0]!);
@@ -1002,7 +1021,8 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
     for (const pane of panes) pane.canvas.style.visibility = "hidden";
   }
 
-  const firstPage = await doc.getPage(pages[0]!);
+  session.visibleRender?.task.cancel();
+  const [firstPage] = await Promise.all([doc.getPage(pages[0]!), session.visibleRender?.settled]);
   if (stale()) return;
   const base = firstPage.getViewport({ scale: 1 });
   const available = session.wrap.parentElement?.clientWidth || base.width;
@@ -1045,10 +1065,12 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
     pane.page = pageNum;
 
     try {
-      await rasterizeVisiblePage(session, environment, page, pane.canvas, viewport, dpr);
-    } catch {
-      // A cancelled task is the release path doing its job, not a failure.
-      return;
+      await rasterizeVisiblePage(session, environment, page, pane.canvas, viewport, dpr, stale);
+    } catch (error) {
+      // Only a newer render or a release cancels this one, so while it is still
+      // the current render the rejection is a real failure.
+      if (stale()) return;
+      throw error;
     }
     if (stale()) return;
 
@@ -1138,15 +1160,13 @@ async function startSession(session: Session, environment: PdfMountEnvironment):
     session.document = doc;
     session.page = clamp(session.page, 1, Math.max(1, doc.numPages));
 
-    const [metadata, fitZoom] = await Promise.all([
+    const [metadata] = await Promise.all([
       doc.getMetadata().catch(() => null),
-      computeFitZoom(session),
+      adoptFitZoom(session, doc),
     ]);
     // SAFETY: pdf.js metadata info is an optional string-keyed dictionary.
     const info = metadata?.info as { Title?: string } | undefined;
     if (session.released) return;
-    session.spread = spreadFits(session.layout, doc.numPages, session.scroller.clientWidth);
-    if (fitZoom !== null) session.zoom = fitZoom;
     session.emit(
       PdfDocumentReady({
         sourceId: session.sourceId,
@@ -1172,13 +1192,7 @@ async function fitSession(session: Session, environment: PdfMountEnvironment): P
   const doc = session.document;
   if (!doc || session.released) return;
   session.fitToPage = true;
-  session.spread = spreadFits(session.layout, doc.numPages, session.scroller.clientWidth);
-  const zoom = await computeFitZoom(session);
-  // Manual zoom can arrive while the page measurements above are in flight.
-  // It owns the final value and exits fit mode, so the stale fit must not
-  // restore itself after that deliberate choice.
-  if (!session.fitToPage) return;
-  if (zoom !== null) session.zoom = zoom;
+  if (!(await adoptFitZoom(session, doc))) return;
   await renderSpread(session, environment);
   session.scroller.scrollTop = scrollBounds(session).floor;
   publishPosition(session);
@@ -1317,12 +1331,15 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
           return Effect.succeed<readonly SearchMatch[]>([]);
         }
         const doc = session.document;
-        return Effect.promise(async () => {
-          for (let page = 1; page <= doc.numPages; page++) {
-            if (session.released) break;
-            await geometryFor(session, page);
-          }
-          return pdfSearchMatches(session.geometry, query);
+        return Effect.tryPromise({
+          try: async () => {
+            for (let page = 1; page <= doc.numPages; page++) {
+              if (session.released) break;
+              await geometryFor(session, page);
+            }
+            return pdfSearchMatches(session.geometry, query);
+          },
+          catch: (cause) => cause,
         });
       }),
     /** Reframe the current spread around its text. Computing a percentage is
