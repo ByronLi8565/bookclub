@@ -59,6 +59,10 @@ async function boot(): Promise<{ stage: Stage; worker: RunningWorker | null }> {
   }
 }
 
+// A signal's default action skips exit listeners, and the worker is stopped by one.
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
+
 const [check, unit, booted] = await Promise.all([
   run("format, lint, typecheck", "bun run check"),
   run("unit", "bunx vitest run"),
