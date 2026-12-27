@@ -153,7 +153,7 @@ import { settingsUserCommands } from "./settings.ts";
 const reader = makeReaderSlice(browserReaderEnvironment);
 const { update: updateReader, view: readerView } = reader;
 
-export const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";
+const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";
 
 const SessionUser = Schema.Struct({
   id: Schema.String,

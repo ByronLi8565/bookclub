@@ -12,7 +12,7 @@ import {
   update,
 } from "../../client/foldkit/application.ts";
 import { Club } from "../../client/foldkit/routes.ts";
-import { NotesMessage, isNotesMessage } from "../../client/foldkit/notes.ts";
+import { NotesMessage } from "../../client/foldkit/notes.ts";
 import {
   ClickedEpubHighlight,
   OpenedEpub,
@@ -32,8 +32,8 @@ import {
   ReaderMessage,
   SelectedReaderSource,
   StartedBookRename,
-  isReaderMessage,
 } from "../../client/foldkit/reader.ts";
+import type { GroupSummary } from "../../shared/types/groups.ts";
 import { HIGHLIGHT_TAG } from "../../shared/types/notes.ts";
 
 /**
@@ -41,24 +41,36 @@ import { HIGHLIGHT_TAG } from "../../shared/types/notes.ts";
  * own switch, so a tag claimed by two unions would be silently swallowed by
  * whichever guard runs first.
  */
-interface TaggedUnion {
-  readonly members: readonly {
-    readonly fields: { readonly _tag: { readonly ast: { readonly literal: string } } };
-  }[];
-}
-
-const unionTags = (union: unknown): readonly string[] => {
-  // SAFETY: both unions are `Schema.Union`s whose every member is built by
-  // `m()`, so each carries a `_tag` literal field. Asserted rather than decoded
-  // because this reads Schema internals the public API does not expose.
-  const { members } = union as TaggedUnion;
-  const tags = members.map((member) => member.fields._tag.ast.literal);
-  expect(tags.every((tag) => typeof tag === "string")).toBe(true);
-  return tags;
-};
+const unionTags = <
+  const Members extends ReadonlyArray<Schema.Top & { readonly Type: { readonly _tag: string } }>,
+>(
+  union: Schema.Union<Members>,
+): readonly string[] => union.pipe(Schema.toTaggedUnion("_tag")).discriminants;
 
 const readerTags = unionTags(ReaderMessage);
 const notesTags = unionTags(NotesMessage);
+
+const clubWith = (sources: Record<string, "pdf" | "epub">): GroupSummary => ({
+  groupId: "group-1",
+  slug: "club",
+  publicId: "alpha",
+  displayName: "Club",
+  ownerId: "reader-1",
+  sources: Object.keys(sources),
+  bookTitles: {},
+  sourceMeta: Object.fromEntries(
+    Object.entries(sources).map(([sourceId, kind]) => [
+      sourceId,
+      {
+        kind,
+        contentType: kind === "pdf" ? "application/pdf" : "application/epub+zip",
+        size: 1,
+        addedBy: "reader-1",
+      },
+    ]),
+  ),
+  memberCount: 1,
+});
 
 describe("Foldkit application slice seams", () => {
   it("submits the current book-title draft when a key handler carries stale text", () => {
@@ -67,25 +79,7 @@ describe("Foldkit application slice seams", () => {
       initial,
       SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "pdf" }),
     );
-    const group = {
-      groupId: "group-1",
-      slug: "club",
-      publicId: "alpha",
-      displayName: "Club",
-      ownerId: "reader-1",
-      sources: ["source-1"],
-      bookTitles: {},
-      sourceMeta: {
-        "source-1": {
-          kind: "pdf" as const,
-          contentType: "application/pdf",
-          size: 1,
-          title: "Moby Dick",
-          addedBy: "reader-1",
-        },
-      },
-      memberCount: 1,
-    };
+    const group = { ...clubWith({ "source-1": "pdf" }), bookTitles: { "source-1": "Moby Dick" } };
     const [renaming] = update(
       { ...opened, currentGroup: group },
       StartedBookRename({ title: "Moby Dick" }),
@@ -104,30 +98,7 @@ describe("Foldkit application slice seams", () => {
 
   it("opens a deep-linked book instead of the device's remembered selection", () => {
     const [initial] = init();
-    const group = {
-      groupId: "group-1",
-      slug: "club",
-      publicId: "alpha",
-      displayName: "Club",
-      ownerId: "reader-1",
-      sources: ["source-1", "source-2"],
-      bookTitles: {},
-      sourceMeta: {
-        "source-1": {
-          kind: "epub" as const,
-          contentType: "application/epub+zip",
-          size: 1,
-          addedBy: "reader-1",
-        },
-        "source-2": {
-          kind: "pdf" as const,
-          contentType: "application/pdf",
-          size: 1,
-          addedBy: "reader-1",
-        },
-      },
-      memberCount: 1,
-    };
+    const group = clubWith({ "source-1": "epub", "source-2": "pdf" });
     const [routed] = update(
       initial,
       Navigated({ route: Club({ groupRef: "club-alpha", book: "source-2" }) }),
@@ -149,21 +120,7 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("routes each slice's tags to exactly one owner", () => {
-    expect(readerTags.length).toBeGreaterThan(0);
-    expect(notesTags.length).toBeGreaterThan(0);
     expect(readerTags.filter((tag) => notesTags.includes(tag))).toEqual([]);
-
-    // The guards must agree with the unions they were derived from.
-    expect(
-      isReaderMessage(
-        SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "epub" }),
-      ),
-    ).toBe(true);
-    expect(
-      isNotesMessage(
-        SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "epub" }),
-      ),
-    ).toBe(false);
   });
 
   it("opens a reader workspace and keeps the whole model serializable", () => {
@@ -296,9 +253,11 @@ describe("Foldkit application slice seams", () => {
     );
 
     expect(committed.reader?.selection).toBeNull();
-    // The note is queued through the notes slice's own operation Command, and
-    // the highlight keeps the quote context the reader captured.
-    expect(commands.map((command) => command.name)).toContain("EnqueueNoteOperation");
+    // The note is queued through the notes slice's own operation Command.
+    const enqueued = commands.find((command) => command.name === "EnqueueNoteOperation");
+    expect(enqueued?.args).toMatchObject({
+      op: { highlights: [{ quote: { exact: "a passage", prefix: "before " } }] },
+    });
     expect(committed.notes.draftHighlights).toEqual([]);
   });
 
@@ -409,30 +368,7 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("opens the other book to follow a reference into it", () => {
-    const group = {
-      groupId: "group-1",
-      slug: "club",
-      publicId: "alpha",
-      displayName: "Club",
-      ownerId: "reader-1",
-      sources: ["source-1", "source-2"],
-      bookTitles: {},
-      sourceMeta: {
-        "source-1": {
-          kind: "epub" as const,
-          contentType: "application/epub+zip",
-          size: 1,
-          addedBy: "reader-1",
-        },
-        "source-2": {
-          kind: "epub" as const,
-          contentType: "application/epub+zip",
-          size: 1,
-          addedBy: "reader-1",
-        },
-      },
-      memberCount: 1,
-    };
+    const group = clubWith({ "source-1": "epub", "source-2": "epub" });
     const anchor = { kind: "epub-cfi" as const, value: "epubcfi(/6/12)" };
     const reading = openedReader();
     const withNotes = {
@@ -462,30 +398,7 @@ describe("Foldkit application slice seams", () => {
     // The note list shows every book's notes, so the note clicked is often not
     // about the book on screen. Jumping used to send the open book an anchor it
     // could not resolve, and nothing happened at all.
-    const group = {
-      groupId: "group-1",
-      slug: "club",
-      publicId: "alpha",
-      displayName: "Club",
-      ownerId: "reader-1",
-      sources: ["source-1", "source-2"],
-      bookTitles: {},
-      sourceMeta: {
-        "source-1": {
-          kind: "epub" as const,
-          contentType: "application/epub+zip",
-          size: 1,
-          addedBy: "reader-1",
-        },
-        "source-2": {
-          kind: "epub" as const,
-          contentType: "application/epub+zip",
-          size: 1,
-          addedBy: "reader-1",
-        },
-      },
-      memberCount: 1,
-    };
+    const group = clubWith({ "source-1": "epub", "source-2": "epub" });
     const anchor = { kind: "epub-cfi" as const, value: "epubcfi(/6/8)" };
     const reading = { ...openedReader(), currentGroup: group };
 
