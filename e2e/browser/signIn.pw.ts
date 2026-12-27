@@ -18,7 +18,7 @@ const DISPLAY_NAME = "Parity Club";
 
 /** Seeds an account and a club with a book through the API, in the request
  *  fixture's own cookie jar, so the page starts signed out. */
-async function seedClub(request: APIRequestContext): Promise<string> {
+async function seedClub(request: APIRequestContext): Promise<{ email: string; ref: string }> {
   const email = `sign-in-${ulid().toLowerCase()}@example.com`;
   const started = await request.post("/auth/start", { data: { email } });
   expect(started.ok(), "dev sign-in needs DEV_AUTH=true").toBeTruthy();
@@ -29,14 +29,14 @@ async function seedClub(request: APIRequestContext): Promise<string> {
   const { ref } = await createClub({ request }, DISPLAY_NAME);
   await uploadBook({ request }, ref, books.epub);
 
-  return email;
+  return { email, ref };
 }
 
 test("Sign in · a reader signs in, picks a club, and opens its book @chromium", async ({
   page,
   request,
 }) => {
-  const email = await seedClub(request);
+  const { email } = await seedClub(request);
   await page.goto("/");
 
   // `home.css` applies through these class names and nothing else, so a page
@@ -147,4 +147,32 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await page.goForward();
   await expect(page).toHaveURL(clubUrl);
   await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
+});
+
+test("Sign in · an invite link opened signed out lands the reader in the club @chromium", async ({
+  page,
+  request,
+}) => {
+  const { ref } = await seedClub(request);
+  const invite = await request.post(`/groups/${ref}/invite-link`);
+  expect(invite.ok(), "the owner can create an invite").toBe(true);
+  // SAFETY: the checked successful invite response contains the invite token.
+  const { token } = (await invite.json()) as { token: string };
+
+  await page.goto(`/clubs/${ref}?invite=${token}`);
+  await expect(page.getByText("Sign in to open this club.")).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "sign in" });
+  await dialog.getByLabel("Email address").fill(`invited-${ulid().toLowerCase()}@example.com`);
+  await dialog.getByRole("button", { name: "send code" }).click();
+
+  await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
+  await expect(page.locator(books.epub.ready).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page, "the spent invite leaves the address bar").toHaveURL(
+    new RegExp(`/clubs/${ref}$`, "u"),
+  );
+
+  await page.getByRole("button", { name: /show group/iu }).click();
+  const roles = page.getByRole("dialog", { name: "group" }).locator(".invite-person-role");
+  await expect(roles, "the reader joined the owner as a member").toHaveCount(2);
+  await expect(roles.filter({ hasText: "member" })).toHaveCount(1);
 });

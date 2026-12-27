@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
+import { Effect } from "effect";
 import { Runtime } from "foldkit";
 import { Story } from "foldkit/test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChangedInviteEmail,
   ClearedInviteLinkCopied,
   CopiedInviteLink,
   CopyInviteLink,
   FailedInvite,
+  FailedInviteLinkCopy,
   FailedInviteLinkRotation,
   ForgetInviteLinkCopied,
   InviteModel,
@@ -30,7 +32,7 @@ const group = { slug: "parity-club", publicId: "abc123", displayName: "Parity Cl
 const groupRef = "parity-club-abc123";
 const link = "https://bookclub.test/join/token-1";
 
-const loaded = (): InviteModel => ({ ...initialInviteModel(), link, linkLoading: false });
+const loaded = (): InviteModel => ({ ...initialInviteModel(), groupRef, link, linkLoading: false });
 
 /** `Runtime.embed` replaces the container rather than filling it, so the tree
  *  lands in `document.body`. Assertions run against the live tree: `value` and
@@ -77,10 +79,10 @@ describe("Foldkit invite stories", () => {
       Story.given({ ...loaded(), email: "left@over.test" }),
       Story.message(OpenedInvite({ groupRef, sourceId })),
       Story.model((model) => {
-        expect(model).toEqual({ ...initialInviteModel(), linkLoading: true });
+        expect(model).toEqual({ ...initialInviteModel(), groupRef, linkLoading: true });
       }),
       Story.Command.expectExact(LoadInviteLink({ groupRef, rotate: false, sourceId })),
-      Story.Command.resolve(LoadInviteLink, LoadedInviteLink({ link })),
+      Story.Command.resolve(LoadInviteLink, LoadedInviteLink({ groupRef, link })),
       Story.model((model) => {
         expect(model.link).toBe(link);
         expect(model.linkLoading).toBe(false);
@@ -137,20 +139,53 @@ describe("Foldkit invite stories", () => {
       updateInvite,
       Story.given(loaded()),
       Story.message(RotatedInviteLink({ groupRef })),
-      Story.model((model) => expect(model.busy).toBe(true)),
+      Story.model((model) => expect(model.rotating).toBe(true)),
       Story.Command.expectExact(LoadInviteLink({ groupRef, rotate: true })),
-      Story.Command.resolve(LoadInviteLink, FailedInviteLinkRotation()),
+      Story.Command.resolve(LoadInviteLink, FailedInviteLinkRotation({ groupRef })),
       Story.model((model) => {
-        expect(model.busy).toBe(false);
+        expect(model.rotating).toBe(false);
         expect(model.link).toBe(link);
       }),
       Story.message(RotatedInviteLink({ groupRef })),
-      Story.Command.resolve(LoadInviteLink, LoadedInviteLink({ link: "https://bookclub.test/b" })),
+      Story.Command.resolve(
+        LoadInviteLink,
+        LoadedInviteLink({ groupRef, link: "https://bookclub.test/b" }),
+      ),
       Story.model((model) => {
         expect(model.link).toBe("https://bookclub.test/b");
-        expect(model.busy).toBe(false);
+        expect(model.rotating).toBe(false);
       }),
     );
+  });
+
+  it("never shows one club's link in another club's modal", () => {
+    const [opened] = updateInvite(loaded(), OpenedInvite({ groupRef: "other-club-def456" }));
+    const [late] = updateInvite(opened, LoadedInviteLink({ groupRef, link }));
+    expect(late).toEqual(opened);
+  });
+
+  it("does not re-enable sending when a link arrives mid-send", () => {
+    const [typed] = updateInvite(loaded(), ChangedInviteEmail({ email: "reader@bookclub.test" }));
+    const [sending] = updateInvite(typed, SubmittedInvite({ groupRef }));
+    for (const reply of [
+      LoadedInviteLink({ groupRef, link }),
+      FailedInviteLinkRotation({ groupRef }),
+    ]) {
+      const [answered] = updateInvite(sending, reply);
+      expect(updateInvite(answered, SubmittedInvite({ groupRef }))[1]).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["accepts", () => Promise.resolve(), MarkedInviteLinkCopied()],
+    ["refuses", () => Promise.reject(new Error("denied")), FailedInviteLinkCopy()],
+  ])("reports what happened when the clipboard %s the link", async (_, writeText, outcome) => {
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      expect(await Effect.runPromise(CopyInviteLink({ link }).effect)).toEqual(outcome);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

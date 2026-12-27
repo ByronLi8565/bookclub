@@ -63,10 +63,5 @@ export function putCachedEpubPagination(key: string, pagination: EpubPagination)
   ]
     .toSorted((a, b) => b.lastUsedAt - a.lastUsedAt)
     .slice(0, MAX_CACHED_PAGINATIONS);
-  try {
-    writeLocal(STORAGE_KEY, entries);
-  } catch {
-    // Storage is an optimization; private mode or quota pressure must not turn
-    // a completed pagination measurement into a reader failure.
-  }
+  writeLocal(STORAGE_KEY, entries);
 }

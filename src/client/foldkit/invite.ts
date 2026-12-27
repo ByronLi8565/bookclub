@@ -12,19 +12,24 @@ import { modalView } from "./modal.ts";
 const COPIED_LABEL_MILLIS = 1500;
 
 export const InviteModel = Schema.Struct({
+  /** The club the link belongs to: a slow answer for the last one is dropped. */
+  groupRef: Schema.NullOr(Schema.String),
   link: Schema.NullOr(Schema.String),
   linkLoading: Schema.Boolean,
   email: Schema.String,
   busy: Schema.Boolean,
+  rotating: Schema.Boolean,
   copied: Schema.Boolean,
 });
 export type InviteModel = typeof InviteModel.Type;
 
 export const initialInviteModel = (): InviteModel => ({
+  groupRef: null,
   link: null,
   linkLoading: true,
   email: "",
   busy: false,
+  rotating: false,
   copied: false,
 });
 
@@ -33,7 +38,10 @@ export const OpenedInvite = m("OpenedInvite", {
   groupRef: Schema.String,
   sourceId: Schema.optionalKey(Schema.String),
 });
-export const LoadedInviteLink = m("LoadedInviteLink", { link: Schema.NullOr(Schema.String) });
+export const LoadedInviteLink = m("LoadedInviteLink", {
+  groupRef: Schema.String,
+  link: Schema.NullOr(Schema.String),
+});
 export const ChangedInviteEmail = m("ChangedInviteEmail", { email: Schema.String });
 export const SubmittedInvite = m("SubmittedInvite", {
   groupRef: Schema.String,
@@ -43,12 +51,13 @@ export const SentInvite = m("SentInvite", { email: Schema.String });
 export const FailedInvite = m("FailedInvite");
 export const CopiedInviteLink = m("CopiedInviteLink");
 export const MarkedInviteLinkCopied = m("MarkedInviteLinkCopied");
+export const FailedInviteLinkCopy = m("FailedInviteLinkCopy");
 export const ClearedInviteLinkCopied = m("ClearedInviteLinkCopied");
 export const RotatedInviteLink = m("RotatedInviteLink", {
   groupRef: Schema.String,
   sourceId: Schema.optionalKey(Schema.String),
 });
-export const FailedInviteLinkRotation = m("FailedInviteLinkRotation");
+export const FailedInviteLinkRotation = m("FailedInviteLinkRotation", { groupRef: Schema.String });
 
 export const InviteMessage = Schema.Union([
   OpenedInvite,
@@ -59,6 +68,7 @@ export const InviteMessage = Schema.Union([
   FailedInvite,
   CopiedInviteLink,
   MarkedInviteLinkCopied,
+  FailedInviteLinkCopy,
   ClearedInviteLinkCopied,
   RotatedInviteLink,
   FailedInviteLinkRotation,
@@ -67,9 +77,10 @@ export type InviteMessage = typeof InviteMessage.Type;
 
 export const isInviteMessage = tagGuard(InviteMessage);
 
-/** An invite needs an address, and a second one while the first is in flight
- *  would send it twice. */
-export const canSendInvite = (model: InviteModel): boolean => !model.busy && model.email !== "";
+/** An invite needs an address, a second one while the first is in flight would
+ *  send it twice, and one sent mid-rotation could carry the retired link. */
+export const canSendInvite = (model: InviteModel): boolean =>
+  !model.busy && !model.rotating && model.email !== "";
 
 /**
  * The link endpoint mints one on first ask and replaces it when rotating, which
@@ -98,9 +109,13 @@ export const LoadInviteLink = Command.define("LoadInviteLink", {
                 : { sourceId },
         }),
       ),
-      Effect.map(({ link }) => LoadedInviteLink({ link })),
+      Effect.map(({ link }) => LoadedInviteLink({ groupRef, link })),
       Effect.catch(() =>
-        Effect.succeed(rotate ? FailedInviteLinkRotation() : LoadedInviteLink({ link: null })),
+        Effect.succeed(
+          rotate
+            ? FailedInviteLinkRotation({ groupRef })
+            : LoadedInviteLink({ groupRef, link: null }),
+        ),
       ),
     ),
 });
@@ -127,12 +142,12 @@ export const SendInvite = Command.define("SendInvite", {
 
 export const CopyInviteLink = Command.define("CopyInviteLink", {
   args: { link: Schema.String },
-  messages: [MarkedInviteLinkCopied],
+  messages: [MarkedInviteLinkCopied, FailedInviteLinkCopy],
   execute: ({ link }) =>
-    Effect.promise(async () => {
-      await navigator.clipboard.writeText(link).catch(() => {});
-      return MarkedInviteLinkCopied();
-    }),
+    Effect.tryPromise(() => navigator.clipboard.writeText(link)).pipe(
+      Effect.as(MarkedInviteLinkCopied()),
+      Effect.catch(() => Effect.succeed(FailedInviteLinkCopy())),
+    ),
 });
 
 /** The button says "Copied" for a beat and then goes back to saying what it does. */
@@ -154,7 +169,7 @@ export const updateInvite = (
   switch (message._tag) {
     case "OpenedInvite":
       return [
-        initialInviteModel(),
+        { ...initialInviteModel(), groupRef: message.groupRef },
         [
           LoadInviteLink(
             message.sourceId === undefined
@@ -164,7 +179,9 @@ export const updateInvite = (
         ],
       ];
     case "LoadedInviteLink":
-      return [{ ...model, link: message.link, linkLoading: false, busy: false }, []];
+      return message.groupRef === model.groupRef
+        ? [{ ...model, link: message.link, linkLoading: false, rotating: false }, []]
+        : [model, []];
     case "ChangedInviteEmail":
       return [{ ...model, email: message.email }, []];
     case "SubmittedInvite":
@@ -183,17 +200,23 @@ export const updateInvite = (
     case "SentInvite":
       return [{ ...model, email: "", busy: false }, []];
     case "FailedInvite":
-    case "FailedInviteLinkRotation":
       return [{ ...model, busy: false }, []];
+    case "FailedInviteLinkRotation":
+      return message.groupRef === model.groupRef
+        ? [{ ...model, rotating: false }, []]
+        : [model, []];
     case "CopiedInviteLink":
       return model.link === null ? [model, []] : [model, [CopyInviteLink({ link: model.link })]];
     case "MarkedInviteLinkCopied":
       return [{ ...model, copied: true }, [ForgetInviteLinkCopied()]];
+    case "FailedInviteLinkCopy":
+      return [model, []];
     case "ClearedInviteLinkCopied":
       return [{ ...model, copied: false }, []];
     case "RotatedInviteLink":
       return [
-        { ...model, busy: true },
+        // A rename since the modal opened gives the club a new reference.
+        { ...model, groupRef: message.groupRef, rotating: true },
         [
           LoadInviteLink(
             message.sourceId === undefined
@@ -304,7 +327,7 @@ export const inviteControlsView = <Message>(
                         sourceId === undefined ? { groupRef } : { groupRef, sourceId },
                       ),
                     ),
-                    h.Disabled(model.busy),
+                    h.Disabled(model.busy || model.rotating),
                     h.AriaLabel("regenerate link"),
                     h.Title("Regenerate link"),
                   ],

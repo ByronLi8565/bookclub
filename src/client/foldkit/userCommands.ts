@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 import { m } from "foldkit/message";
+import { decode } from "../../shared/schema.ts";
+import { readLocal, writeLocal } from "../logic/storage.ts";
 
 export const CommandBinding = Schema.Struct({
   key: Schema.String,
@@ -65,22 +67,11 @@ export type CommandHistory = typeof CommandHistory.Type;
 const HISTORY_KEY = "bookclub:command-history:v1";
 const HISTORY_LIMIT = 200;
 
-export const readCommandHistory = (): CommandHistory => {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    return raw === null ? {} : Schema.decodeUnknownSync(CommandHistory)(JSON.parse(raw));
-  } catch {
-    // Storage can be unavailable as well as malformed; either leaves commands usable.
-    return {};
-  }
-};
+export const readCommandHistory = (): CommandHistory =>
+  decode(CommandHistory, readLocal(HISTORY_KEY)) ?? {};
 
 export const writeCommandHistory = (history: CommandHistory): void => {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-  } catch {
-    // Remembering suggestions is optional in private or full storage.
-  }
+  writeLocal(HISTORY_KEY, history);
 };
 
 export const rememberCommand = (history: CommandHistory, id: string): CommandHistory =>

@@ -7,9 +7,10 @@ import { FAILURE_STATUS } from "../../../shared/http/errors.ts";
  * The distinction that matters to a reader is whether the server said no or
  * never spoke at all. A "no" is authoritative and replaces whatever this device
  * remembers; silence falls back to it. Collapsing the two is what makes an app
- * sign you out when you walk into a tunnel.
+ * sign you out when you walk into a tunnel. "signedout" is the one "no" that
+ * signing in answers.
  */
-export type ApiFailure = "notfound" | "unreachable" | "refused";
+export type ApiFailure = "notfound" | "signedout" | "unreachable" | "refused";
 
 const tagOf = (error: unknown): string | null =>
   typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string"
@@ -28,10 +29,12 @@ const statusOf = (error: unknown): number | null =>
 export const apiFailure = (error: unknown): ApiFailure => {
   const tag = tagOf(error);
   if (tag !== null && tag in FAILURE_STATUS) {
-    return tag === "NotFound" ? "notfound" : "refused";
+    if (tag === "NotFound") return "notfound";
+    return tag === "Unauthenticated" ? "signedout" : "refused";
   }
   const status = statusOf(error);
   if (status === 404) return "notfound";
+  if (status === 401) return "signedout";
   if (status === null) return "unreachable";
   return "refused";
 };

@@ -15,7 +15,9 @@ let tokenLoaded = false;
 export async function loadSessionToken(): Promise<string | null> {
   if (!isNative) return null;
   if (!tokenLoaded) {
-    cachedToken = (await Preferences.get({ key: TOKEN_KEY })).value;
+    const { value } = await Preferences.get({ key: TOKEN_KEY });
+    // Signing in or out while the read was pending has already settled the token.
+    if (!tokenLoaded) cachedToken = value;
     tokenLoaded = true;
   }
   return cachedToken;
