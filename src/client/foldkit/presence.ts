@@ -17,6 +17,7 @@ import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts
 import { downloadFile } from "../logic/files/browserDownload.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { isNative } from "../logic/net/api.ts";
+import { confirmRowView } from "./confirmRow.ts";
 import { toolIconView, trashIconView } from "./icons.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
@@ -576,57 +577,6 @@ export interface PresenceViewContext<Message> extends PresenceRosterContext {
    *  settings slice owns it: pass `[backupControlsView(settingsModel, group, h)]`. */
   readonly backupControls: readonly Html[];
 }
-
-const confirmRowView = <Message>(
-  h: HtmlBuilder<Message>,
-  options: {
-    readonly className: string;
-    readonly ariaLabel: string;
-    readonly prompt: readonly (string | Html)[];
-    readonly cancel: {
-      readonly ariaLabel: string;
-      readonly title: string;
-      readonly message: Message;
-    };
-    readonly confirm: {
-      readonly ariaLabel: string;
-      readonly title: string;
-      readonly message: Message;
-      readonly disabled: boolean;
-    };
-  },
-): Html =>
-  h.dialog(
-    [h.Open(true), h.Class(options.className), h.AriaLabel(options.ariaLabel)],
-    [
-      h.p([], options.prompt),
-      h.div(
-        [h.Class("delete-confirm-actions")],
-        [
-          h.button(
-            [
-              h.Type("button"),
-              h.OnClick(options.cancel.message),
-              h.AriaLabel(options.cancel.ariaLabel),
-              h.Title(options.cancel.title),
-            ],
-            ["✕"],
-          ),
-          h.span([], ["|"]),
-          h.button(
-            [
-              h.Type("button"),
-              h.OnClick(options.confirm.message),
-              h.AriaLabel(options.confirm.ariaLabel),
-              h.Title(options.confirm.title),
-              h.Disabled(options.confirm.disabled),
-            ],
-            ["✓"],
-          ),
-        ],
-      ),
-    ],
-  );
 
 const roleControlView = <Message>(
   model: PresenceModel,

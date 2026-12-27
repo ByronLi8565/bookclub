@@ -1,11 +1,6 @@
 import { Schema } from "effect";
 import type { Note } from "../../shared/types/notes.ts";
-import type {
-  NoteFilterTerm as MutableNoteFilterTerm,
-  NoteQuery,
-  NoteQueryContext,
-  NotesScope,
-} from "../logic/notes/noteQuery.ts";
+import type { NoteQueryContext, NotesScope } from "../logic/notes/noteQuery.ts";
 
 /**
  * The filter terms React's `NoteFilterBar` builds, as a Schema, so the panel can
@@ -47,12 +42,6 @@ export type NotesScopeKind = typeof NotesScopeKind.Type;
 
 export const NoteFilterMode = Schema.Literals(["all", "any"]);
 export type NoteFilterMode = typeof NoteFilterMode.Type;
-
-/** The Model holds readonly terms; `noteQuery.ts` asks for mutable ones. */
-export const noteQueryOf = (terms: readonly NoteFilterTerm[], mode: NoteFilterMode): NoteQuery => ({
-  terms: terms.map((term): MutableNoteFilterTerm => ({ ...term })),
-  mode,
-});
 
 export const notesScopeOf = (kind: NotesScopeKind, sourceId: string): NotesScope =>
   kind === "all-books" ? { kind: "all-books" } : { kind: "current-book", sourceId };

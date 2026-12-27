@@ -41,23 +41,13 @@ export function addReplyOp(
   return tags.length > 0 ? { ...op, tags } : op;
 }
 
-export function updateTagsOp(noteId: string, add: string[], remove: string[]): NoteOp {
-  return { opId: ulid(), kind: "update-tags", noteId, add, remove };
-}
-
 export function editNoteOp(
   noteId: string,
   body: string,
   addTags: string[] = [],
   removeTags: string[] = [],
 ): NoteOp {
-  const op = { opId: ulid(), kind: "edit", noteId, body, at: now() } satisfies Extract<
-    NoteOp,
-    { kind: "edit" }
-  >;
-  if (addTags.length > 0 && removeTags.length > 0) return { ...op, addTags, removeTags };
-  if (addTags.length > 0) return { ...op, addTags };
-  return removeTags.length > 0 ? { ...op, removeTags } : op;
+  return { opId: ulid(), kind: "edit", noteId, body, at: now(), addTags, removeTags };
 }
 
 export function removeNoteOp(noteId: string): NoteOp {

@@ -27,12 +27,11 @@ const mount = (properties: Partial<NoteImageWidget> = {}): NoteImageWidget => {
 };
 
 const control = (widget: NoteImageWidget, label: string): HTMLButtonElement => {
-  const found = widget.querySelector(`button[aria-label="${label}"], button`);
   const button = [...widget.querySelectorAll("button")].find(
     (candidate) =>
       candidate.getAttribute("aria-label") === label || candidate.textContent === label,
   );
-  if (!button) throw new Error(`${label} is not rendered: ${found?.outerHTML ?? "no buttons"}`);
+  if (!button) throw new Error(`${label} is not rendered: ${widget.innerHTML}`);
   return button;
 };
 

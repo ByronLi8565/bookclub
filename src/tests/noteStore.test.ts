@@ -40,7 +40,7 @@ describe("NoteStore", () => {
     await run(store.enqueue(addOp("op1", "n1", "hi")));
     const view = store.getView();
     expect(view.notes.map((n) => n.body)).toEqual(["hi"]);
-    expect(view.pendingCount).toBe(1);
+    expect(store.pending()).toHaveLength(1);
     expect(view.pendingNoteIds.has("n1")).toBe(true);
   });
 
@@ -58,7 +58,7 @@ describe("NoteStore", () => {
     const view = store.getView();
     // Both my optimistic note and theirs are visible; nothing dropped.
     expect(view.notes.map((n) => n.body).toSorted()).toEqual(["my note", "their note"]);
-    expect(view.pendingCount).toBe(1);
+    expect(store.pending()).toHaveLength(1);
   });
 
   it("prunes pending ops the server reports as applied", async () => {
@@ -71,7 +71,7 @@ describe("NoteStore", () => {
     }).state;
     await run(store.ingestChanges(everything(confirmed)));
 
-    expect(store.getView().pendingCount).toBe(0);
+    expect(store.pending()).toHaveLength(0);
     expect(store.hasPending()).toBe(false);
     expect(store.getView().notes.map((n) => n.body)).toEqual(["hi"]);
   });
@@ -150,7 +150,7 @@ describe("NoteStore", () => {
     );
 
     const view = store.getView();
-    expect(view.pendingCount).toBe(0);
+    expect(store.pending()).toHaveLength(0);
     expect(view.failedNoteIds.has("n2")).toBe(true);
   });
 });

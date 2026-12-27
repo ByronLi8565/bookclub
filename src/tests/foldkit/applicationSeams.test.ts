@@ -180,13 +180,7 @@ describe("Foldkit application slice seams", () => {
     const [initial] = init();
     const [next] = update(
       initial,
-      ChangedNotes({
-        ready: true,
-        notes: [],
-        pendingNoteIds: [],
-        failedNoteIds: [],
-        pendingCount: 0,
-      }),
+      ChangedNotes({ ready: true, notes: [], pendingNoteIds: [], failedNoteIds: [] }),
     );
     expect(next.notes.ready).toBe(true);
     expect(next.reader).toBeNull();
@@ -199,17 +193,11 @@ describe("Foldkit application slice seams", () => {
     // stay null no matter what the requirements already look like.
     expect(initial.notes.connectionKey).toBeNull();
 
-    const [connected] = update(
-      initial,
-      ConnectedNoteAgent({ groupId: "club-alpha", agentName: "club-alpha" }),
-    );
+    const [connected] = update(initial, ConnectedNoteAgent({ groupId: "club-alpha" }));
     expect(connected.notes.connectionKey).toBe("club-alpha");
 
     // A club switch must hand out a new key rather than reuse the old stream.
-    const [switched] = update(
-      connected,
-      ConnectedNoteAgent({ groupId: "club-beta", agentName: "club-beta" }),
-    );
+    const [switched] = update(connected, ConnectedNoteAgent({ groupId: "club-beta" }));
     expect(switched.notes.connectionKey).toBe("club-beta");
 
     const [released] = update(switched, ReleasedNoteAgent());

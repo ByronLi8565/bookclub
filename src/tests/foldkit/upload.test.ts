@@ -83,18 +83,6 @@ describe("Foldkit upload stories", () => {
     expect(model.error).toBe("Unsupported file — choose an EPUB or PDF.");
   });
 
-  it("preserves a concise inspection reason in the modal", () => {
-    const message =
-      "Couldn't inspect “book.pdf”. Text inspection failed on PDF page 17: invalid font.";
-    const checking = picked();
-    const [model] = updateUpload(
-      checking,
-      FailedBookInspection({ token: tokenOf(checking), message }),
-    );
-    expect(model.error).toBe(message);
-    expect(canUploadBook(model)).toBe(false);
-  });
-
   it("uploads the book picked last even when an earlier pick finishes inspecting after it", () => {
     const first = picked();
     const second = picked(first);

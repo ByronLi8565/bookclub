@@ -1,6 +1,6 @@
 import type { Note } from "../types/notes.ts";
 
-const IMAGE_BLOCK_PATTERN = /^\[\[image:([0-9A-HJKMNP-TV-Z]{26})(?::(\d{1,3}))?\]\]$/u;
+export const IMAGE_BLOCK_PATTERN = /^\[\[image:([0-9A-HJKMNP-TV-Z]{26})(?::(\d{1,3}))?\]\]$/u;
 
 export const MIN_NOTE_IMAGE_WIDTH = 25;
 export const MAX_NOTE_IMAGE_WIDTH = 100;

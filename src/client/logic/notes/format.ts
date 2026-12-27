@@ -3,14 +3,7 @@ import { isHighlight, type Note } from "../../../shared/types/notes.ts";
 
 export function noteTitle(note: Note): string {
   const verb = note.parent === null ? (isHighlight(note) ? "highlighted" : "posted") : "replied";
-  return noteHeading(note.author.name, verb, note.createdAt);
-}
-function noteHeading(
-  authorName: string,
-  verb: "posted" | "replied" | "highlighted",
-  createdAt: string,
-): string {
-  return `${authorName} ${verb} ${formatNoteTimestamp(createdAt)}`;
+  return `${note.author.name} ${verb} ${formatNoteTimestamp(note.createdAt)}`;
 }
 
 export function blockquote(exact: string): string {

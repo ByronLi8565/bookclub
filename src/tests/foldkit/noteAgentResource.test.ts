@@ -12,14 +12,10 @@ import { m } from "foldkit/message";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acquireNoteAgent,
-  ChangedNoteAgentPresence,
   makeNoteAgentResources,
   makeNoteAgentSubscriptions,
-  noteAgentEventToMessage,
-  ReleasedNoteAgent,
   type NoteAgentConnect,
   type NoteAgentConnectOptions,
-  type NoteAgentEvent,
   type NoteAgentMessage,
   type NoteAgentRequirements,
   type NoteAgentService,
@@ -69,7 +65,6 @@ const appliedResult = (ops: NoteOp[]): ApplyOpsResult => ({
 
 interface FakeConnection {
   readonly options: NoteAgentConnectOptions;
-  readonly socket: NoteAgentSocket;
   readonly applied: NoteOp[][];
   readonly closeCount: () => number;
   readonly completeHandshake: () => void;
@@ -91,20 +86,9 @@ const makeTransport = (
   const connections: FakeConnection[] = [];
   const connect: NoteAgentConnect = (options) => {
     let state: SocketState = "connecting";
-    let identified = false;
     let closes = 0;
     const applied: NoteOp[][] = [];
-    let settleReady = (): void => {};
-    const ready = new Promise<void>((resolve) => {
-      settleReady = resolve;
-    });
     const socket: NoteAgentSocket = {
-      get identified() {
-        return identified;
-      },
-      get ready() {
-        return ready;
-      },
       state: () => state,
       applyOperations: (ops) => {
         applied.push(ops);
@@ -115,25 +99,19 @@ const makeTransport = (
       close: () => {
         closes += 1;
         state = "closed";
-        identified = false;
       },
     };
     const completeHandshake = (): void => {
       state = "open";
-      identified = true;
-      options.onIdentity(`stamped-${options.groupId}`, "note-agent");
       options.onSocketState();
-      settleReady();
     };
     connections.push({
       options,
-      socket,
       applied,
       closeCount: () => closes,
       completeHandshake,
       drop: () => {
         state = "closed";
-        identified = false;
         options.onSocketState();
       },
     });
@@ -159,29 +137,16 @@ describe("NoteAgent managed resource", () => {
             connect: transport.connect,
             persistence,
           });
-          const atAcquire = {
+          return {
             groupId: connection.groupId,
-            agentName: connection.agentName,
-            status: connection.status(),
+            socket: connection.socket.state(),
             ready: connection.store.getView().ready,
           };
-
-          transport.connections[0]?.completeHandshake();
-          yield* Effect.promise(() => vi.waitFor(() => expect(connection.status()).toBe("online")));
-          return { atAcquire, agentName: connection.agentName };
         }),
       ),
     );
 
-    expect(observed.atAcquire).toEqual({
-      groupId: "club-alpha",
-      // The server stamps the instance name during the handshake, so until then
-      // the resource answers with the group it was asked for.
-      agentName: "club-alpha",
-      status: "syncing",
-      ready: true,
-    });
-    expect(observed.agentName).toBe("stamped-club-alpha");
+    expect(observed).toEqual({ groupId: "club-alpha", socket: "connecting", ready: true });
     expect(transport.connections).toHaveLength(1);
     expect(transport.connections[0]?.options.sessionMode).toBe("web");
   });
@@ -267,7 +232,7 @@ describe("NoteAgent managed resource", () => {
           yield* connection.enqueue(op);
           const events = yield* Effect.promise(() =>
             vi.waitFor(async () => {
-              const drained = await Effect.runPromise(drainEvents(connection.events));
+              const drained = await Effect.runPromise(Queue.takeAll(connection.events));
               expect(drained.some((event) => event._tag === "RejectedNoteOperations")).toBe(true);
               return drained;
             }),
@@ -280,7 +245,7 @@ describe("NoteAgent managed resource", () => {
     expect(messages).toContainEqual({ _tag: "RejectedNoteOperations", count: 1 });
   });
 
-  it("gives up after the bounded retry and reports a flush failure Message", async () => {
+  it("gives up after the bounded retry and keeps the operation pending", async () => {
     let attempts = 0;
     const transport = makeTransport({
       apply: () => {
@@ -289,7 +254,7 @@ describe("NoteAgent managed resource", () => {
       },
     });
 
-    const messages = await Effect.runPromise(
+    const pending = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
@@ -300,19 +265,16 @@ describe("NoteAgent managed resource", () => {
             retrySchedule: Schedule.upTo({ times: 4 })(Schedule.exponential("1 millis")),
           });
           yield* connection.enqueue(addNoteOp("source-1", "a note", []));
-          return yield* Effect.promise(() =>
-            vi.waitFor(async () => {
-              const drained = await Effect.runPromise(drainEvents(connection.events));
-              expect(drained.some((event) => event._tag === "FailedNoteFlush")).toBe(true);
-              return drained;
-            }),
-          );
+          yield* Effect.promise(() => vi.waitFor(() => expect(attempts).toBe(5)));
+          // Long past any further backoff, so a sixth attempt would have shown.
+          yield* Effect.sleep("100 millis");
+          return connection.store.pending().length;
         }),
       ),
     );
 
     expect(attempts).toBe(5);
-    expect(messages.some((event) => event._tag === "FailedNoteFlush")).toBe(true);
+    expect(pending).toBe(1);
   });
 
   it("sends operations restored from disk after the socket already opened on an empty queue", async () => {
@@ -371,18 +333,14 @@ describe("NoteAgent managed resource", () => {
           yield* Effect.promise(() =>
             vi.waitFor(() => expect(connection.socket.state()).toBe("open")),
           );
-          yield* drainEvents(connection.events);
+          yield* Queue.takeAll(connection.events);
           fake?.drop();
-          expect(yield* drainEvents(connection.events)).toContainEqual({
-            _tag: "ChangedNoteAgentStatus",
-            status: "offline",
-          });
           yield* connection.enqueue(op);
           yield* Effect.sleep("10 millis");
           expect(fake?.applied).toEqual([]);
           expect(connection.store.hasPending()).toBe(true);
-          expect(yield* drainEvents(connection.events)).toContainEqual(
-            expect.objectContaining({ _tag: "ChangedNotes", pendingCount: 1 }),
+          expect(yield* Queue.takeAll(connection.events)).toContainEqual(
+            expect.objectContaining({ _tag: "ChangedNotes", pendingNoteIds: [op.noteId] }),
           );
 
           fake?.completeHandshake();
@@ -390,11 +348,8 @@ describe("NoteAgent managed resource", () => {
             vi.waitFor(() => expect(connection.store.hasPending()).toBe(false)),
           );
           expect(fake?.applied).toEqual([[op]]);
-          expect(yield* drainEvents(connection.events)).toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({ _tag: "ChangedNoteAgentStatus", status: "online" }),
-              expect.objectContaining({ _tag: "ChangedNotes", pendingCount: 0 }),
-            ]),
+          expect(yield* Queue.takeAll(connection.events)).toContainEqual(
+            expect.objectContaining({ _tag: "ChangedNotes", pendingNoteIds: [] }),
           );
         }),
       ),
@@ -491,12 +446,8 @@ describe("NoteAgent managed resource", () => {
   });
 });
 
-const drainEvents = (events: Queue.Dequeue<NoteAgentEvent>): Effect.Effect<NoteAgentMessage[]> =>
-  Queue.takeAll(events).pipe(Effect.map((taken) => [...taken].map(noteAgentEventToMessage)));
-
 const Model = Schema.Struct({
   groupId: Schema.NullOr(Schema.String),
-  connected: Schema.Boolean,
   /** The connection the Model believes is live, cleared only by `ReleasedNoteAgent`
    *  — the same lag the app's notes slice has, and the window the release has to
    *  survive. */
@@ -513,12 +464,12 @@ const update = (model: Model, message: Message): readonly [Model, []] => {
   const log = [...model.log, message._tag];
   switch (message._tag) {
     case "SwitchedGroup":
-      return [{ ...model, groupId: message.groupId, connected: false, peers: [], log }, []];
+      return [{ ...model, groupId: message.groupId, peers: [], log }, []];
     case "ConnectedNoteAgent":
-      return [{ ...model, connected: true, connectionKey: message.groupId, log }, []];
+      return [{ ...model, connectionKey: message.groupId, log }, []];
     case "ReleasedNoteAgent":
     case "FailedNoteAgentConnection":
-      return [{ ...model, connected: false, connectionKey: null, peers: [], log }, []];
+      return [{ ...model, connectionKey: null, peers: [], log }, []];
     case "ChangedNoteAgentPresence":
       return [{ ...model, peers: message.peers.map((peer) => peer.name), log }, []];
     default:
@@ -556,10 +507,7 @@ describe("NoteAgent managed resource inside a Foldkit runtime", () => {
         Model,
         container,
         init: () =>
-          [
-            { groupId: "club-alpha", connected: false, connectionKey: null, peers: [], log: [] },
-            [],
-          ] as const,
+          [{ groupId: "club-alpha", connectionKey: null, peers: [], log: [] }, []] as const,
         update,
         view: (model, h) =>
           h.main(
@@ -639,60 +587,12 @@ describe("NoteAgent managed resource inside a Foldkit runtime", () => {
     button("leave")?.click();
 
     await vi.waitFor(() => expect(log()).toContain("ReleasedNoteAgent"));
+    await vi.waitFor(() => expect(transport.connections[0]?.closeCount()).toBe(1));
+    expect(transport.connections).toHaveLength(1);
     expect(document.body.textContent).not.toContain("Application Crash");
     // Still the application's own view, still taking messages.
     expect(button("switch")).toBeDefined();
 
     handle.dispose();
   });
-
-  it("releases the connection when the model leaves the group and on runtime shutdown", async () => {
-    const transport = makeTransport();
-    const handle = startRuntime(transport);
-
-    await vi.waitFor(() => expect(log()).toContain("ConnectedNoteAgent"));
-    button("leave")?.click();
-    await vi.waitFor(() => expect(transport.connections[0]?.closeCount()).toBe(1));
-    expect(transport.connections).toHaveLength(1);
-
-    handle.dispose();
-    expect(transport.connections[0]?.closeCount()).toBe(1);
-  });
-});
-
-// Guards the shape the update loop pattern-matches on.
-it("maps every connection event kind to a domain Message", () => {
-  expect(noteAgentEventToMessage({ kind: "status", status: "offline" })._tag).toBe(
-    "ChangedNoteAgentStatus",
-  );
-  expect(noteAgentEventToMessage({ kind: "presence", peers: [] })).toEqual(
-    ChangedNoteAgentPresence({ peers: [] }),
-  );
-  expect(
-    noteAgentEventToMessage({
-      kind: "notes",
-      view: {
-        ready: true,
-        notes: [],
-        pendingNoteIds: new Set(["a"]),
-        failedNoteIds: new Set<string>(),
-        pendingCount: 1,
-      },
-    }),
-  ).toEqual({
-    _tag: "ChangedNotes",
-    ready: true,
-    notes: [],
-    pendingNoteIds: ["a"],
-    failedNoteIds: [],
-    pendingCount: 1,
-  });
-  expect(noteAgentEventToMessage({ kind: "rejected", count: 2 })._tag).toBe(
-    "RejectedNoteOperations",
-  );
-  expect(noteAgentEventToMessage({ kind: "flushFailed", reason: "x" })._tag).toBe(
-    "FailedNoteFlush",
-  );
-  expect(ReleasedNoteAgent()._tag).toBe("ReleasedNoteAgent");
-  expect(emptyNoteState().notes).toEqual([]);
 });

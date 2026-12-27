@@ -4,6 +4,7 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { groupUrlName, type GroupUrlParts } from "../../shared/groupUrls.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { strokeIcon } from "./icons.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
@@ -167,9 +168,8 @@ export const updateInvite = (
     case "ChangedInviteEmail":
       return [{ ...model, email: message.email }, []];
     case "SubmittedInvite":
-      return model.busy || model.email === ""
-        ? [model, []]
-        : [
+      return canSendInvite(model)
+        ? [
             { ...model, busy: true },
             [
               SendInvite(
@@ -178,7 +178,8 @@ export const updateInvite = (
                   : { groupRef: message.groupRef, email: model.email, sourceId: message.sourceId },
               ),
             ],
-          ];
+          ]
+        : [model, []];
     case "SentInvite":
       return [{ ...model, email: "", busy: false }, []];
     case "FailedInvite":
@@ -204,32 +205,27 @@ export const updateInvite = (
   }
 };
 
-const ICON_ATTRIBUTES = <Message>(h: HtmlBuilder<Message>) => [
-  h.Width("16"),
-  h.Height("16"),
-  h.ViewBox("0 0 24 24"),
-  h.Fill("none"),
-  h.Stroke("currentColor"),
-  h.StrokeWidth("2"),
-  h.StrokeLinecap("round"),
-  h.StrokeLinejoin("round"),
-  h.AriaHidden(true),
-];
-
 const copyIcon = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.svg(ICON_ATTRIBUTES(h), [
-    h.rect([h.X("9"), h.Y("9"), h.Width("11"), h.Height("11"), h.Rx("1")], []),
-    h.path([h.D("M5 15V5a1 1 0 0 1 1-1h10")], []),
-  ]);
+  strokeIcon(
+    h,
+    "2",
+    [
+      h.rect([h.X("9"), h.Y("9"), h.Width("11"), h.Height("11"), h.Rx("1")], []),
+      h.path([h.D("M5 15V5a1 1 0 0 1 1-1h10")], []),
+    ],
+    "16",
+  );
 
 const rotateIcon = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.svg(ICON_ATTRIBUTES(h), [
-    h.path([h.D("M21 12a9 9 0 1 1-3-6.7")], []),
-    h.path([h.D("M21 3v5h-5")], []),
-  ]);
+  strokeIcon(
+    h,
+    "2",
+    [h.path([h.D("M21 12a9 9 0 1 1-3-6.7")], []), h.path([h.D("M21 3v5h-5")], [])],
+    "16",
+  );
 
 const checkIcon = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.svg(ICON_ATTRIBUTES(h), [h.path([h.D("M20 6 9 17l-5-5")], [])]);
+  strokeIcon(h, "2", [h.path([h.D("M20 6 9 17l-5-5")], [])], "16");
 
 export interface InviteViewContext<Message> {
   /** The club itself rather than a reference to it: the server resolves a club

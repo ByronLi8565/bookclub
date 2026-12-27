@@ -37,6 +37,7 @@ import {
 import {
   clampNoteImageWidth,
   DEFAULT_NOTE_IMAGE_WIDTH,
+  IMAGE_BLOCK_PATTERN,
   noteImageBlock,
   noteImageIds,
   parseNoteImageBlock,
@@ -65,13 +66,6 @@ export const ChangedNoteDraft = m("ChangedNoteDraft", {
   unresolvedImages: Schema.Number,
   body: Schema.String,
   imageIds: Schema.Array(Schema.String),
-});
-
-export const ChangedNoteDraftSelection = m("ChangedNoteDraftSelection", {
-  collapsed: Schema.Boolean,
-  bold: Schema.Boolean,
-  italic: Schema.Boolean,
-  highlight: Schema.Boolean,
 });
 
 export const ExtractedNoteDraftTags = m("ExtractedNoteDraftTags", {
@@ -107,7 +101,6 @@ export const RemovedNoteImage = m("RemovedNoteImage", {
 
 export type NoteEditorMessage =
   | typeof ChangedNoteDraft.Type
-  | typeof ChangedNoteDraftSelection.Type
   | typeof ExtractedNoteDraftTags.Type
   | typeof FailedNoteEditor.Type
   | typeof PastedNoteImage.Type
@@ -189,13 +182,7 @@ class NoteImageNode extends DecoratorNode<null> {
   }
 
   exportJSON(): SerializedNoteImageNode {
-    return {
-      ...super.exportJSON(),
-      imageId: this.__imageId,
-      type: "note-image",
-      version: 1,
-      width: this.__width,
-    };
+    return { ...super.exportJSON(), imageId: this.__imageId, width: this.__width };
   }
 
   createDOM(config: EditorConfig): HTMLElement {
@@ -304,7 +291,7 @@ const NOTE_IMAGE_TRANSFORMER: ElementTransformer = {
     $isNoteImageNode(node) && node.getImageId() !== ""
       ? noteImageBlock({ id: node.getImageId(), width: node.getWidth() })
       : null,
-  regExp: /^\[\[image:([0-9A-HJKMNP-TV-Z]{26})(?::(\d{1,3}))?\]\]$/u,
+  regExp: IMAGE_BLOCK_PATTERN,
   replace: (parentNode, _children, match) => {
     const image = parseNoteImageBlock(match[0]);
     if (image) parentNode.replace($createNoteImageNode({ imageId: image.id, width: image.width }));
@@ -358,28 +345,6 @@ const registerDraftPublisher = (
     publish(
       ChangedNoteDraft({ groupRef, body, imageIds: [...noteImageIds(body)], unresolvedImages }),
     );
-  });
-};
-
-const registerSelectionPublisher = (editor: LexicalEditor, publish: Publish): (() => void) => {
-  let published: string | null = null;
-  return editor.registerUpdateListener(({ editorState }: { editorState: EditorState }) => {
-    const selection = editorState.read(() => {
-      const current = $getSelection();
-      return $isRangeSelection(current)
-        ? {
-            collapsed: current.isCollapsed(),
-            bold: current.hasFormat("bold"),
-            italic: current.hasFormat("italic"),
-            highlight: current.hasFormat("highlight"),
-          }
-        : null;
-    });
-    if (!selection) return;
-    const signature = JSON.stringify(selection);
-    if (signature === published) return;
-    published = signature;
-    publish(ChangedNoteDraftSelection(selection));
   });
 };
 
@@ -568,7 +533,6 @@ const createNoteEditorHandle = (
     registerRichText(editor),
     registerMarkdownShortcuts(editor, transformers),
     registerDraftPublisher(editor, transformers, args.groupRef, publish),
-    registerSelectionPublisher(editor, publish),
     registerImagePaste(element, args.groupRef, publish),
     registerNoteImageActions(element, editor, args.groupRef, pending, publish),
     ...(args.extractHashtags ? [registerHashtagExtraction(editor, publish)] : []),
@@ -581,7 +545,6 @@ const createNoteEditorHandle = (
     previewUrls,
     start: () => {
       if (!(element instanceof HTMLElement)) {
-        claimEditableElement(element);
         throw new TypeError("the note editor requires an HTML element root");
       }
       editor.setRootElement(element);
@@ -600,13 +563,12 @@ const createNoteEditorHandle = (
 
 /**
  * Owns one Lexical editor for the lifetime of its element. Editor state stays inside the editor;
- * the Message loop only ever sees the note draft, its images, its tags, and selection formatting.
+ * the Message loop only ever sees the note draft, its images, and its tags.
  */
 const NoteDraftEditorMount = Mount.defineStream(
   "NoteDraftEditor",
   NoteEditorArgs,
   ChangedNoteDraft,
-  ChangedNoteDraftSelection,
   ExtractedNoteDraftTags,
   FailedNoteEditor,
   PastedNoteImage,
