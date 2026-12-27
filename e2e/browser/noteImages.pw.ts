@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { openWorkspace, seedWorkspace, selectPdfText, test } from "./browserSupport.ts";
 
-const PICTURE = new URL("../../assets/icon-192.png", import.meta.url);
+const PICTURE = new URL("../../public/icon-192.png", import.meta.url);
 
 /** Pastes a PNG as the clipboard would: a paste event carrying one image file. */
 async function pasteImage(editor: Locator): Promise<void> {

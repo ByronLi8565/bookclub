@@ -1,7 +1,5 @@
 {
-  // ============================================================================
   // LOCAL E2E ONLY — NEVER DEPLOY THIS CONFIG.
-  // ============================================================================
   // The production deploy always uses the default `wrangler.jsonc` (the `deploy`
   // npm script runs plain `wrangler deploy`).
   //
