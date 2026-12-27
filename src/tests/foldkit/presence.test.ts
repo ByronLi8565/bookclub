@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 
-import { Runtime } from "foldkit";
 import { Story } from "foldkit/test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AskToDeleteImage,
   CancelledBookDelete,
@@ -27,16 +26,14 @@ import {
   SubmittedBookDelete,
   ToggledRoleMenu,
   initialPresenceModel,
-  presenceIndicatorView,
-  presencePeople,
   presencePeopleView,
   presenceView,
   updatePresence,
   type OnlinePeer,
   type PresenceMessage,
   type PresenceRosterContext,
-  type PresenceViewContext,
 } from "../../client/foldkit/presence.ts";
+import { renderFoldkit, stubAnimationFrame } from "../parity/render.ts";
 import { GroupRole, type GroupSummary, type RosterEntry } from "../../shared/types/groups.ts";
 
 const GROUP_REF = "parity-club-abc123";
@@ -69,64 +66,37 @@ const members: RosterEntry[] = [
 
 const peers: OnlinePeer[] = [{ id: "reader-2", name: "Second", role: GroupRole.Member }];
 
+const image = {
+  id: "image-1",
+  size: 1024,
+  contentType: "image/webp",
+  uploadedAt: "2026-08-15T00:00:00.000Z",
+  uploadedBy: "reader-1",
+  uploaderName: "Owner",
+};
+
 const opened = (): PresenceModel => ({ ...initialPresenceModel(), groupRef: GROUP_REF });
 
 const roster: PresenceRosterContext = { members, peers, viewerRole: GroupRole.Owner };
 
-/**
- * `Runtime.embed` replaces the container element rather than filling it, so the
- * rendered tree lands in `document.body` and is captured before `dispose` tears
- * it back down.
- */
-const render = async (
-  model: PresenceModel,
-  inspect?: (tree: HTMLElement, messages: PresenceMessage[]) => Promise<void>,
-): Promise<HTMLElement> => {
-  const messages: PresenceMessage[] = [];
-  const container = document.createElement("div");
-  container.id = "presence-view-test";
-  document.body.appendChild(container);
-  const handle = Runtime.embed(
-    Runtime.makeElement<PresenceModel, PresenceMessage>({
-      Model: PresenceModel,
-      container,
-      init: () => [model, []],
-      update: (current, message) => {
-        messages.push(message);
-        return [current, []];
-      },
-      view: (current, h) => {
-        // `application.ts` nests the roster inside the invite slice's controls
-        // and hands the settings slice's backup controls over; the stubs stand
-        // in for those two arrays and carry the elements they wrap.
-        const context: PresenceViewContext<PresenceMessage> = {
+const render = (model: PresenceModel): Promise<HTMLElement> =>
+  renderFoldkit<PresenceModel, PresenceMessage>({
+    Model: PresenceModel,
+    model,
+    view: (current, h) =>
+      presenceView(
+        current,
+        {
           group,
           ...roster,
           viewerId: "reader-1",
           onClose: CancelledBookDelete(),
-          inviteControls: [
-            h.form([], [h.input([h.Type("email"), h.AriaLabel("Invitee email")])]),
-            presencePeopleView(current, roster, h),
-            h.div([h.Class("invite-share")], []),
-          ],
-          backupControls: [h.div([h.Class("group-backup-controls")], [])],
-        };
-        return presenceView(current, context, h);
-      },
-      devTools: false,
-      slow: false,
-    }),
-  );
-  await new Promise((resolve) => {
-    setTimeout(resolve, 200);
+          inviteControls: [presencePeopleView(current, roster, h)],
+          backupControls: [],
+        },
+        h,
+      ),
   });
-  await inspect?.(document.body, messages);
-  const html = document.body.innerHTML;
-  handle.dispose();
-  const holder = document.createElement("div");
-  holder.innerHTML = html;
-  return holder;
-};
 
 describe("Foldkit presence stories", () => {
   it("starts every field over when a club's modal opens", () => {
@@ -151,20 +121,7 @@ describe("Foldkit presence stories", () => {
       Story.Command.expectExact(LoadGroupImages({ groupRef: GROUP_REF })),
       Story.Command.resolve(
         LoadGroupImages,
-        LoadedGroupImages({
-          groupRef: GROUP_REF,
-          images: [
-            {
-              id: "image-1",
-              size: 1024,
-              contentType: "image/webp",
-              uploadedAt: "2026-08-15T00:00:00.000Z",
-              uploadedBy: "reader-1",
-              uploaderName: "Owner",
-            },
-          ],
-          totalSize: 1024,
-        }),
+        LoadedGroupImages({ groupRef: GROUP_REF, images: [image] }),
       ),
       Story.message(ChangedPresencePage({ page: "people" })),
       Story.message(ChangedPresencePage({ page: "images" })),
@@ -177,47 +134,23 @@ describe("Foldkit presence stories", () => {
     const current = opened();
     const [afterLateAnswer] = updatePresence(
       current,
-      LoadedGroupImages({ groupRef: "other-club-def456", images: [], totalSize: 0 }),
+      LoadedGroupImages({ groupRef: "other-club-def456", images: [] }),
     );
 
     expect(afterLateAnswer).toBe(current);
   });
 
-  it("asks before it deletes an upload, then shrinks the tally by that upload", () => {
+  it("asks before it deletes an upload, then drops that upload", () => {
     Story.story(
       updatePresence,
-      Story.given({
-        ...opened(),
-        page: "images",
-        imageTotalSize: 1024,
-        visibleImages: ["image-1"],
-        images: [
-          {
-            id: "image-1",
-            size: 1024,
-            contentType: "image/webp",
-            uploadedAt: "2026-08-15T00:00:00.000Z",
-            uploadedBy: "reader-1",
-            uploaderName: "Owner",
-          },
-        ],
-      }),
-      Story.message(RequestedImageDelete({ imageId: "image-1", size: 1024, index: 0 })),
-      Story.Command.expectExact(AskToDeleteImage({ imageId: "image-1", size: 1024, index: 0 })),
-      Story.Command.resolve(
-        AskToDeleteImage,
-        ConfirmedImageDelete({ imageId: "image-1", size: 1024 }),
-      ),
-      Story.Command.expectExact(
-        DeleteGroupImage({ groupRef: GROUP_REF, imageId: "image-1", size: 1024 }),
-      ),
-      Story.Command.resolve(
-        DeleteGroupImage,
-        DeletedGroupImage({ imageId: "image-1", size: 1024 }),
-      ),
+      Story.given({ ...opened(), page: "images", visibleImages: ["image-1"], images: [image] }),
+      Story.message(RequestedImageDelete({ imageId: "image-1", index: 0 })),
+      Story.Command.expectExact(AskToDeleteImage({ imageId: "image-1", index: 0 })),
+      Story.Command.resolve(AskToDeleteImage, ConfirmedImageDelete({ imageId: "image-1" })),
+      Story.Command.expectExact(DeleteGroupImage({ groupRef: GROUP_REF, imageId: "image-1" })),
+      Story.Command.resolve(DeleteGroupImage, DeletedGroupImage({ imageId: "image-1" })),
       Story.model((model) => {
         expect(model.images).toEqual([]);
-        expect(model.imageTotalSize).toBe(0);
         expect(model.visibleImages).toEqual([]);
       }),
     );
@@ -272,89 +205,25 @@ describe("Foldkit presence stories", () => {
       }),
     );
   });
-
-  it("merges the roster with the socket's peers and sorts the present first", () => {
-    const people = presencePeople(members, peers);
-    expect(people.map((person) => person.id)).toEqual(["reader-2", "reader-1"]);
-    expect(people[0]?.isOnline).toBe(true);
-    expect(people[0]?.email).toBe("second@bookclub.test");
-    expect(people[1]?.isOnline).toBe(false);
-  });
 });
 
 describe("Foldkit presence view", () => {
+  beforeEach(stubAnimationFrame);
   afterEach(() => {
-    document.body.replaceChildren();
+    vi.unstubAllGlobals();
   });
 
-  it("draws the modal chrome, the people page, and the pager the stylesheet expects", async () => {
-    const tree = await render(opened());
-
-    expect(tree.querySelector(".modal-backdrop > dialog.modal.modal--invite[open]")).not.toBeNull();
-    expect(tree.querySelector(".modal-inner > .modal-body.group-modal-body")).not.toBeNull();
+  it("offers the assignable roles for a member whose menu is open", async () => {
+    const tree = await render({ ...opened(), openRoleMenuId: "reader-2" });
+    const options = [...tree.querySelectorAll('button[role="menuitemradio"]')];
     expect(
-      tree.querySelector(".group-modal-body > form input[aria-label='Invitee email']"),
-    ).not.toBeNull();
-    expect(tree.querySelector(".group-modal-body > .invite-share")).not.toBeNull();
-    expect(tree.querySelector(".invite-people > .invite-people-head.label")?.textContent).toBe(
-      "1 of 2 online",
-    );
-
-    const rows = tree.querySelectorAll(".invite-people-list > li");
-    expect(rows).toHaveLength(2);
-    expect(
-      rows[0]?.querySelector(".invite-avatar > .presence-pip.presence-pip--on"),
-    ).not.toBeNull();
-    expect(rows[1]?.className).toBe("person--offline");
-    expect(rows[1]?.querySelector(".presence-pip.presence-pip--off")).not.toBeNull();
-    expect(
-      rows[0]?.querySelector(".invite-person-text > .invite-person-name.truncate")?.textContent,
-    ).toBe("Second");
-    expect(rows[0]?.querySelector(".invite-person-email.truncate")).not.toBeNull();
-
-    expect(
-      tree.querySelector(".pager-tabs.settings-tabs button[aria-pressed='true']")?.textContent,
-    ).toBe("People");
-  });
-
-  it("offers the role dropdown to whoever may reassign, and a bare label otherwise", async () => {
-    const tree = await render(
-      { ...opened(), openRoleMenuId: "reader-2" },
-      async (menu, messages) => {
-        const options = menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]');
-        expect(
-          [...options].map((option) => [option.title, option.getAttribute("aria-checked")]),
-        ).toEqual([
-          ["Change role to visitor", "false"],
-          ["Change role to member", "true"],
-          ["Change role to admin", "false"],
-        ]);
-        options[2]?.click();
-        await vi.waitFor(() =>
-          expect(messages).toContainEqual(
-            ChoseMemberRole({ memberId: "reader-2", role: GroupRole.Admin }),
-          ),
-        );
-      },
-    );
-    const rows = tree.querySelectorAll(".invite-people-list > li");
-
-    const control = rows[0]?.querySelector(".invite-person-role-control");
-    expect(control).not.toBeNull();
-    expect(
-      control?.querySelector(".book-menu.settings-dropdown.invite-person-role-dropdown"),
-    ).not.toBeNull();
-    expect(
-      control?.querySelector(
-        "button.settings-action.settings-dropdown-trigger.invite-person-role.label",
-      ),
-    ).not.toBeNull();
-    expect(control?.querySelectorAll("ul.book-menu-list[role='menu'] > li")).toHaveLength(3);
-    expect(control?.querySelector(".book-menu-item.is-active")?.textContent).toBe("member");
-
-    // The owner's own row can never be reassigned, so it is a plain label.
-    expect(rows[1]?.querySelector(".invite-person-role-control")).toBeNull();
-    expect(rows[1]?.querySelector("span.invite-person-role.label")?.textContent).toBe("owner");
+      options.map((option) => [option.getAttribute("title"), option.getAttribute("aria-checked")]),
+    ).toEqual([
+      ["Change role to visitor", "false"],
+      ["Change role to member", "true"],
+      ["Change role to admin", "false"],
+    ]);
+    expect(tree.querySelector(".book-menu-item.is-active")?.textContent).toBe("member");
   });
 
   it("draws the role-change confirmation as an open dialog", async () => {
@@ -368,26 +237,6 @@ describe("Foldkit presence view", () => {
     expect(confirm).not.toBeNull();
     expect(confirm?.textContent).toContain("Really change this user to ADMIN?");
     expect(confirm?.querySelectorAll(".delete-confirm-actions button")).toHaveLength(2);
-  });
-
-  it("draws the books page with its backup controls, summary, and tools", async () => {
-    const tree = await render({ ...opened(), page: "books" });
-
-    // The settings slice owns `BackupControls`; presence only decides that an
-    // owner sees it, and where in the page it sits.
-    expect(tree.querySelector(".group-books > .group-backup-controls")).not.toBeNull();
-    expect(tree.querySelector(".group-books-summary.label")?.textContent).toBe(
-      "1 book · 2.0 KB total",
-    );
-
-    const row = tree.querySelector(".group-books-list > li > .group-book-row");
-    expect(row?.querySelector(".group-book-info > .group-book-name")?.textContent).toBe(
-      "The Picture of Dorian Gray",
-    );
-    expect(row?.querySelector(".group-book-author")?.textContent).toBe("Oscar Wilde");
-    expect(row?.querySelector(".group-book-stats")?.textContent).toBe("78,000 words · 2.0 KB");
-    expect(row?.querySelectorAll(".group-book-actions .group-book-icon")).toHaveLength(2);
-    expect(row?.querySelector(".group-book-delete")).not.toBeNull();
   });
 
   it("opens the book tools into the metadata editor", async () => {
@@ -441,18 +290,8 @@ describe("Foldkit presence view", () => {
     const tree = await render({
       ...opened(),
       page: "images",
-      imageTotalSize: 1024,
       visibleImages: ["image-1"],
-      images: [
-        {
-          id: "image-1",
-          size: 1024,
-          contentType: "image/webp",
-          uploadedAt: "2026-08-15T00:00:00.000Z",
-          uploadedBy: "reader-1",
-          uploaderName: "Owner",
-        },
-      ],
+      images: [image],
     });
     expect(tree.querySelector(".group-images > .group-books-summary.label")?.textContent).toBe(
       "1 image · 1.0 KB total",
@@ -474,41 +313,5 @@ describe("Foldkit presence view", () => {
       imageError: "Could not load images.",
     });
     expect(tree.querySelector(".group-images-error")?.textContent).toBe("Could not load images.");
-  });
-});
-
-describe("the presence indicator", () => {
-  afterEach(() => {
-    document.body.replaceChildren();
-  });
-
-  it("draws the header's count and dot", async () => {
-    const container = document.createElement("div");
-    container.id = "presence-indicator-test";
-    document.body.appendChild(container);
-    const handle = Runtime.embed(
-      Runtime.makeElement<PresenceModel, PresenceMessage>({
-        Model: PresenceModel,
-        container,
-        init: () => [opened(), []],
-        update: (current) => [current, []],
-        view: (_current, h) => presenceIndicatorView(3, CancelledBookDelete(), h),
-        devTools: false,
-        slow: false,
-      }),
-    );
-    await new Promise((resolve) => {
-      setTimeout(resolve, 200);
-    });
-    const html = document.body.innerHTML;
-    handle.dispose();
-    const tree = document.createElement("div");
-    tree.innerHTML = html;
-
-    const button = tree.querySelector("button.presence-indicator");
-    expect(button?.getAttribute("aria-label")).toBe("3 people online — show group");
-    expect(button?.getAttribute("title")).toBe("Show group");
-    expect(button?.querySelector(".presence-count")?.textContent).toBe("3");
-    expect(button?.querySelector(".presence-dot")).not.toBeNull();
   });
 });

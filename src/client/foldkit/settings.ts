@@ -45,11 +45,8 @@ import { modalTabsView, modalView } from "./modal.ts";
 import { radioMenuView, type RadioMenuOption } from "./radioMenu.ts";
 import type { UserCommand } from "./userCommands.ts";
 
-/**
- * React reaches its hidden file inputs through refs, which a Foldkit view has
- * no equivalent for; the picker is opened by id from a Command instead. No
- * stylesheet selects on either id.
- */
+/** A Foldkit view has no refs, so a Command opens each hidden file input by id.
+ *  No stylesheet selects on either id. */
 export const AVATAR_INPUT_ID = "settings-avatar-input";
 export const BACKUP_INPUT_ID = "settings-backup-input";
 
@@ -70,7 +67,6 @@ export const SettingsNotice = Schema.Struct({
   body: Schema.String,
   tone: Schema.Literals(["info", "error"]),
 });
-export type SettingsNotice = typeof SettingsNotice.Type;
 
 const ArmedBackupDownload = Schema.Struct({ name: Schema.String, size: Schema.Number });
 
@@ -82,11 +78,8 @@ const BackupRestorePreview = Schema.Struct({
 });
 
 export const SettingsModel = Schema.Struct({
-  /**
-   * Null until the reader picks a page, because which pages exist depends on
-   * whether a book is open — knowledge the view has and the Model does not.
-   * React's `useState(categories[0]?.id)` reads the same way.
-   */
+  /** Null until the reader picks a page, because which pages exist depends on
+   *  whether a book is open — knowledge the view has and the Model does not. */
   category: Schema.NullOr(SettingsCategory),
   prefs: UserPrefs,
   /** Counts the reader's own preference changes. A server copy requested
@@ -101,7 +94,7 @@ export const SettingsModel = Schema.Struct({
   /** Which settings dropdown is showing its menu, by the id the view gives it. */
   openDropdown: Schema.NullOr(Schema.String),
   /** Null while the nickname field is untouched, so it follows the club profile
-   *  the host passes in, exactly like React's `useEffect` resync. */
+   *  the host passes in. */
   displayName: Schema.NullOr(Schema.String),
   savingName: Schema.Boolean,
   uploadingAvatar: Schema.Boolean,
@@ -117,12 +110,9 @@ export type SettingsModel = typeof SettingsModel.Type;
 const PREFS_KEY = "bookclub.userPrefs:v1";
 const LEGACY_PREFS_KEY = "bookclub.userPrefs";
 
-/**
- * Preferences are local-first, as React's were, and under the same key — so a
- * reader's settings survive the cutover, apply on the first paint instead of
- * flipping when `/me/prefs` answers, and still apply with no connection at all.
- * The server copy is what makes them follow the reader between devices.
- */
+/** Preferences are local-first, so they apply on the first paint instead of
+ *  flipping when `/me/prefs` answers, and still apply with no connection. The
+ *  server copy is what makes them follow the reader between devices. */
 export const cachedUserPrefs = (): UserPrefs =>
   mergeUserPrefs(
     decode(UserPrefsPatch, readVersionedLocal(PREFS_KEY, LEGACY_PREFS_KEY)) ?? DEFAULT_USER_PREFS,
@@ -133,24 +123,21 @@ const rememberUserPrefs = (prefs: UserPrefs): Effect.Effect<void> =>
     writeLocal(PREFS_KEY, prefs);
   });
 
-export const initialSettingsModel = (): SettingsModel => {
-  const prefs = cachedUserPrefs();
-  return {
-    category: null,
-    prefs,
-    prefsRevision: 0,
-    customThemeDraft: serializeThemeConfig(resolveThemeTokens(prefs.appearance)),
-    customThemeErrors: [],
-    openDropdown: null,
-    displayName: null,
-    savingName: false,
-    uploadingAvatar: false,
-    backupBusy: null,
-    armedDownload: null,
-    restorePreview: null,
-    notice: null,
-  };
-};
+export const initialSettingsModel = (prefs = cachedUserPrefs()): SettingsModel => ({
+  category: null,
+  prefs,
+  prefsRevision: 0,
+  customThemeDraft: serializeThemeConfig(resolveThemeTokens(prefs.appearance)),
+  customThemeErrors: [],
+  openDropdown: null,
+  displayName: null,
+  savingName: false,
+  uploadingAvatar: false,
+  backupBusy: null,
+  armedDownload: null,
+  restorePreview: null,
+  notice: null,
+});
 
 export const OpenedSettings = m("OpenedSettings");
 export const ChoseSettingsCategory = m("ChoseSettingsCategory", { category: SettingsCategory });
@@ -187,12 +174,7 @@ export const SelectedBackupFile = m("SelectedBackupFile", {
   groupId: Schema.String,
   file: FoldkitFile.File,
 });
-export const PreviewedBackup = m("PreviewedBackup", {
-  clubName: Schema.String,
-  notes: Schema.Number,
-  images: Schema.Number,
-  createdAt: Schema.String,
-});
+export const PreviewedBackup = m("PreviewedBackup", BackupRestorePreview.fields);
 export const CancelledBackupRestore = m("CancelledBackupRestore");
 export const ConfirmedBackupRestore = m("ConfirmedBackupRestore", { groupRef: Schema.String });
 export const RestoredBackup = m("RestoredBackup", { notes: Schema.Number, images: Schema.Number });
@@ -238,24 +220,17 @@ export const SettingsMessage = Schema.Union([
 ]);
 export type SettingsMessage = typeof SettingsMessage.Type;
 
-const THEME_IDS: readonly ThemeId[] = [
-  "default",
-  "dark",
-  "sepia",
-  "paper",
-  "low-contrast",
-  "custom",
-];
-
 export const settingsUserCommands = (
   model: SettingsModel,
 ): readonly UserCommand<SettingsMessage>[] => [
-  ...THEME_IDS.filter((themeId) => themeId !== model.prefs.appearance.themeId).map((themeId) => ({
-    id: `theme.${themeId}`,
-    title: `Use ${THEME_LABELS[themeId]} theme`,
-    category: "Appearance",
-    message: ChoseTheme({ themeId }),
-  })),
+  ...ThemeId.literals
+    .filter((themeId) => themeId !== model.prefs.appearance.themeId)
+    .map((themeId) => ({
+      id: `theme.${themeId}`,
+      title: `Use ${THEME_LABELS[themeId]} theme`,
+      category: "Appearance",
+      message: ChoseTheme({ themeId }),
+    })),
   {
     id: "settings.avatars",
     title: model.prefs.notes.showAvatars ? "Hide profile pictures" : "Show profile pictures",
@@ -309,7 +284,7 @@ export const LoadUserPrefs = Command.define("LoadUserPrefs", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.accounts.prefs({})),
       Effect.map(({ prefs }) => LoadedUserPrefs({ prefs, revision })),
-      // React keeps whatever it already had when the round trip fails, silently.
+      // The local copy already applies, so a failed round trip stays silent.
       Effect.catch(() => Effect.succeed(CompletedSettingsAction())),
     ),
 });
@@ -578,13 +553,7 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
   switch (message._tag) {
     case "OpenedSettings":
       return [
-        {
-          ...initialSettingsModel(),
-          prefs: model.prefs,
-          prefsRevision: model.prefsRevision,
-          customThemeDraft: serializeThemeConfig(resolveThemeTokens(model.prefs.appearance)),
-        },
-        // React's prefs store hydrates from the server whenever it is read.
+        { ...initialSettingsModel(model.prefs), prefsRevision: model.prefsRevision },
         [LoadUserPrefs({ revision: model.prefsRevision })],
       ];
     case "ChoseSettingsCategory":
@@ -785,11 +754,8 @@ export interface SettingsViewContext<Message = never> {
   readonly book: SettingsBook | null;
   readonly signedIn: boolean;
   readonly onClose: Message;
-  /**
-   * React's account page is `AccountSettings`, which the Foldkit shell already
-   * renders as a route of its own; the host passes that markup in rather than
-   * this module keeping a second copy of the passkey and password forms.
-   */
+  /** The host owns the account page and passes its markup in, so this module
+   *  keeps no second copy of the passkey and password forms. */
   readonly accountSection?: readonly Html[];
 }
 
@@ -1030,7 +996,7 @@ export const settingsView = <Message>(
           ),
           h.div(
             [h.Class("theme-swatch-grid"), h.Role("radiogroup"), h.AriaLabel("Theme")],
-            THEME_IDS.map((themeId) => {
+            ThemeId.literals.map((themeId) => {
               const tokens = swatchTokens(themeId);
               const active = themeId === activeThemeId;
               return h.button(
@@ -1137,11 +1103,8 @@ export const settingsView = <Message>(
   );
 };
 
-/**
- * React's `BackupControls`, which lives in the club's presence modal rather than
- * in the settings modal; it is here because the state it needs is settings
- * state. The host places it wherever its own chrome puts it.
- */
+/** Shown in the club's presence modal, but kept here because the state it needs
+ *  is settings state. */
 export const backupControlsView = <Message>(
   model: SettingsModel,
   group: SettingsGroupRef,
@@ -1150,6 +1113,17 @@ export const backupControlsView = <Message>(
   const groupRef = groupUrlName(group);
   const armed = model.backupBusy !== null || model.armedDownload !== null;
 
+  const actionButton = (
+    label: string,
+    disabled: boolean,
+    message: SettingsMessage,
+    className = "settings-action",
+  ): Html =>
+    h.button(
+      [h.Type("button"), h.Class(className), h.Disabled(disabled), h.OnClick(message)],
+      [label],
+    );
+
   const actionRow = (children: readonly Html[]): Html =>
     h.div([h.Class("settings-backup-actions")], children);
 
@@ -1157,14 +1131,10 @@ export const backupControlsView = <Message>(
     [h.Class("group-backup-controls")],
     [
       actionRow([
-        h.button(
-          [
-            h.Type("button"),
-            h.Class("settings-action"),
-            h.Disabled(armed),
-            h.OnClick(RequestedBackupDownload({ groupRef })),
-          ],
-          [model.backupBusy === "download" ? "creating…" : "Backup notes"],
+        actionButton(
+          model.backupBusy === "download" ? "creating…" : "Backup notes",
+          armed,
+          RequestedBackupDownload({ groupRef }),
         ),
         h.input([
           h.Id(BACKUP_INPUT_ID),
@@ -1177,15 +1147,7 @@ export const backupControlsView = <Message>(
               : SelectedBackupFile({ groupId: group.groupId, file: files[0] }),
           ),
         ]),
-        h.button(
-          [
-            h.Type("button"),
-            h.Class("settings-action"),
-            h.Disabled(armed),
-            h.OnClick(ChoseRestoreFile()),
-          ],
-          ["Restore notes"],
-        ),
+        actionButton("Restore notes", armed, ChoseRestoreFile()),
       ]),
       ...(model.armedDownload === null
         ? []
@@ -1206,23 +1168,12 @@ export const backupControlsView = <Message>(
                   ],
                 ),
                 actionRow([
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("settings-action"),
-                      h.Disabled(model.backupBusy !== null),
-                      h.OnClick(CancelledBackupDownload()),
-                    ],
-                    ["Cancel"],
-                  ),
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("settings-action settings-backup-restore"),
-                      h.Disabled(model.backupBusy !== null),
-                      h.OnClick(ConfirmedBackupDownload()),
-                    ],
-                    [model.backupBusy === "download" ? "downloading…" : "Download"],
+                  actionButton("Cancel", model.backupBusy !== null, CancelledBackupDownload()),
+                  actionButton(
+                    model.backupBusy === "download" ? "downloading…" : "Download",
+                    model.backupBusy !== null,
+                    ConfirmedBackupDownload(),
+                    "settings-action settings-backup-restore",
                   ),
                 ]),
               ],
@@ -1243,23 +1194,12 @@ export const backupControlsView = <Message>(
                   ],
                 ),
                 actionRow([
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("settings-action"),
-                      h.Disabled(model.backupBusy !== null),
-                      h.OnClick(CancelledBackupRestore()),
-                    ],
-                    ["Cancel"],
-                  ),
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("settings-action settings-backup-restore"),
-                      h.Disabled(model.backupBusy !== null),
-                      h.OnClick(ConfirmedBackupRestore({ groupRef })),
-                    ],
-                    [model.backupBusy === "restore" ? "restoring…" : "Restore exactly"],
+                  actionButton("Cancel", model.backupBusy !== null, CancelledBackupRestore()),
+                  actionButton(
+                    model.backupBusy === "restore" ? "restoring…" : "Restore exactly",
+                    model.backupBusy !== null,
+                    ConfirmedBackupRestore({ groupRef }),
+                    "settings-action settings-backup-restore",
                   ),
                 ]),
               ],

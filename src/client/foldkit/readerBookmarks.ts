@@ -9,26 +9,14 @@ import {
   syncBookmarksWith,
   type BookmarkTransport,
 } from "../logic/settings/bookmarks.ts";
+import type { ReaderRef } from "./readerPositions.ts";
 
 export interface ReaderBookmarks {
-  restore: (input: {
-    userId: string;
-    groupId: string;
-    sourceId: string;
-  }) => Effect.Effect<StoredBookmark[]>;
-  set: (input: {
-    userId: string;
-    groupId: string;
-    sourceId: string;
-    color: BookmarkColor;
-    position: SourceReadingPosition;
-    deleted: boolean;
-  }) => Effect.Effect<StoredBookmark[]>;
-  sync: (input: {
-    userId: string;
-    groupId: string;
-    sourceId: string;
-  }) => Effect.Effect<StoredBookmark[]>;
+  restore: (input: ReaderRef) => Effect.Effect<StoredBookmark[]>;
+  set: (
+    input: ReaderRef & { color: BookmarkColor; position: SourceReadingPosition; deleted: boolean },
+  ) => Effect.Effect<StoredBookmark[]>;
+  sync: (input: ReaderRef) => Effect.Effect<StoredBookmark[]>;
 }
 
 const transport: BookmarkTransport<unknown> = {
@@ -55,14 +43,4 @@ export const browserReaderBookmarks: ReaderBookmarks = {
       return getLocalBookmarks(input.userId, input.groupId, input.sourceId);
     }),
   sync: ({ userId, groupId, sourceId }) => syncBookmarksWith(transport, userId, groupId, sourceId),
-};
-
-export const noReaderBookmarks: ReaderBookmarks = {
-  restore: () => Effect.succeed([]),
-  set: ({ userId, groupId, sourceId, color, position, deleted }) =>
-    Effect.sync(() => {
-      setLocalBookmark({ userId, groupId, sourceId, color, position, deleted });
-      return getLocalBookmarks(userId, groupId, sourceId);
-    }),
-  sync: () => Effect.succeed([]),
 };

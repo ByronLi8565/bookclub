@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from "vitest";
-import { Effect } from "effect";
 import {
   ChangedReaderLayout,
   ChangedReaderSearch,
@@ -22,6 +21,7 @@ import {
   SelectedReaderSource,
   ShowedReaderHighlights,
   SteppedReaderZoom,
+  browserReaderEnvironment,
   makeReaderSlice,
   openReader,
   stepChrome,
@@ -34,7 +34,10 @@ import { epubPageCount } from "../../client/logic/reader/epubPagination.ts";
 
 /** The slice owns live library handles, so a test builds its own with a byte
  *  loader that is never reached: nothing here mounts a document. */
-const slice = makeReaderSlice({ loadSource: () => Promise.reject(new Error("not mounted")) });
+const slice = makeReaderSlice({
+  ...browserReaderEnvironment,
+  loadSource: () => Promise.reject(new Error("not mounted")),
+});
 
 const update = (
   reader: ReaderWorkspace,
@@ -358,36 +361,12 @@ describe("reader pagination", () => {
 });
 
 describe("reader place", () => {
-  const recorded: unknown[] = [];
-  const synced: unknown[] = [];
-  const identified = makeReaderSlice({
-    loadSource: () => Promise.reject(new Error("not mounted")),
-    positions: {
-      restore: () => Effect.succeed({ kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 }),
-      record: (input) =>
-        Effect.sync(() => {
-          recorded.push(input);
-        }),
-      sync: (input) =>
-        Effect.sync(() => {
-          synced.push(input);
-        }),
-    },
-    snapshotFor: () =>
-      Promise.resolve({ dataUrl: "data:image/webp;base64,AA", width: 40, height: 60 }),
-  });
-  const run = (
-    reader: ReaderWorkspace,
-    message: ReaderMessage,
-  ): readonly [ReaderWorkspace, readonly { name: string }[]] =>
-    identified.update(reader, message) ?? [reader, []];
-
   it("asks for the reader's place only once it knows who is reading", () => {
-    const [before, beforeCommands] = run(epubReader, RequestedPositionSync());
+    const [before, beforeCommands] = update(epubReader, RequestedPositionSync());
     expect(before.userId).toBeNull();
     expect(commandNames(beforeCommands)).toEqual([]);
 
-    const [known, commands] = run(
+    const [known, commands] = update(
       epubReader,
       IdentifiedReaderSession({
         userId: "reader-1",
@@ -398,7 +377,7 @@ describe("reader place", () => {
     expect(known.userId).toBe("reader-1");
     expect(commandNames(commands)).toEqual(["RestoreReaderPosition", "RestoreReaderBookmarks"]);
 
-    expect(commandNames(run(known, RequestedPositionSync())[1])).toEqual([
+    expect(commandNames(update(known, RequestedPositionSync())[1])).toEqual([
       "SyncReaderPosition",
       "SyncReaderBookmarks",
     ]);
@@ -407,13 +386,13 @@ describe("reader place", () => {
   it("moves the open book to a restored place instead of rebuilding it", () => {
     // Rebuilding the session around a new element key downloads and opens the
     // book a second time, and destroys the first while it is still opening.
-    const opened = run(
+    const opened = update(
       { ...epubReader, ...account },
       OpenedEpub({ sourceId: epubReader.sourceId, title: "Dorian", place: null }),
     )[0];
     expect(opened.loading).toBe(false);
 
-    const [restored, commands] = run(
+    const [restored, commands] = update(
       opened,
       RestoredReaderPosition({
         ...account,
@@ -425,7 +404,7 @@ describe("reader place", () => {
     expect(commandNames(commands)).toEqual(["GoToReaderAnchor"]);
 
     // A place for a book the reader is no longer showing changes nothing.
-    const [other, otherCommands] = run(
+    const [other, otherCommands] = update(
       restored,
       RestoredReaderPosition({
         ...account,
@@ -443,7 +422,7 @@ describe("reader place", () => {
       { ...account, groupId: "other-club" },
       { ...account, userId: "other-reader" },
     ]) {
-      const [model, commands] = run(
+      const [model, commands] = update(
         current,
         RestoredReaderPosition({
           ...scope,
@@ -459,7 +438,7 @@ describe("reader place", () => {
   it("seeds a restored place into a reader that has not opened yet", () => {
     // The reader Mount is withheld while synchronized restoration is pending,
     // so its first acquisition receives the restored place directly.
-    const [waiting, waitingCommands] = run(
+    const [waiting, waitingCommands] = update(
       { ...epubReader, ...account },
       RestoredReaderPosition({
         ...account,
@@ -472,7 +451,7 @@ describe("reader place", () => {
     expect(waiting.positionStatus).toBe("ready");
     expect(commandNames(waitingCommands)).toEqual([]);
 
-    const [, openCommands] = run(
+    const [, openCommands] = update(
       waiting,
       OpenedEpub({ sourceId: epubReader.sourceId, title: "Dorian", place: null }),
     );
@@ -489,10 +468,10 @@ describe("reader place", () => {
       atEnd: false,
     };
     expect(
-      commandNames(run(epubReader, MovedEpub({ sourceId: epubReader.sourceId, place }))[1]),
+      commandNames(update(epubReader, MovedEpub({ sourceId: epubReader.sourceId, place }))[1]),
     ).toEqual([]);
 
-    const [known] = run(
+    const [known] = update(
       epubReader,
       IdentifiedReaderSession({
         userId: "reader-1",
@@ -500,16 +479,16 @@ describe("reader place", () => {
         positionPolicy: "prefer-sync",
       }),
     );
-    expect(commandNames(run(known, MovedEpub({ sourceId: known.sourceId, place }))[1])).toEqual([
+    expect(commandNames(update(known, MovedEpub({ sourceId: known.sourceId, place }))[1])).toEqual([
       "RecordReaderPosition",
     ]);
   });
 
   it("shows the last rendered page while the next open is still loading", () => {
-    expect(commandNames(run(epubReader, SelectedReaderSource(epubReader))[1])).toEqual([
+    expect(commandNames(update(epubReader, SelectedReaderSource(epubReader))[1])).toEqual([
       "LoadReaderSnapshot",
     ]);
-    const [shown] = run(
+    const [shown] = update(
       epubReader,
       ShowedReaderSnapshot({
         sourceId: epubReader.sourceId,
@@ -528,7 +507,7 @@ describe("reader place", () => {
         point: { x: 10, y: 20 },
       },
     };
-    const [committed, commands] = run(selecting, CommittedReaderSelection({ intent: "note" }));
+    const [committed, commands] = update(selecting, CommittedReaderSelection({ intent: "note" }));
     expect(committed.selection).toBeNull();
     // A committed selection is read in the notes pane, so that is where the
     // phone layout lands.

@@ -1,9 +1,10 @@
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema } from "effect";
 import { Command } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { formatBytes } from "../../shared/format.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
+import { GroupImage } from "../../shared/http/groups.ts";
 import {
   GroupRole,
   GroupRoleSchema,
@@ -11,8 +12,8 @@ import {
   RosterEntry,
   type SourceMeta,
 } from "../../shared/types/groups.ts";
-import { contentTypeFor, type SourceKind } from "../../shared/types/sources.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
+import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { downloadFile } from "../logic/files/browserDownload.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
@@ -28,26 +29,12 @@ const OnlinePeers = ChangedNoteAgentPresence.fields.peers;
 /** The peer shape the note-agent socket publishes; presence never opens its own. */
 export type OnlinePeer = (typeof OnlinePeers.Type)[number];
 
-const GroupImage = Schema.Struct({
-  id: Schema.String,
-  size: Schema.Number,
-  contentType: Schema.String,
-  uploadedAt: Schema.String,
-  uploadedBy: Schema.NullOr(Schema.String),
-  uploaderName: Schema.String,
-});
-export type GroupImage = typeof GroupImage.Type;
-
 const PendingBookDelete = Schema.Struct({ sourceId: Schema.String, title: Schema.String });
 
 const PresencePage = Schema.Literals(["people", "books", "images"]);
-export type PresencePage = typeof PresencePage.Type;
 
-/**
- * Everything React's `PresenceModal` kept in component state, plus the club the
- * open modal belongs to: `update` has no view context, so the reference every
- * server call needs has to travel in the Model rather than in the view.
- */
+/** `update` has no view context, so the club reference every server call needs
+ *  travels in the Model. */
 export const PresenceModel = Schema.Struct({
   groupRef: Schema.String,
   page: PresencePage,
@@ -55,7 +42,7 @@ export const PresenceModel = Schema.Struct({
   pendingRoleMemberId: Schema.NullOr(Schema.String),
   pendingRole: Schema.NullOr(GroupRoleSchema),
   savingRole: Schema.Boolean,
-  /** React's `deleting`: the book or image whose deletion is in flight. */
+  /** The book or image whose deletion is in flight. */
   deletingId: Schema.NullOr(Schema.String),
   /** The book whose inline `.delete-confirm` popover is open. */
   confirmingDeleteSourceId: Schema.NullOr(Schema.String),
@@ -66,7 +53,6 @@ export const PresenceModel = Schema.Struct({
   savingAuthor: Schema.Boolean,
   downloadingBook: Schema.Boolean,
   images: Schema.NullOr(Schema.Array(GroupImage)),
-  imageTotalSize: Schema.Number,
   imageError: Schema.NullOr(Schema.String),
   visibleImages: Schema.Array(Schema.String),
 });
@@ -88,7 +74,6 @@ export const initialPresenceModel = (): PresenceModel => ({
   savingAuthor: false,
   downloadingBook: false,
   images: null,
-  imageTotalSize: 0,
   imageError: null,
   visibleImages: [],
 });
@@ -113,7 +98,6 @@ export const ToggledBookTools = m("ToggledBookTools", {
   sourceId: Schema.String,
   author: Schema.NullOr(Schema.String),
 });
-export const ClosedBookTools = m("ClosedBookTools");
 export const ChangedBookAuthor = m("ChangedBookAuthor", { author: Schema.String });
 export const SubmittedBookAuthor = m("SubmittedBookAuthor");
 export const SavedBookMetadata = m("SavedBookMetadata", { group: GroupSummary });
@@ -137,24 +121,16 @@ export const FailedBookDelete = m("FailedBookDelete");
 export const LoadedGroupImages = m("LoadedGroupImages", {
   groupRef: Schema.String,
   images: Schema.Array(GroupImage),
-  totalSize: Schema.Number,
 });
 export const FailedGroupImages = m("FailedGroupImages", { groupRef: Schema.String });
 export const ToggledImagePreview = m("ToggledImagePreview", { imageId: Schema.String });
 export const RequestedImageDelete = m("RequestedImageDelete", {
   imageId: Schema.String,
-  size: Schema.Number,
   index: Schema.Number,
 });
-export const ConfirmedImageDelete = m("ConfirmedImageDelete", {
-  imageId: Schema.String,
-  size: Schema.Number,
-});
+export const ConfirmedImageDelete = m("ConfirmedImageDelete", { imageId: Schema.String });
 export const DeclinedImageDelete = m("DeclinedImageDelete");
-export const DeletedGroupImage = m("DeletedGroupImage", {
-  imageId: Schema.String,
-  size: Schema.Number,
-});
+export const DeletedGroupImage = m("DeletedGroupImage", { imageId: Schema.String });
 export const FailedGroupImageDelete = m("FailedGroupImageDelete");
 
 export const PresenceMessage = Schema.Union([
@@ -167,7 +143,6 @@ export const PresenceMessage = Schema.Union([
   ChangedMemberRole,
   FailedRoleChange,
   ToggledBookTools,
-  ClosedBookTools,
   ChangedBookAuthor,
   SubmittedBookAuthor,
   SavedBookMetadata,
@@ -215,31 +190,31 @@ export const LoadGroupImages = Command.define("LoadGroupImages", {
   execute: ({ groupRef }) =>
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.images({ params: { groupRef } })),
-      Effect.map(({ images, totalSize }) => LoadedGroupImages({ groupRef, images, totalSize })),
+      Effect.map(({ images }) => LoadedGroupImages({ groupRef, images })),
       Effect.catch(() => Effect.succeed(FailedGroupImages({ groupRef }))),
     ),
 });
 
-/** React asks through `window.confirm` before it deletes an upload; the prompt
- *  is a side effect, so it runs as a Command rather than inside `update`. */
+/** The `window.confirm` prompt is a side effect, so it runs as a Command rather
+ *  than inside `update`. */
 export const AskToDeleteImage = Command.define("AskToDeleteImage", {
-  args: { imageId: Schema.String, size: Schema.Number, index: Schema.Number },
+  args: { imageId: Schema.String, index: Schema.Number },
   messages: [ConfirmedImageDelete, DeclinedImageDelete],
-  execute: ({ imageId, size, index }) =>
+  execute: ({ imageId, index }) =>
     Effect.sync(() =>
       globalThis.confirm(`Delete image ${index + 1} from this club and all notes?`)
-        ? ConfirmedImageDelete({ imageId, size })
+        ? ConfirmedImageDelete({ imageId })
         : DeclinedImageDelete(),
     ),
 });
 
 export const DeleteGroupImage = Command.define("DeleteGroupImage", {
-  args: { groupRef: Schema.String, imageId: Schema.String, size: Schema.Number },
+  args: { groupRef: Schema.String, imageId: Schema.String },
   messages: [DeletedGroupImage, FailedGroupImageDelete],
-  execute: ({ groupRef, imageId, size }) =>
+  execute: ({ groupRef, imageId }) =>
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.deleteImage({ params: { groupRef, imageId } })),
-      Effect.as(DeletedGroupImage({ imageId, size })),
+      Effect.as(DeletedGroupImage({ imageId })),
       Effect.catch(() => Effect.succeed(FailedGroupImageDelete())),
     ),
 });
@@ -268,28 +243,12 @@ export const UpdateBookMetadata = Command.define("UpdateBookMetadata", {
     ),
 });
 
-const PDF_MAGIC = "%PDF";
-
-const sniffSourceKind = (head: ArrayBuffer): SourceKind =>
-  new TextDecoder().decode(head) === PDF_MAGIC ? "pdf" : "epub";
-
-const fetchBookFile = (groupRef: string, sourceId: string): Effect.Effect<File> =>
-  Effect.promise(async () => {
-    const cached = await getCachedSource(sourceId);
+const fetchBookFile = (groupRef: string, sourceId: string) =>
+  Effect.gen(function* () {
+    const cached = yield* Effect.tryPromise(() => getCachedSource(sourceId));
     if (cached !== null) return cached;
-    const bytes = await Effect.runPromise(
-      bookclubClient.pipe(
-        Effect.flatMap((client) =>
-          client.groups.book({ params: { groupRef }, query: { sourceId } }),
-        ),
-        Effect.flatMap((stream) => Stream.runCollect(stream)),
-      ),
-    );
-    // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
-    const blob = new Blob([...bytes] as BlobPart[]);
-    const kind = sniffSourceKind(await blob.slice(0, 4).arrayBuffer());
-    const file = new File([blob], `${sourceId}.${kind}`, { type: contentTypeFor(kind) });
-    await putCachedSource(sourceId, file);
+    const file = yield* downloadBook(groupRef, sourceId);
+    yield* Effect.tryPromise(() => putCachedSource(sourceId, file));
     return file;
   });
 
@@ -317,20 +276,13 @@ export type PresenceCommand =
   | ReturnType<typeof UpdateBookMetadata>
   | ReturnType<typeof DownloadBookCopy>;
 
-const withoutImage = (
-  images: readonly GroupImage[] | null,
-  imageId: string,
-): readonly GroupImage[] | null =>
-  images === null ? null : images.filter((candidate) => candidate.id !== imageId);
-
 export const updatePresence = (
   model: PresenceModel,
   message: PresenceMessage,
 ): readonly [PresenceModel, readonly PresenceCommand[]] => {
   switch (message._tag) {
     case "OpenedPresence":
-      // React remounts the modal on a club change, so nothing a reader was part
-      // way through on the last club survives into this one.
+      // Nothing a reader was part way through on the last club survives into this one.
       return [{ ...initialPresenceModel(), groupRef: message.groupRef }, []];
     case "ChangedPresencePage":
       return [
@@ -390,8 +342,6 @@ export const updatePresence = (
             },
         [],
       ];
-    case "ClosedBookTools":
-      return [{ ...model, editingMetadataSourceId: null }, []];
     case "ChangedBookAuthor":
       return [{ ...model, authorDraft: message.author }, []];
     case "SubmittedBookAuthor":
@@ -463,7 +413,7 @@ export const updatePresence = (
       return [{ ...model, deletingId: null }, []];
     case "LoadedGroupImages":
       return message.groupRef === model.groupRef
-        ? [{ ...model, images: message.images, imageTotalSize: message.totalSize }, []]
+        ? [{ ...model, images: message.images }, []]
         : [model, []];
     case "FailedGroupImages":
       return message.groupRef === model.groupRef
@@ -480,20 +430,11 @@ export const updatePresence = (
         [],
       ];
     case "RequestedImageDelete":
-      return [
-        model,
-        [AskToDeleteImage({ imageId: message.imageId, size: message.size, index: message.index })],
-      ];
+      return [model, [AskToDeleteImage({ imageId: message.imageId, index: message.index })]];
     case "ConfirmedImageDelete":
       return [
         { ...model, deletingId: message.imageId },
-        [
-          DeleteGroupImage({
-            groupRef: model.groupRef,
-            imageId: message.imageId,
-            size: message.size,
-          }),
-        ],
+        [DeleteGroupImage({ groupRef: model.groupRef, imageId: message.imageId })],
       ];
     case "DeclinedImageDelete":
       return [model, []];
@@ -502,8 +443,7 @@ export const updatePresence = (
         {
           ...model,
           deletingId: null,
-          images: withoutImage(model.images, message.imageId),
-          imageTotalSize: Math.max(0, model.imageTotalSize - message.size),
+          images: model.images?.filter((image) => image.id !== message.imageId) ?? null,
           visibleImages: model.visibleImages.filter((id) => id !== message.imageId),
           imageError: null,
         },
@@ -523,9 +463,9 @@ export interface PresencePerson {
   readonly avatarImageId?: string;
 }
 
-/** React's `mergePeople`: the roster is who belongs, the socket is who is here,
- *  and whoever is here sorts first. */
-export const presencePeople = (
+/** The roster is who belongs, the socket is who is here, and whoever is here
+ *  sorts first. */
+const presencePeople = (
   members: readonly RosterEntry[],
   online: readonly OnlinePeer[],
 ): readonly PresencePerson[] => {
@@ -566,15 +506,10 @@ export interface PresenceViewContext<Message> extends PresenceRosterContext {
   readonly group: GroupSummary;
   readonly viewerId: string;
   readonly onClose: Message;
-  /**
-   * React has one `InviteControls`, shared with the invite modal, so the invite
-   * slice owns it: pass `inviteControlsView(inviteModel, { group, children:
-   * [presencePeopleView(...)] }, h)`. The roster belongs inside it, exactly
-   * where React puts its children.
-   */
+  /** Shared with the invite modal, so the invite slice owns it; the roster is
+   *  nested inside as its children. */
   readonly inviteControls: readonly Html[];
-  /** React has one `BackupControls`, shared with the settings page, so the
-   *  settings slice owns it: pass `[backupControlsView(settingsModel, group, h)]`. */
+  /** Their state is settings state, so the settings slice owns them. */
   readonly backupControls: readonly Html[];
 }
 
@@ -796,9 +731,7 @@ const bookRowView = <Message>(
                               h.Type("button"),
                               h.Class("group-book-icon"),
                               h.OnClick(
-                                metadataOpen
-                                  ? ClosedBookTools()
-                                  : ToggledBookTools({ sourceId, author: meta?.author ?? null }),
+                                ToggledBookTools({ sourceId, author: meta?.author ?? null }),
                               ),
                               h.AriaExpanded(metadataOpen),
                               h.AriaLabel(canEditMetadata ? "Edit book metadata" : "Book tools"),
@@ -898,6 +831,7 @@ const imagesView = <Message>(
   h: HtmlBuilder<Message | PresenceMessage>,
 ): Html => {
   const count = model.images?.length ?? 0;
+  const totalSize = model.images?.reduce((total, image) => total + image.size, 0) ?? 0;
 
   return h.div(
     [h.Class("group-images")],
@@ -909,7 +843,7 @@ const imagesView = <Message>(
             ? model.imageError === null
               ? "Loading images…"
               : "Images unavailable"
-            : `${count} ${count === 1 ? "image" : "images"} · ${formatBytes(model.imageTotalSize)} total`,
+            : `${count} ${count === 1 ? "image" : "images"} · ${formatBytes(totalSize)} total`,
         ],
       ),
       ...(model.imageError === null
@@ -959,13 +893,7 @@ const imagesView = <Message>(
                                       h.Type("button"),
                                       h.Class("group-book-icon"),
                                       h.Disabled(model.deletingId !== null),
-                                      h.OnClick(
-                                        RequestedImageDelete({
-                                          imageId: image.id,
-                                          size: image.size,
-                                          index,
-                                        }),
-                                      ),
+                                      h.OnClick(RequestedImageDelete({ imageId: image.id, index })),
                                       h.AriaLabel(`Delete image ${index + 1}`),
                                       h.Title("Delete image"),
                                     ],

@@ -40,7 +40,7 @@ const GroupErrors = [
 ] as const;
 const Image = Schema.Struct({ id: Schema.String, contentType: Schema.String, size: Schema.Number });
 
-const GroupImage = Schema.Struct({
+export const GroupImage = Schema.Struct({
   id: Schema.String,
   size: Schema.Number,
   contentType: Schema.String,

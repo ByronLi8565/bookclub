@@ -1,13 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export const ThemeId = Schema.Union([
-  Schema.Literal("default"),
-  Schema.Literal("dark"),
-  Schema.Literal("sepia"),
-  Schema.Literal("paper"),
-  Schema.Literal("low-contrast"),
-  Schema.Literal("custom"),
+export const ThemeId = Schema.Literals([
+  "default",
+  "dark",
+  "sepia",
+  "paper",
+  "low-contrast",
+  "custom",
 ]);
 export type ThemeId = typeof ThemeId.Type;
 

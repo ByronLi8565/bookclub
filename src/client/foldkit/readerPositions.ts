@@ -11,32 +11,27 @@ import {
   type ReadingPositionTransport,
 } from "../logic/settings/readingPositions.ts";
 
+/** The account, club and book that a reader's saved places belong to. */
+export interface ReaderRef {
+  userId: string;
+  groupId: string;
+  sourceId: string;
+}
+
 /**
  * Where the reader's place is kept. The local record cache is authoritative for
  * opening — it answers offline and without a round trip — while the server copy
  * is merged in when it arrives and pushed back when it falls behind.
- *
- * This is injected into the reader slice rather than imported by it, so the
- * browser harness can open a book with no account at all.
  */
 export interface ReaderPositions {
   /** The place to open at, preferring the newer of local and server. */
-  restore: (input: {
-    userId: string;
-    groupId: string;
-    sourceId: string;
-    kind: SourceKind;
-    policy: ReadingPositionOpenPolicy;
-  }) => Effect.Effect<SourceReadingPosition | null>;
+  restore: (
+    input: ReaderRef & { kind: SourceKind; policy: ReadingPositionOpenPolicy },
+  ) => Effect.Effect<SourceReadingPosition | null>;
   /** Record where the reader is now. Local only: syncing is its own step. */
-  record: (input: {
-    userId: string;
-    groupId: string;
-    sourceId: string;
-    position: SourceReadingPosition;
-  }) => Effect.Effect<void>;
+  record: (input: ReaderRef & { position: SourceReadingPosition }) => Effect.Effect<void>;
   /** Push a local place the server has not seen yet. */
-  sync: (input: { userId: string; groupId: string; sourceId: string }) => Effect.Effect<void>;
+  sync: (input: ReaderRef) => Effect.Effect<void>;
 }
 
 const clientTransport: ReadingPositionTransport<unknown> = {
@@ -79,12 +74,4 @@ export const browserReaderPositions: ReaderPositions = {
       Effect.asVoid,
       Effect.orElseSucceed(() => {}),
     ),
-};
-
-/** A reader with no account keeps no place: the harness and any signed-out
- *  surface open at the beginning and record nothing. */
-export const noReaderPositions: ReaderPositions = {
-  restore: () => Effect.succeed(null),
-  record: () => Effect.void,
-  sync: () => Effect.void,
 };
