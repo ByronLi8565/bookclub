@@ -1095,7 +1095,6 @@ export const settingsView = <Message>(
               category,
               (id) => ChoseSettingsCategory({ category: id }),
               h,
-              "settings-tabs",
             ),
           ]
         : []),

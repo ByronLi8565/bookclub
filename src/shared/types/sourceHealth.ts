@@ -12,7 +12,6 @@ export type SourceWarningCode =
   | "unusual_text_encoding";
 
 export type SourceErrorCode =
-  | "unsupported_type"
   | "parse_failed"
   | "encrypted"
   | "no_text_layer"

@@ -99,6 +99,6 @@ export const infoView = <Message>(
             ),
           ],
     ),
-    modalTabsView(PAGES, model.page, (page) => SelectedInfoPage({ page }), h, "settings-tabs"),
+    modalTabsView(PAGES, model.page, (page) => SelectedInfoPage({ page }), h),
   ]);
 };

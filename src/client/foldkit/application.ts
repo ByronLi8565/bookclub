@@ -163,7 +163,6 @@ export const LoadingSession = ts("LoadingSession");
 export const AnonymousSession = ts("AnonymousSession");
 export const AuthenticatedSession = ts("AuthenticatedSession", { user: SessionUser });
 export const Session = Schema.Union([LoadingSession, AnonymousSession, AuthenticatedSession]);
-export type Session = typeof Session.Type;
 
 /** Which overlay is up: one tagged value for the whole application. */
 export const NoOverlay = ts("NoOverlay");
@@ -187,7 +186,6 @@ export const Overlay = Schema.Union([
   CommandPaletteOverlay,
   InviteOverlay,
 ]);
-export type Overlay = typeof Overlay.Type;
 
 /** Which workspace layout the viewport asks for. The reader and notes sit side
  *  by side on a wide screen and page past each other on a phone. */
@@ -230,7 +228,6 @@ export const infoToast = (title: string, message: string): Toast => ({
 /** Signing in is a two-step form: an email (with an optional password, or a
  *  passkey), then the code that was mailed out if neither shortcut applied. */
 export const LoginStep = Schema.Literals(["email", "code", "done"]);
-export type LoginStep = typeof LoginStep.Type;
 
 export const Model = Schema.Struct({
   route: AppRoute,

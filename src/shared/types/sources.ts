@@ -11,7 +11,6 @@ export interface SourceSummary {
   kind: SourceKind;
   contentType: string;
   title: string | null;
-  size: number;
 }
 
 export function sourceKindFor(contentType: string | null, filename?: string): SourceKind | null {

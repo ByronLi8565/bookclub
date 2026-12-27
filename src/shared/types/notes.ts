@@ -126,8 +126,6 @@ export type NoteOp = typeof NoteOp.Type;
 
 export const NoteRejectionReason = { Forbidden: "forbidden", Gone: "gone" } as const;
 
-export type NoteRejectionReason = (typeof NoteRejectionReason)[keyof typeof NoteRejectionReason];
-
 const NoteRejectionReasonSchema = Schema.Literals(Object.values(NoteRejectionReason));
 
 export const RejectedOp = Schema.Struct({

@@ -82,8 +82,6 @@ export const Membership = Schema.Struct({
   role: Schema.NullOr(GroupRoleSchema),
 });
 
-export interface Membership extends Schema.Schema.Type<typeof Membership> {}
-
 export const RosterEntry = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

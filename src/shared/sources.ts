@@ -7,7 +7,6 @@ function summaryFor(group: GroupSummary, id: string): SourceSummary {
     id,
     kind: meta?.kind ?? "epub",
     contentType: meta?.contentType ?? EPUB_CONTENT_TYPE,
-    size: meta?.size ?? 0,
     title: group.bookTitles[id] ?? meta?.title ?? null,
   };
 }
