@@ -379,6 +379,7 @@ export const RequestedBookRename = m("RequestedBookRename", {
   title: Schema.String,
 });
 export const RenamedBook = m("RenamedBook", { group: GroupSummary });
+export const SavedParsedBookTitle = m("SavedParsedBookTitle", { group: GroupSummary });
 export const RestoredSelectedSource = m("RestoredSelectedSource", {
   groupId: Schema.String,
   sourceId: Schema.NullOr(Schema.String),
@@ -463,6 +464,7 @@ export type Message =
   | typeof SelectedBook.Type
   | typeof RequestedBookRename.Type
   | typeof RenamedBook.Type
+  | typeof SavedParsedBookTitle.Type
   | typeof RestoredSelectedSource.Type
   | typeof RememberedSelectedSource.Type
   | typeof SignedOut.Type
@@ -652,6 +654,20 @@ export const RenameBook = Command.define("RenameBook", {
       Effect.catch(() =>
         Effect.succeed(FailedClientCommand({ message: "Couldn't rename that book." })),
       ),
+    ),
+});
+
+/** Best effort: the parsed title already shows on this device. */
+export const SaveParsedBookTitle = Command.define("SaveParsedBookTitle", {
+  args: { groupRef: Schema.String, sourceId: Schema.String, title: Schema.String },
+  messages: [SavedParsedBookTitle, CompletedReaderAction],
+  execute: ({ groupRef, sourceId, title }) =>
+    bookclubClient.pipe(
+      Effect.flatMap((client) =>
+        client.groups.resolveBookTitle({ params: { groupRef }, payload: { sourceId, title } }),
+      ),
+      Effect.map(({ group }) => SavedParsedBookTitle({ group })),
+      Effect.catch(() => Effect.succeed(CompletedReaderAction())),
     ),
 });
 
@@ -1326,6 +1342,20 @@ const commitSelection = (
   );
 };
 
+/** A book uploaded without a title gets the one its file carries, saved for the
+ *  whole club the first time someone allowed to name it opens the book. */
+const saveParsedTitle = (model: Model, before: ReaderWorkspace, opened: ReaderWorkspace) => {
+  const { title, sourceId } = opened;
+  const group = model.currentGroup;
+  if (before.title !== null || title === null || group === null) return [];
+  const book = sourceById(group, sourceId);
+  return book === null ||
+    (book.title ?? "") !== "" ||
+    !permits(model.membership?.role ?? "visitor", GroupAction.RenameBook)
+    ? []
+    : [SaveParsedBookTitle({ groupRef: groupUrlName(group), sourceId, title })];
+};
+
 const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
   if (message._tag === "SelectedReaderSource") {
     const [opened, commands] = updateReader(openReader(message), message);
@@ -1344,7 +1374,7 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
     return [focused, [...readerCommands, ...focusCommands]];
   }
   if (message._tag !== "CommittedReaderSelection" || selection === null) {
-    return [withReader, readerCommands];
+    return [withReader, [...readerCommands, ...saveParsedTitle(model, model.reader, nextReader)]];
   }
   const [committed, noteCommands] = commitSelection(
     withReader,
@@ -2132,6 +2162,10 @@ const updateSlices = (model: Model, message: Message): Update => {
         ],
       ];
     }
+    case "SavedParsedBookTitle":
+      return routeShowsClub(model, message.group.publicId)
+        ? [{ ...model, currentGroup: message.group }, []]
+        : [model, []];
     case "RenamedBook": {
       if (!routeShowsClub(model, message.group.publicId)) return [model, []];
       if (model.reader === null) return [{ ...model, currentGroup: message.group }, []];
@@ -2490,7 +2524,7 @@ const workspaceLayoutView = (
             activeReader,
             {
               books: model.currentGroup === null ? [] : books(model.currentGroup),
-              title: model.currentGroup?.bookTitles[activeReader.sourceId] ?? null,
+              title: model.currentGroup?.bookTitles[activeReader.sourceId] ?? activeReader.title,
               onSelectBook: (sourceId) =>
                 InvokedUserCommand({ id: `book.${model.currentGroup?.groupId}.${sourceId}` }),
               onCommand: (id) => InvokedUserCommand({ id }),

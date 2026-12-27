@@ -18,6 +18,8 @@ import {
   RenamedBook,
   RenamedGroup,
   JoinedGroup,
+  SaveParsedBookTitle,
+  SavedParsedBookTitle,
   SelectedBook,
   RestoredSelectedSource,
   ChangedNewGroupName,
@@ -59,6 +61,7 @@ import {
   type Model as AppModel,
 } from "../../client/foldkit/application.ts";
 import {
+  CompletedReaderAction,
   RequestedPositionSync,
   RestoredReaderBookmarks,
   RestoredReaderPosition,
@@ -594,6 +597,7 @@ describe("a reply about a club the reader has left", () => {
   it.each([
     ["a club rename", RenamedGroup({ group: renamed })],
     ["a book rename", RenamedBook({ group: renamed })],
+    ["a saved parsed title", SavedParsedBookTitle({ group: renamed })],
     ["a redeemed invite", JoinedGroup({ group: club })],
     ["a deleted book", DeletedBook({ group: { ...club, sources: ["source-2"] } })],
     ["saved book details", SavedBookMetadata({ group: renamed })],
@@ -639,6 +643,16 @@ describe("requests that never reach the server", () => {
     expect(await Effect.runPromise(PasskeyLogin({ email: reader.email }).effect)).toEqual(
       FailedLogin({ error: "no_passkeys" }),
     );
+  });
+
+  it("says nothing when a parsed title could not be saved", async () => {
+    respond = () => Promise.reject(new TypeError("Failed to fetch"));
+    const save = SaveParsedBookTitle({
+      groupRef: "club-alpha",
+      sourceId: "source-1",
+      title: "Moby Dick",
+    });
+    expect(await Effect.runPromise(save.effect)).toEqual(CompletedReaderAction());
   });
 
   it("says in words that a sign-out did not go through", async () => {

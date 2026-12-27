@@ -8,8 +8,12 @@ import {
   Navigated,
   RenameBook,
   RequestedBookRename,
+  SaveParsedBookTitle,
+  SavedParsedBookTitle,
   init,
+  shellView,
   update,
+  type Message,
 } from "../../client/foldkit/application.ts";
 import { Club } from "../../client/foldkit/routes.ts";
 import { NotesMessage } from "../../client/foldkit/notes.ts";
@@ -33,6 +37,7 @@ import {
   SelectedReaderSource,
   StartedBookRename,
 } from "../../client/foldkit/reader.ts";
+import { renderFoldkit } from "../parity/render.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 import { HIGHLIGHT_TAG } from "../../shared/types/notes.ts";
 
@@ -94,6 +99,68 @@ describe("Foldkit application slice seams", () => {
       name: RenameBook.name,
       args: { groupRef: "club-alpha", sourceId: "source-1", title: "The Whale" },
     });
+  });
+
+  it("saves the title a book file carries once, for a club that has none stored", () => {
+    const [initial] = init();
+    const group = clubWith({ "source-1": "epub" });
+    const openedBy = (role: "admin" | "member", club: GroupSummary) => {
+      const [opened] = update(
+        {
+          ...initial,
+          route: Club({ groupRef: "club-alpha" }),
+          currentGroup: club,
+          membership: { isMember: true, role },
+        },
+        SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "epub" }),
+      );
+      return update(opened, OpenedEpub({ sourceId: "source-1", title: "Moby Dick", place: null }));
+    };
+    const saves = (commands: readonly { name: string; args?: unknown }[]) =>
+      commands.flatMap(({ name, args }) => (name === SaveParsedBookTitle.name ? [args] : []));
+
+    const [opened, commands] = openedBy("admin", group);
+    expect(saves(commands)).toEqual([
+      { groupRef: "club-alpha", sourceId: "source-1", title: "Moby Dick" },
+    ]);
+
+    const [, reopened] = update(
+      opened,
+      OpenedEpub({ sourceId: "source-1", title: "Moby Dick", place: null }),
+    );
+    expect(saves(reopened), "a remount of the same open book").toEqual([]);
+
+    const meta = group.sourceMeta["source-1"]!;
+    const titled = { ...group, sourceMeta: { "source-1": { ...meta, title: "Moby Dick" } } };
+    const [saved] = update(opened, SavedParsedBookTitle({ group: titled }));
+    expect(saved.currentGroup).toEqual(titled);
+
+    expect(saves(openedBy("admin", titled)[1])).toEqual([]);
+    const renamed = { ...group, bookTitles: { "source-1": "The Whale" } };
+    expect(saves(openedBy("admin", renamed)[1])).toEqual([]);
+    expect(saves(openedBy("member", group)[1]), "members may not name books").toEqual([]);
+  });
+
+  it("shows the title a book file carries while the club has none stored", async () => {
+    const [initial] = init();
+    const [opened] = update(
+      {
+        ...initial,
+        route: Club({ groupRef: "club-alpha" }),
+        currentGroup: clubWith({ "source-1": "epub" }),
+      },
+      SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "epub" }),
+    );
+    // A reader waiting for its place renders its bar without mounting the book.
+    const page = await renderFoldkit<Model, Message>({
+      Model,
+      model: {
+        ...opened,
+        reader: { ...opened.reader!, title: "Moby Dick", positionStatus: "loading" },
+      },
+      view: shellView,
+    });
+    expect(page.querySelector(".reader-title")?.textContent).toBe("Moby Dick");
   });
 
   it("opens a deep-linked book instead of the device's remembered selection", () => {
