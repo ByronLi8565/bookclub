@@ -488,6 +488,10 @@
   touch-action: none;
 }
 
+.note-editor-image-resize:hover {
+  background: transparent;
+}
+
 .note-editor-image-resize::after {
   content: "";
   position: absolute;
