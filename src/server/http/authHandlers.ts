@@ -18,7 +18,7 @@ import { CloudflareEnv } from "./cloudflare.ts";
 import { authAgent, io, myAccount } from "./io.ts";
 
 const encoder = new TextEncoder();
-const rawJson = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
+const rawJson = (body: unknown) => HttpServerResponse.jsonUnsafe(body);
 const relyingParty = Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
   rpConfig(request.originalUrl),
 );
@@ -128,7 +128,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
       Effect.gen(function* () {
         const auth = yield* myAccount;
         const challenge = yield* io(() => auth.takeRegistrationChallenge());
-        if (!challenge) return rawJson({ error: "challenge_expired" }, 400);
+        if (!challenge) return yield* new BadRequest({ error: "challenge_expired" });
         const { rpID, origin } = yield* relyingParty;
         const verification = yield* Effect.tryPromise(() =>
           verifyRegistrationResponse({
@@ -140,7 +140,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
           }),
         ).pipe(Effect.option);
         if (verification._tag === "None" || !verification.value.verified)
-          return rawJson({ error: "verification_failed" }, 400);
+          return yield* new BadRequest({ error: "verification_failed" });
         yield* io(() =>
           auth.addCredential(
             toStoredCredential(
@@ -158,7 +158,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         const { email } = payload;
         const auth = yield* authAgent(email);
         const credentials = yield* io(() => auth.listCredentials());
-        if (credentials.length === 0) return rawJson({ error: "no_passkeys" }, 404);
+        if (credentials.length === 0) return yield* new NotFound({ error: "no_passkeys" });
         const { rpID } = yield* relyingParty;
         const options = yield* io(() =>
           generateAuthenticationOptions({
@@ -183,10 +183,10 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         const pending = yield* io(() =>
           readChallenge(request.headers.cookie, env.SESSION_HMAC_SECRET),
         );
-        if (!pending) return rawJson({ error: "challenge_expired" }, 400);
+        if (!pending) return yield* new BadRequest({ error: "challenge_expired" });
         const auth = yield* authAgent(pending.email);
         const stored = yield* io(() => auth.getCredentialById(payload.response.id));
-        if (!stored) return rawJson({ error: "unknown_credential" }, 400);
+        if (!stored) return yield* new BadRequest({ error: "unknown_credential" });
         const { rpID, origin } = yield* relyingParty;
         const verification = yield* Effect.tryPromise(() =>
           verifyAuthenticationResponse({
@@ -199,16 +199,16 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
           }),
         ).pipe(Effect.option);
         if (verification._tag === "None" || !verification.value.verified)
-          return rawJson({ error: "verification_failed" }, 400);
+          return yield* new BadRequest({ error: "verification_failed" });
         // A signed challenge stays valid until it expires, so the account spends it here.
         if (!(yield* io(() => auth.consumeLoginChallenge(pending.challenge, pending.exp)))) {
-          return rawJson({ error: "challenge_expired" }, 400);
+          return yield* new BadRequest({ error: "challenge_expired" });
         }
         yield* io(() =>
           auth.bumpCounter(stored.id, verification.value.authenticationInfo.newCounter),
         );
         const user = yield* io(() => auth.getUser());
-        if (!user) return rawJson({ error: "no_user" }, 400);
+        if (!user) return yield* new BadRequest({ error: "no_user" });
         const { cookie, token } = yield* io(() => sessionCredentials(env, user));
         return rawJson({ user: publicUser(user), token }).pipe(
           HttpServerResponse.setCookieUnsafe(CHALLENGE_COOKIE, "", {
