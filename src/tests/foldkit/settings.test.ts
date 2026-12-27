@@ -238,7 +238,16 @@ describe("Foldkit settings stories", () => {
   it("clears every busy flag when an action fails, and says why", () => {
     Story.story(
       updateSettings,
-      Story.given({ ...initialSettingsModel(), backupBusy: "restore", restorePreview: null }),
+      Story.given({
+        ...initialSettingsModel(),
+        backupBusy: "restore",
+        restorePreview: {
+          clubName: "Parity Club",
+          notes: 3,
+          images: 1,
+          createdAt: "2026-08-15T00:00:00.000Z",
+        },
+      }),
       Story.message(
         FailedSettingsAction({ title: "Restore failed", body: "No notes were replaced." }),
       ),
@@ -317,10 +326,10 @@ describe("preferences outlive the round trip that shares them", () => {
     // connection, instead of watching the page flip when /me/prefs answers.
     localStorage.setItem(
       "bookclub.userPrefs:v1",
-      JSON.stringify({ reader: { pdfPageLayout: "single" } }),
+      JSON.stringify({ reader: { pdfPageLayout: "auto" } }),
     );
-    expect(cachedUserPrefs().reader.pdfPageLayout).toBe("single");
-    expect(initialSettingsModel().prefs.reader.pdfPageLayout).toBe("single");
+    expect(cachedUserPrefs().reader.pdfPageLayout).toBe("auto");
+    expect(initialSettingsModel().prefs.reader.pdfPageLayout).toBe("auto");
   });
 
   it("falls back to the defaults when nothing was stored", () => {
