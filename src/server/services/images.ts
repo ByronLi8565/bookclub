@@ -1,10 +1,6 @@
 import { monotonicFactory } from "ulidx";
 import type { GroupImage } from "../../shared/http/groups.ts";
-import {
-  IMAGE_CONTENT_TYPES,
-  MAX_IMAGE_UPLOAD_BYTES,
-  type StoredImage,
-} from "../../shared/http/uploads.ts";
+import { IMAGE_CONTENT_TYPES, type StoredImage } from "../../shared/http/uploads.ts";
 import type { Env } from "../env.ts";
 
 const ulid = monotonicFactory();
@@ -13,7 +9,7 @@ type GroupImageObject = Omit<typeof GroupImage.Type, "uploaderName">;
 
 export type StoreImageResult =
   | { ok: true; image: typeof StoredImage.Type }
-  | { ok: false; reason: "empty" | "too_large" | "unsupported_type" };
+  | { ok: false; reason: "empty" | "unsupported_type" };
 
 export function imageKey(groupId: string, imageId: string): string {
   return `${groupId}/${imageId}`;
@@ -32,7 +28,6 @@ export async function storeImage(
   uploadedBy?: string,
 ): Promise<StoreImageResult> {
   if (bytes.byteLength === 0) return { ok: false, reason: "empty" };
-  if (bytes.byteLength > MAX_IMAGE_UPLOAD_BYTES) return { ok: false, reason: "too_large" };
   const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (!IMAGE_CONTENT_TYPES.includes(type)) return { ok: false, reason: "unsupported_type" };
 

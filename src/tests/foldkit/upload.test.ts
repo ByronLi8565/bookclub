@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 
+import { Effect, Fiber, Stream } from "effect";
+import { strToU8, zipSync } from "fflate";
 import { Story } from "foldkit/test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  type AdvancedBookInspection,
   CancelledBookFieldEdit,
   ChangedBookFieldDraft,
   CommittedBookFieldEdit,
@@ -13,9 +16,11 @@ import {
   StartedBookFieldEdit,
   SubmittedBookUpload,
   UploadBook,
+  UploadedBook,
   type UploadModel,
   canUploadBook,
   initialUploadModel,
+  makeUploadSubscriptions,
   updateUpload,
   type InspectedBook,
 } from "../../client/foldkit/upload.ts";
@@ -68,6 +73,34 @@ const ready = (inspected: InspectedBook = book): UploadModel => ({
   inspected,
 });
 
+/** Several chapters to every percent, so reporting each chapter would repeat itself. */
+const longEpub = (): File => {
+  const chapters = Array.from({ length: 300 }, (_, index) => `chapter-${index}`);
+  // Under jsdom, only this realm's Uint8Array reads as file contents to fflate.
+  const file = (text: string) => Uint8Array.from(strToU8(text));
+  const archive = zipSync({
+    "META-INF/container.xml": file(
+      `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    ),
+    "book.opf": file(
+      `<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata><title>Long</title></metadata><manifest>${chapters
+        .map((id) => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`)
+        .join("")}</manifest><spine>${chapters
+        .map((id) => `<itemref idref="${id}"/>`)
+        .join("")}</spine></package>`,
+    ),
+    ...Object.fromEntries(
+      chapters.map((id) => [
+        `${id}.xhtml`,
+        file(
+          `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${id}</title></head><body><p>one two</p></body></html>`,
+        ),
+      ]),
+    ),
+  });
+  return new File([archive.slice()], "long.epub", { type: "application/epub+zip" });
+};
+
 describe("Foldkit upload stories", () => {
   it("reports the unsupported file the way the drop zone reads it", () => {
     const checking = picked();
@@ -119,6 +152,59 @@ describe("Foldkit upload stories", () => {
     expect(stillUploading.status).toBe("uploading");
   });
 
+  it("shows how far the chosen book's inspection has got", async () => {
+    const file = longEpub();
+    const [checking, [inspect]] = updateUpload(initialUploadModel(), SelectedBookFile({ file }));
+    const { bookInspectionProgress } = makeUploadSubscriptions<UploadModel>((model) => model);
+    const reported: (typeof AdvancedBookInspection.Type)[] = [];
+    const finished = await Effect.runPromise(
+      Effect.gen(function* () {
+        const listening = yield* bookInspectionProgress
+          .dependenciesToStream(bookInspectionProgress.modelToDependencies(checking))
+          .pipe(
+            Stream.runForEach((message) => Effect.sync(() => reported.push(message))),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        const result = yield* inspect!.effect;
+        yield* Effect.promise(() => vi.waitFor(() => expect(reported.at(-1)?.percent).toBe(100)));
+        yield* Fiber.interrupt(listening);
+        return result;
+      }),
+    );
+    expect(finished).toMatchObject({ book: { wordCount: 600, health: { status: "ok" } } });
+
+    const percents = reported.map(({ percent }) => percent);
+    expect(percents.length, "the book is seen part-way through").toBeGreaterThan(2);
+    expect(percents, "each report is a step forward").toEqual(
+      [...new Set(percents)].toSorted((a, b) => a - b),
+    );
+
+    const halfway = reported[Math.floor(reported.length / 2)]!;
+    const [advanced] = updateUpload(checking, halfway);
+    expect(advanced.inspectedPercent).toBe(halfway.percent);
+
+    const replaced = picked(advanced);
+    expect(replaced.inspectedPercent, "a new pick starts from nothing").toBe(0);
+    expect(updateUpload(replaced, halfway)[0], "and the old book no longer moves it").toEqual(
+      replaced,
+    );
+  });
+
+  it("keeps a book chosen while an earlier one was still uploading", () => {
+    const [uploading] = updateUpload(ready(), SubmittedBookUpload({ groupRef }));
+    expect(
+      updateUpload(uploading, UploadedBook({ groupRef, token: book.token, sourceId: "hash" }))[0],
+    ).toEqual(initialUploadModel());
+
+    const next = ready({ ...book, token: "next-token" });
+    for (const reply of [
+      UploadedBook({ groupRef, token: book.token, sourceId: "hash" }),
+      FailedBookUpload({ token: book.token, message: "boom" }),
+    ]) {
+      expect(updateUpload(next, reply)[0], reply._tag).toEqual(next);
+    }
+  });
+
   it("renames the title in place and takes an emptied field as no title at all", () => {
     Story.story(
       updateUpload,
@@ -147,7 +233,7 @@ describe("Foldkit upload stories", () => {
       updateUpload,
       Story.given(ready()),
       Story.message(SubmittedBookUpload({ groupRef })),
-      Story.Command.resolve(UploadBook, FailedBookUpload({ message: "boom" })),
+      Story.Command.resolve(UploadBook, FailedBookUpload({ token: book.token, message: "boom" })),
       Story.model((model) => {
         expect(model.status).toBe("ready");
         expect(model.inspected).toEqual(book);

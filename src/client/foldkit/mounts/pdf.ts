@@ -514,6 +514,8 @@ async function computeFitZoomAt(
   const gutter = pages.length > 1 ? SPREAD_GUTTER_PX : 0;
   const pad = spread ? SPREAD_CROP_PAD_PX : 0;
   const fit = fitScale(session.scroller.clientWidth, first.base.width, pages.length);
+  // A hidden pane has no width to fit, and showing it again measures afresh.
+  if (fit <= 0) return null;
   const widthBudget =
     session.scroller.clientWidth - gutter - 2 * TEXT_TOP_MARGIN_PX - pages.length * 2 * pad;
   const widthScale = Math.max(1, widthBudget) / combinedWidth;

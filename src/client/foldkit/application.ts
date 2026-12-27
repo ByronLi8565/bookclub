@@ -67,6 +67,8 @@ import {
   UploadModel,
   initialUploadModel,
   isUploadMessage,
+  makeUploadSubscriptions,
+  showsBook,
   updateUpload,
   uploadView,
   type UploadMessage,
@@ -1533,8 +1535,8 @@ const updateSettingsSlice = (model: Model, message: SettingsMessage): Update => 
   return [toasted, [...withColors, ...toastCommands]];
 };
 
-/** A finished upload is the club's first book: the modal closes and the club is
- *  re-read, which is what opens the reader on it. */
+/** A finished upload re-reads its club, which is what opens the reader on the
+ *  book. The modal closes only if it still shows that book. */
 const updateUploadSlice = (model: Model, message: UploadMessage): Update => {
   const [upload, commands] = updateUpload(model.upload, message);
   const withUpload = { ...model, upload };
@@ -1545,8 +1547,10 @@ const updateUploadSlice = (model: Model, message: UploadMessage): Update => {
   const group = routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
     ? model.currentGroup
     : null;
+  const finishedOnScreen =
+    model.overlay._tag === "UploadOverlay" && showsBook(model.upload, message.token);
   return [
-    { ...withUpload, overlay: NoOverlay() },
+    finishedOnScreen ? { ...withUpload, overlay: NoOverlay() } : withUpload,
     group === null
       ? commands
       : [
@@ -2352,6 +2356,8 @@ const paletteSubscriptions = makePaletteSubscriptions<Model>(
   (model) => model.overlay._tag === "CommandPaletteOverlay",
 );
 
+const uploadSubscriptions = makeUploadSubscriptions<Model>((model) => model.upload);
+
 /** The workspace layout follows one breakpoint: a media-query listener is the
  *  browser fact, the Model holds the answer. */
 const viewportSubscriptions = Subscription.make<Model, Message>()((entry) => ({
@@ -2466,6 +2472,7 @@ const subscriptions = {
   ...noteAgentSubscriptions,
   ...readerSubscriptions,
   ...commandShortcutSubscriptions,
+  ...uploadSubscriptions,
   ...viewportSubscriptions,
   ...connectivitySubscriptions,
   ...overlaySubscriptions,

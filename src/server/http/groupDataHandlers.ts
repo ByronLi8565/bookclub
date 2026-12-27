@@ -1,6 +1,6 @@
-import { Effect, type Stream } from "effect";
-import { HttpServerResponse, type Multipart } from "effect/unstable/http";
-import { imageResponse, storedImageUpload, uploadedFile } from "./uploads.ts";
+import { Effect } from "effect";
+import { HttpServerResponse } from "effect/unstable/http";
+import { imageResponse, storedImageUpload, type Upload, uploadedFile } from "./uploads.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, TooLarge } from "../../shared/http/errors.ts";
 import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
@@ -11,7 +11,7 @@ import {
   createBookclubArchive,
   decodeBookclubArchive,
 } from "../../shared/backups/bookclubArchive.ts";
-import { MAX_ARCHIVE_UPLOAD_BYTES } from "../../shared/http/uploads.ts";
+import { MAX_ARCHIVE_UPLOAD_BYTES, MAX_BOOK_UPLOAD_BYTES } from "../../shared/http/uploads.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { currentSource, sourceById } from "../../shared/sources.ts";
@@ -21,8 +21,6 @@ import { deleteImages, getImage, imageKey, listImages, putImage } from "../servi
 import { CloudflareEnv } from "./cloudflare.ts";
 import { groupCall, io, noteAgent } from "./io.ts";
 import { resolveGroupAgent } from "./groupLookup.ts";
-
-type Upload = Stream.Stream<Multipart.Part, Multipart.MultipartError>;
 
 // The upload, image, and backup endpoints of the `groups` contract. They are
 // wired alongside the club endpoints in groupHandlers.ts.
@@ -63,7 +61,7 @@ export const uploadBook = Effect.fn("GroupData.uploadBook")(function* (
 ) {
   const env = yield* CloudflareEnv;
   const { group, me } = yield* requireAction(groupRef, GroupAction.UploadBook);
-  const upload = yield* uploadedFile(payload);
+  const upload = yield* uploadedFile(payload, MAX_BOOK_UPLOAD_BYTES);
   const stored = yield* io(() => storeSource(env, upload.bytes, upload.contentType));
   if (!stored.ok) return yield* new BadRequest({ error: stored.reason });
   const source = stored.source;
@@ -210,7 +208,7 @@ export const restoreBackup = Effect.fn("GroupData.restoreBackup")(function* (
 ) {
   const env = yield* CloudflareEnv;
   const summary = yield* requireSummary(groupRef, GroupAction.ManageBackups);
-  const upload = yield* uploadedFile(payload);
+  const upload = yield* uploadedFile(payload, MAX_ARCHIVE_UPLOAD_BYTES);
   const decoded = yield* io(() => decodeBookclubArchive(new Uint8Array(upload.bytes)));
   if (!decoded.ok) {
     return yield* decoded.error === BookclubArchiveError.TooLarge

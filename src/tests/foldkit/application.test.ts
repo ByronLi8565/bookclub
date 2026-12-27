@@ -26,6 +26,7 @@ import {
   SelectedBook,
   RestoredSelectedSource,
   ChangedNewGroupName,
+  ClosedOverlay,
   CreateGroup,
   CreatedGroup,
   FailedCreateGroup,
@@ -91,7 +92,15 @@ import {
   SavedBookMetadata,
 } from "../../client/foldkit/presence.ts";
 import { RejectedNoteOperations } from "../../client/foldkit/resources/noteAgent.ts";
-import { UploadedBook } from "../../client/foldkit/upload.ts";
+import {
+  CompletedBookInspection,
+  FailedBookUpload,
+  InspectBook,
+  SelectedBookFile,
+  SubmittedBookUpload,
+  UploadBook,
+  UploadedBook,
+} from "../../client/foldkit/upload.ts";
 import {
   CompletedSettingsAction,
   LoadUserPrefs,
@@ -593,6 +602,58 @@ describe("a club change that did not go through", () => {
   });
 });
 
+describe("a finished upload", () => {
+  const uploading = (): AppModel => {
+    const [opened] = update(inClub(), OpenedOverlay({ overlay: UploadOverlay() }));
+    const [chosen] = update(opened, SelectedBookFile({ file: new File(["book"], "book.epub") }));
+    const [inspected] = update(
+      chosen,
+      CompletedBookInspection({
+        book: {
+          token: chosen.upload.inspectingToken ?? "",
+          fileName: "book.epub",
+          fileSize: 4,
+          title: null,
+          author: null,
+          wordCount: null,
+          cover: null,
+          health: { status: "ok", capabilities: null, issues: [] },
+        },
+      }),
+    );
+    return update(inspected, SubmittedBookUpload({ groupRef: "club-alpha" }))[0];
+  };
+  const finish = (model: AppModel, token: string | null) =>
+    update(
+      model,
+      UploadedBook({ groupRef: "club-alpha", token: token ?? "", sourceId: "source-3" }),
+    );
+
+  it("closes its own modal and opens the book", () => {
+    const model = uploading();
+    const [after, commands] = finish(model, model.upload.inspectingToken);
+    expect(after.overlay._tag).toBe("NoOverlay");
+    expect(commands.map((command) => command.name)).toContain("LoadGroup");
+  });
+
+  it("leaves an overlay opened since then, or another chosen book, alone", () => {
+    const model = uploading();
+    const token = model.upload.inspectingToken;
+    const [closed] = update(model, ClosedOverlay());
+
+    const [settings] = update(closed, OpenedOverlay({ overlay: SettingsOverlay() }));
+    const [stillSettings, commands] = finish(settings, token);
+    expect(stillSettings.overlay._tag).toBe("SettingsOverlay");
+    expect(commands.map((command) => command.name)).toContain("LoadGroup");
+
+    const [reopened] = update(closed, OpenedOverlay({ overlay: UploadOverlay() }));
+    const [second] = update(reopened, SelectedBookFile({ file: new File(["next"], "next.epub") }));
+    const [stillChoosing] = finish(second, token);
+    expect(stillChoosing.overlay._tag).toBe("UploadOverlay");
+    expect(stillChoosing.upload).toEqual(second.upload);
+  });
+});
+
 describe("renaming a club", () => {
   it("keeps the club where it was in the list and replaces the URL", () => {
     const other = { ...club, groupId: "group-2", slug: "other", publicId: "beta" };
@@ -648,7 +709,10 @@ describe("a reply about a club the reader has left", () => {
     ["a deleted book", DeletedBook({ group: { ...club, sources: ["source-2"] } })],
     ["saved book details", SavedBookMetadata({ group: renamed })],
     ["a role change", ChangedMemberRole({ groupRef: "club-alpha", members: [] })],
-    ["a finished upload", UploadedBook({ groupRef: "club-alpha", sourceId: "source-3" })],
+    [
+      "a finished upload",
+      UploadedBook({ groupRef: "club-alpha", token: "book-1", sourceId: "source-3" }),
+    ],
   ])("leaves the club on screen, its socket, and its URL alone after %s", (_, reply) => {
     const before = movedOn();
     const [after, commands] = update(before, reply);
@@ -737,6 +801,22 @@ describe("requests that never reach the server", () => {
       title: "Moby Dick",
     });
     expect(await Effect.runPromise(save.effect)).toEqual(CompletedReaderAction());
+  });
+
+  it("says a book the server refused is too large, not to try it again", async () => {
+    const token = "book-1";
+    await Effect.runPromise(InspectBook({ token, file: new File(["x"], "book.txt") }).effect);
+    respond = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ _tag: "TooLarge", error: "too_large" }), {
+          status: 413,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    const upload = { groupRef: "club-alpha", token, title: null, author: null, wordCount: null };
+    expect(await Effect.runPromise(UploadBook(upload).effect)).toEqual(
+      FailedBookUpload({ token, message: "That book is over the 200.0 MB limit." }),
+    );
   });
 
   it("says in words that a sign-out did not go through", async () => {

@@ -1,15 +1,12 @@
-import { Effect, Option, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import { HttpServerResponse, Multipart } from "effect/unstable/http";
 import { BadRequest, TooLarge } from "../../shared/http/errors.ts";
-import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
+import { MAX_IMAGE_UPLOAD_BYTES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import { storeImage } from "../services/images.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import { io } from "./io.ts";
 
-export interface UploadedFile {
-  readonly bytes: ArrayBuffer;
-  readonly contentType: string;
-}
+export type Upload = Stream.Stream<Multipart.Part, Multipart.MultipartError>;
 
 /** Copies only when the part is a view onto a larger buffer, so a 100 MB archive is not duplicated. */
 const wholeBuffer = (bytes: Uint8Array): ArrayBuffer => {
@@ -22,15 +19,20 @@ const wholeBuffer = (bytes: Uint8Array): ArrayBuffer => {
 const isUploadPart = (part: Multipart.Part): part is Multipart.File =>
   Multipart.isFile(part) && part.key === UPLOAD_FILE_FIELD;
 
+const invalidRequest = () => new BadRequest({ error: "invalid_request" });
+const tooLarge = () => new TooLarge({ error: "too_large" });
+
 /**
- * Reads the single uploaded file out of a multipart request. `contentEffect`
- * buffers the part, which the Worker already did when it read the whole body,
- * so this trades no memory against the raw-body handlers it replaced.
+ * Reads the single uploaded file out of a multipart request, refusing one over
+ * `maxFileSize`. The stream is read past the file to its end: the parser reports
+ * a passed limit or a cut-off body only there, after ending the file early as if
+ * it were whole.
  */
-export const uploadedFile = (
-  payload: Stream.Stream<Multipart.Part, Multipart.MultipartError>,
-): Effect.Effect<UploadedFile, BadRequest> =>
-  payload.pipe(
+export const uploadedFile = Effect.fn("uploadedFile")(function* (
+  payload: Upload,
+  maxFileSize: number,
+) {
+  const [file] = yield* payload.pipe(
     Stream.filter(isUploadPart),
     Stream.mapEffect((part) =>
       Effect.map(part.contentEffect, (bytes) => ({
@@ -38,32 +40,28 @@ export const uploadedFile = (
         contentType: part.contentType,
       })),
     ),
-    Stream.runHead,
-    Effect.mapError(() => new BadRequest({ error: "invalid_request" })),
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.fail(new BadRequest({ error: "invalid_request" })),
-        onSome: Effect.succeed,
-      }),
+    Stream.runCollect,
+    Effect.mapError((error) =>
+      error.reason._tag === "BodyTooLarge" ? tooLarge() : invalidRequest(),
     ),
   );
+  if (file === undefined) return yield* invalidRequest();
+  if (file.bytes.byteLength > maxFileSize) return yield* tooLarge();
+  return file;
+});
 
 /** Stores the uploaded image under `scope`, a Group's id or an account's avatar scope. */
 export const storedImageUpload = Effect.fn("storedImageUpload")(function* (
   scope: string,
-  payload: Stream.Stream<Multipart.Part, Multipart.MultipartError>,
+  payload: Upload,
   uploadedBy?: string,
 ) {
   const env = yield* CloudflareEnv;
-  const upload = yield* uploadedFile(payload);
+  const upload = yield* uploadedFile(payload, MAX_IMAGE_UPLOAD_BYTES);
   const stored = yield* io(() =>
     storeImage(env, scope, upload.bytes, upload.contentType, uploadedBy),
   );
-  if (!stored.ok) {
-    return yield* stored.reason === "too_large"
-      ? new TooLarge({ error: stored.reason })
-      : new BadRequest({ error: stored.reason });
-  }
+  if (!stored.ok) return yield* new BadRequest({ error: stored.reason });
   return stored.image;
 });
 

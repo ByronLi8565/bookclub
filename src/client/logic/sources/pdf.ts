@@ -263,7 +263,7 @@ export async function inspectPdf(
     } else if (coverage < LOW_COVERAGE) {
       warnings.push({
         code: "low_text_coverage",
-        message: "Most pages have little or no selectable text.",
+        message: "Many pages have no selectable text; highlights won't work there.",
       });
     }
     if (totalChars > 0 && replacementChars / totalChars > BAD_ENCODING) {

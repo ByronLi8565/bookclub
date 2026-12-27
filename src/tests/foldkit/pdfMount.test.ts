@@ -218,6 +218,8 @@ const switchSource = () => document.querySelector("button")?.click();
 describe("PDF Foldkit Mount", () => {
   beforeEach(() => {
     installPdfJsBrowserShims();
+    // jsdom lays nothing out, and a pane without a width counts as hidden.
+    sizePane(800, 900);
   });
 
   afterEach(() => {
@@ -443,6 +445,18 @@ describe("PDF Foldkit Mount", () => {
     await Effect.runPromise(adapter.fitToText);
     await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(4));
     expect(jumped).toBe(shown()?.zoom);
+    handle.dispose();
+  }, 10_000);
+
+  it("keeps its zoom when a hidden pane leaves it nothing to fit", async () => {
+    sizePane(1200, 800);
+    const { adapter, handle, received } = runReader(testEnvironment());
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+    const shown = spreadsOf(received)[0]?.zoom;
+    sizePane(0, 800);
+    await Effect.runPromise(adapter.fitToText);
+    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(2));
+    expect(spreadsOf(received)[1]?.zoom).toBe(shown);
     handle.dispose();
   }, 10_000);
 
