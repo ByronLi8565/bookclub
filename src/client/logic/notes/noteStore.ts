@@ -26,7 +26,7 @@ interface Internal {
 }
 
 export interface NotePersistence {
-  load: (groupId: string) => Effect.Effect<StoredNotes | null, unknown>;
+  load: (groupId: string, userId: string) => Effect.Effect<StoredNotes | null, unknown>;
   save: (groupId: string, value: StoredNotes) => Effect.Effect<void, unknown>;
 }
 
@@ -69,7 +69,7 @@ export class NoteStore {
    *  socket already opened and flushed an empty queue. */
   hydrate = Effect.fn("NoteStore.hydrate")({ self: this }, function* (this: NoteStore) {
     const stored = yield* this.persistence
-      .load(this.groupId)
+      .load(this.groupId, this.author.id)
       .pipe(Effect.orElseSucceed(() => null));
     const diverged = this.state.hydrated || this.state.pendingOps.length > 0;
     let restored = 0;
