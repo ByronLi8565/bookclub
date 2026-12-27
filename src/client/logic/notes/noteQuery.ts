@@ -1,8 +1,6 @@
 import type { Note } from "../../../shared/types/notes.ts";
-import { isHiddenTag, normalizeTag } from "../../../shared/notes/tags.ts";
+import { isHiddenTag } from "../../../shared/notes/tags.ts";
 import { buildConversation, type Conversation } from "./conversation.ts";
-
-export type NoteProperty = "book" | "author" | "type";
 
 export type NoteFilterTerm =
   | { kind: "tag"; value: string; negated: boolean }
@@ -11,7 +9,7 @@ export type NoteFilterTerm =
   | { kind: "property"; property: "type"; value: "note" | "reply"; negated: boolean };
 
 export interface NoteQuery {
-  terms: NoteFilterTerm[];
+  terms: readonly NoteFilterTerm[];
   mode: "all" | "any";
 }
 
@@ -24,9 +22,7 @@ export interface NoteQueryContext {
 
 export interface FilteredConversation {
   conversation: Conversation;
-  matchingIds: ReadonlySet<string>;
   contextIds: ReadonlySet<string>;
-  resultCount: number;
 }
 
 export interface NoteFilterSuggestion {
@@ -37,10 +33,7 @@ export interface NoteFilterSuggestion {
 }
 
 function matchesPositiveTerm(note: Note, term: NoteFilterTerm): boolean {
-  if (term.kind === "tag") {
-    const tag = normalizeTag(term.value);
-    return tag !== null && (note.tags?.includes(tag) ?? false);
-  }
+  if (term.kind === "tag") return note.tags?.includes(term.value) ?? false;
   switch (term.property) {
     case "book":
       return note.sourceId === term.value;
@@ -71,15 +64,7 @@ export function filterConversation(
       ? [...notes]
       : notes.filter((note) => note.sourceId === scope.sourceId);
   const full = buildConversation(scoped);
-  if (query.terms.length === 0) {
-    const matchingIds = new Set(scoped.map((note) => note.id));
-    return {
-      conversation: full,
-      matchingIds,
-      contextIds: new Set(),
-      resultCount: matchingIds.size,
-    };
-  }
+  if (query.terms.length === 0) return { conversation: full, contextIds: new Set() };
 
   const matchingIds = new Set(
     scoped
@@ -109,12 +94,7 @@ export function filterConversation(
   const contextIds = new Set(
     visible.filter((note) => !matchingIds.has(note.id)).map((note) => note.id),
   );
-  return {
-    conversation: buildConversation(visible),
-    matchingIds,
-    contextIds,
-    resultCount: matchingIds.size,
-  };
+  return { conversation: buildConversation(visible), contextIds };
 }
 
 export function noteFilterSuggestions(

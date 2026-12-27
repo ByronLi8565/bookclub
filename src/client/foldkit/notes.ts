@@ -13,7 +13,6 @@ import {
   NoteOp,
   type HighlightAnchor,
   type NoteAuthor,
-  type QuoteSelector,
 } from "../../shared/types/notes.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
 import { keepUnchangedNotes } from "../logic/notes/stableNotes.ts";
@@ -27,6 +26,7 @@ import {
 } from "../logic/notes/noteQuery.ts";
 import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
 import { canDeleteNote, canEditNote, type NoteViewer } from "../logic/notes/permissions.ts";
+import { confirmRowView } from "./confirmRow.ts";
 import { editIconView } from "./icons.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
@@ -37,7 +37,6 @@ import {
   NoteFilterTerm,
   NotesScopeKind,
   noteQueryContextOf,
-  noteQueryOf,
   notesScopeOf,
 } from "./notesFilters.ts";
 import {
@@ -601,11 +600,6 @@ export const notesHighlights = (
     .filter((highlight) => highlight.sourceId === sourceId)
     .map((highlight) => ({ id: highlight.id, anchor: highlight.anchor }));
 
-export interface ReaderSelection {
-  readonly anchor: HighlightAnchor;
-  readonly quote: QuoteSelector;
-}
-
 /** A note author's picture, already resolved to a URL (or null, in which case
  *  `initials` show on black). The panel stays ignorant of how avatars are
  *  stored, exactly as React's `AvatarResolver` does. */
@@ -639,7 +633,10 @@ export interface NotesViewContext<Message = never> {
 
 /** The reader hands over the anchor and the quote context; the note it becomes
  *  is the notes slice's to name. */
-export const selectionHighlight = (sourceId: string, selection: ReaderSelection): Highlight => ({
+export const selectionHighlight = (
+  sourceId: string,
+  selection: Pick<Highlight, "anchor" | "quote">,
+): Highlight => ({
   id: crypto.randomUUID(),
   sourceId,
   anchor: selection.anchor,
@@ -690,7 +687,6 @@ const referenceSnippets = (notes: readonly Note[]): ReadonlyMap<number, string> 
 const noteTagsHtml = <Message>(
   tags: readonly string[],
   editable: boolean,
-  filterable: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
   const shown = visibleTags(tags);
@@ -705,13 +701,13 @@ const noteTagsHtml = <Message>(
             [
               h.Type("button"),
               h.Title(`Filter by ${tag}`),
-              ...(filterable
-                ? [
+              ...(editable
+                ? []
+                : [
                     h.OnClick(
                       AddedNoteFilterTerm({ term: { kind: "tag", value: tag, negated: false } }),
                     ),
-                  ]
-                : []),
+                  ]),
             ],
             [tag],
           ),
@@ -783,37 +779,22 @@ const deleteControlHtml = <Message>(
       ),
       ...(confirming
         ? [
-            h.dialog(
-              [h.Class("delete-confirm"), h.Open(true), h.AriaLabel("Confirm delete")],
-              [
-                h.p([], ["Really delete?"]),
-                h.div(
-                  [h.Class("delete-confirm-actions")],
-                  [
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.AriaLabel("cancel delete"),
-                        h.Title("Keep note"),
-                        h.OnClick(DismissedNoteDelete()),
-                      ],
-                      ["✕"],
-                    ),
-                    h.span([], ["|"]),
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.AriaLabel("confirm delete"),
-                        h.Title("Delete note"),
-                        h.Disabled(!canWrite),
-                        h.OnClick(ConfirmedNoteDelete({ noteId })),
-                      ],
-                      ["✓"],
-                    ),
-                  ],
-                ),
-              ],
-            ),
+            confirmRowView<Message | NotesMessage>(h, {
+              className: "delete-confirm",
+              ariaLabel: "Confirm delete",
+              prompt: ["Really delete?"],
+              cancel: {
+                ariaLabel: "cancel delete",
+                title: "Keep note",
+                message: DismissedNoteDelete(),
+              },
+              confirm: {
+                ariaLabel: "confirm delete",
+                title: "Delete note",
+                message: ConfirmedNoteDelete({ noteId }),
+                disabled: !canWrite,
+              },
+            }),
           ]
         : []),
     ],
@@ -835,7 +816,7 @@ const noteCardHtml = <Message>(
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
   const anchored = highlight !== null && jumpToHighlight !== undefined;
-  const tags = showTags ? noteTagsHtml(note.tags ?? [], false, true, h) : null;
+  const tags = showTags ? noteTagsHtml(note.tags ?? [], false, h) : null;
   return h.div(
     [h.Class(deleted ? "note note--deleted" : "note"), h.Id(`note-${note.seq}`)],
     [
@@ -961,11 +942,12 @@ const bookPropertyHtml = <Message>(
 // A long history re-renders on every keystroke in the filter and on every note
 // that arrives. Rows that changed nothing come back as the same VNode, which
 // skips both building and diffing them.
-const settledNoteRowLazy = createKeyedLazy();
+const noteRowLazy = createKeyedLazy();
 
-/** A row with nothing open on it: no reply box and no delete prompt. Its markup
- *  follows from these arguments alone. */
-const settledNoteRowView = <Message>(
+/** Its markup follows from these arguments alone, which is what lets the row be
+ *  memoized on them. An open reply box is built afresh each time, so only the
+ *  row carrying it misses the memo. */
+const noteRowHtml = <Message>(
   note: Note,
   deleted: boolean,
   highlight: Highlight | null,
@@ -973,6 +955,7 @@ const settledNoteRowView = <Message>(
   sync: NoteSyncMark,
   canEdit: boolean,
   canDelete: boolean,
+  confirmingDelete: boolean,
   canWrite: boolean,
   showTags: boolean,
   refs: ReadonlyMap<number, string>,
@@ -983,6 +966,7 @@ const settledNoteRowView = <Message>(
   avatarUrl: string | null,
   avatarInitials: string | null,
   avatarName: string | null,
+  replyComposer: Html | null,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
   withAvatarHtml(
@@ -1005,7 +989,7 @@ const settledNoteRowView = <Message>(
           sync,
           canEdit,
           canDelete,
-          false,
+          confirmingDelete,
           canWrite,
           showTags,
           refs,
@@ -1013,6 +997,9 @@ const settledNoteRowView = <Message>(
           h,
         ),
         ...(bookTitle === null ? [] : [bookPropertyHtml(note, bookTitle, h)]),
+        ...(replyComposer === null
+          ? []
+          : [h.div([h.Class("note reply-compose")], [replyComposer])]),
       ],
     ),
     h,
@@ -1029,7 +1016,7 @@ export const notesView = <Message>(
   const extractTags = context.extractTags ?? true;
   const bookTitles = context.bookTitles ?? EMPTY_BOOK_TITLES;
   const imageUrlBase = `/groups/${groupRef}/images`;
-  const query = noteQueryOf(model.filterTerms, model.filterMode);
+  const query = { terms: model.filterTerms, mode: model.filterMode };
   const { conversation, contextIds } = filterConversation(
     model.notes,
     notesScopeOf(model.scope, sourceId),
@@ -1047,10 +1034,6 @@ export const notesView = <Message>(
   const loading = !model.ready;
   const drafting = model.composing || model.draft !== "" || model.draftHighlights.length > 0;
   const composing = drafting && model.editingNoteId === null && model.replyingToNoteId === null;
-  const tagsView = (
-    tags: readonly string[],
-    options: { readonly editable: boolean; readonly filterable: boolean },
-  ): Html => (showTags ? noteTagsHtml(tags, options.editable, options.filterable, h) : null);
 
   const composerView = (label: string, op: NoteOp, target: string): Html =>
     h.div(
@@ -1058,12 +1041,7 @@ export const notesView = <Message>(
       [
         ...(!showTags || visibleTags(model.draftTags).length === 0
           ? []
-          : [
-              h.div(
-                [h.Class("note-editor-header")],
-                [tagsView(model.draftTags, { editable: true, filterable: false })],
-              ),
-            ]),
+          : [h.div([h.Class("note-editor-header")], [noteTagsHtml(model.draftTags, true, h)])]),
         h.div([
           h.Id("note-body"),
           // The Mount is re-seeded from the Model only on the transitions that
@@ -1120,23 +1098,6 @@ export const notesView = <Message>(
   const syncOf = (note: Note): NoteSyncMark =>
     failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null;
 
-  const noteCardView = (note: Note, deleted: boolean): Html =>
-    noteCardHtml(
-      note,
-      deleted,
-      effectiveHighlight(note, conversation.byId),
-      jumpToHighlight,
-      syncOf(note),
-      viewer !== undefined && canEditNote(note, viewer),
-      viewer !== undefined && canDeleteNote(note, viewer),
-      model.confirmingDeleteNoteId === note.id,
-      canWrite,
-      showTags,
-      refsFor(note),
-      imageUrlBase,
-      h,
-    );
-
   const noteRowView = (note: Note): Html => {
     const deleted = note.deletedAt !== null;
     if (!deleted && model.editingNoteId === note.id) {
@@ -1164,61 +1125,35 @@ export const notesView = <Message>(
         ),
       );
     }
-    const settled =
-      model.confirmingDeleteNoteId !== note.id && (deleted || model.replyingToNoteId !== note.id);
-    if (settled) {
-      const avatar = avatarFor?.(note.author) ?? null;
-      return settledNoteRowLazy(note.id, settledNoteRowView<Message>, [
-        note,
-        deleted,
-        effectiveHighlight(note, conversation.byId),
-        jumpToHighlight,
-        syncOf(note),
-        viewer !== undefined && canEditNote(note, viewer),
-        viewer !== undefined && canDeleteNote(note, viewer),
-        canWrite,
-        showTags,
-        refsFor(note),
-        imageUrlBase,
-        contextIds.has(note.id),
-        model.focusedNoteId === note.id,
-        showBookTitles ? (bookTitles.get(note.sourceId) ?? "Untitled book") : null,
-        avatar?.url ?? null,
-        avatar?.initials ?? null,
-        avatar?.name ?? null,
-        h,
-      ]);
-    }
-    return withAvatar(
+    const avatar = avatarFor?.(note.author) ?? null;
+    return noteRowLazy(note.id, noteRowHtml<Message>, [
       note,
-      h.div(
-        [
-          h.Key(note.id),
-          h.Class(contextIds.has(note.id) ? "note-result note-result--context" : "note-result"),
-          ...(model.focusedNoteId === note.id ? [h.AriaCurrent("true")] : []),
-        ],
-        [
-          noteCardView(note, deleted),
-          ...(showBookTitles
-            ? [bookPropertyHtml(note, bookTitles.get(note.sourceId) ?? "Untitled book", h)]
-            : []),
-          ...(!deleted && model.replyingToNoteId === note.id
-            ? [
-                h.div(
-                  [h.Class("note reply-compose")],
-                  [
-                    composerView(
-                      "Reply",
-                      addReplyOp(note.sourceId, note.id, model.draft, [...model.draftTags]),
-                      `reply:${note.id}`,
-                    ),
-                  ],
-                ),
-              ]
-            : []),
-        ],
-      ),
-    );
+      deleted,
+      effectiveHighlight(note, conversation.byId),
+      jumpToHighlight,
+      syncOf(note),
+      viewer !== undefined && canEditNote(note, viewer),
+      viewer !== undefined && canDeleteNote(note, viewer),
+      model.confirmingDeleteNoteId === note.id,
+      canWrite,
+      showTags,
+      refsFor(note),
+      imageUrlBase,
+      contextIds.has(note.id),
+      model.focusedNoteId === note.id,
+      showBookTitles ? (bookTitles.get(note.sourceId) ?? "Untitled book") : null,
+      avatar?.url ?? null,
+      avatar?.initials ?? null,
+      avatar?.name ?? null,
+      !deleted && model.replyingToNoteId === note.id
+        ? composerView(
+            "Reply",
+            addReplyOp(note.sourceId, note.id, model.draft, [...model.draftTags]),
+            `reply:${note.id}`,
+          )
+        : null,
+      h,
+    ]);
   };
 
   const repliesView = (parent: Note, depth: number): readonly Html[] => {

@@ -77,7 +77,6 @@ describe("note queries", () => {
     );
 
     expect([...result.conversation.byId.keys()]).toEqual(["root", "match", "child"]);
-    expect(result.matchingIds).toEqual(new Set(["match"]));
     expect(result.contextIds).toEqual(new Set(["root", "child"]));
   });
 
