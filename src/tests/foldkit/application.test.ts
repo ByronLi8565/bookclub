@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { Effect, Schema } from "effect";
-import { Story } from "foldkit";
+import { Effect, Option, Schema } from "effect";
+import { Story, Url } from "foldkit";
 import { describe, expect, it, vi } from "vitest";
 import {
   DismissedToast,
@@ -16,7 +16,9 @@ import {
   PasskeyLogin,
   PushUrl,
   RenamedBook,
+  ReplaceUrl,
   RenamedGroup,
+  JoinGroup,
   JoinedGroup,
   SelectedBook,
   RestoredSelectedSource,
@@ -28,12 +30,17 @@ import {
   SubmittedNewGroup,
   ChangedLoginPassword,
   LoadGroups,
+  LoadSession,
   LoadedSession,
   LoadedGroups,
   Model,
   Navigated,
+  NoOverlay,
+  NoSession,
   PasswordLogin,
+  RememberSelectedSource,
   RequestedSignOut,
+  SessionExpired,
   SignOut,
   SignedOut,
   SubmittedLogin,
@@ -46,6 +53,8 @@ import {
   CloseLoginAfterSuccess,
   ChangedLoginCode,
   CompletedAccountAction,
+  CommandPaletteOverlay,
+  CompletedPasskeyRegistration,
   FailedAccountSecurity,
   LoginOverlay,
   LoadAccountSecurity,
@@ -54,7 +63,9 @@ import {
   RequestedSetPassword,
   SetAccountPassword,
   SettingsOverlay,
+  UploadOverlay,
   init,
+  initFromUrl,
   update,
   type Model as AppModel,
 } from "../../client/foldkit/application.ts";
@@ -63,6 +74,7 @@ import {
   RestoredReaderBookmarks,
   RestoredReaderPosition,
 } from "../../client/foldkit/reader.ts";
+import { FailedInviteLinkCopy } from "../../client/foldkit/invite.ts";
 import { Club, Home } from "../../client/foldkit/routes.ts";
 import { InvokedUserCommand } from "../../client/foldkit/userCommands.ts";
 import {
@@ -70,6 +82,7 @@ import {
   DeletedBook,
   SavedBookMetadata,
 } from "../../client/foldkit/presence.ts";
+import { RejectedNoteOperations } from "../../client/foldkit/resources/noteAgent.ts";
 import { UploadedBook } from "../../client/foldkit/upload.ts";
 import {
   CompletedSettingsAction,
@@ -488,6 +501,21 @@ describe("private reader state", () => {
 });
 
 describe("choosing the book already open", () => {
+  it("keeps the reader's place after the club has been renamed", () => {
+    const [opened] = update(inClub(), SelectedBook({ sourceId: "source-1" }));
+    const reading = {
+      ...opened,
+      reader: opened.reader && { ...opened.reader, loading: false, page: 7 },
+    };
+    const [renamed] = update(
+      reading,
+      RenamedGroup({ group: { ...club, slug: "the-whale", displayName: "The Whale" } }),
+    );
+    const [chosen] = update(renamed, SelectedBook({ sourceId: "source-1" }));
+
+    expect(chosen.reader).toMatchObject({ loading: false, page: 7 });
+  });
+
   it("keeps the reader as it is instead of waiting on a book that never reopens", () => {
     const [opened] = update(inClub(), SelectedBook({ sourceId: "source-1" }));
     const reading = {
@@ -641,10 +669,167 @@ describe("requests that never reach the server", () => {
     );
   });
 
+  it("keeps running when this device's storage is full", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      respond = () => Promise.resolve(Response.json({ user: reader }));
+      expect(await Effect.runPromise(LoadSession().effect)).toEqual(
+        LoadedSession({ user: reader }),
+      );
+      respond = () => Promise.resolve(Response.json({ groups: [club] }));
+      expect(await Effect.runPromise(LoadGroups({ userId: reader.id }).effect)).toEqual(
+        LoadedGroups({ userId: reader.id, groups: [club] }),
+      );
+      await Effect.runPromise(
+        RememberSelectedSource({ groupId: club.groupId, sourceId: "source-1" }).effect,
+      );
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("does not let a session check that was already in flight undo a sign-out", async () => {
+    let answer: ((response: Response) => void) | undefined;
+    respond = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    const checking = Effect.runPromise(LoadSession().effect);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+
+    respond = () => Promise.resolve(new Response(null, { status: 204 }));
+    expect(await Effect.runPromise(SignOut().effect)).toEqual(SignedOut());
+    answer?.(Response.json({ user: reader }));
+
+    expect(await checking).toEqual(NoSession());
+    expect(localStorage.getItem("bookclub.session.user")).toBeNull();
+  });
+
   it("says in words that a sign-out did not go through", async () => {
     respond = () => Promise.reject(new TypeError("Failed to fetch"));
     expect(await Effect.runPromise(SignOut().effect)).toEqual(
       FailedClientCommand({ message: "Couldn't sign out. Try again." }),
     );
   });
+});
+
+const commandNames = (commands: readonly { readonly name: string }[]) =>
+  commands.map(({ name }) => name);
+
+describe("signing in on a club's own page", () => {
+  const groupRef = "club-alpha";
+  const visiting = (href: string): AppModel => {
+    const url = Url.fromString(`http://localhost${href}`);
+    if (Option.isNone(url)) throw new Error(`unparseable: ${href}`);
+    const [cold] = initFromUrl(url.value);
+    const [anonymous] = update(cold, NoSession());
+    return anonymous;
+  };
+
+  it("tells a signed-out visitor's refusal apart from being offline", async () => {
+    respond = () =>
+      Promise.resolve(
+        Response.json({ _tag: "Unauthenticated", error: "unauthenticated" }, { status: 401 }),
+      );
+    expect(await Effect.runPromise(LoadGroup({ groupRef }).effect)).toEqual(
+      FailedGroup({ groupRef, reason: "signedout" }),
+    );
+  });
+
+  it("loads the club and redeems the invite the link carried", () => {
+    Story.story(
+      update,
+      Story.given(visiting(`/clubs/${groupRef}?invite=token-1`)),
+      Story.message(FailedGroup({ groupRef, reason: "signedout" })),
+      Story.message(LoadedSession({ user: reader })),
+      Story.model((model) => expect(model.clubError).toBeNull()),
+      Story.Command.resolve(LoadGroups, LoadedGroups({ userId: reader.id, groups: [] })),
+      Story.Command.resolve(LoadUserPrefs, CompletedSettingsAction()),
+      Story.Command.resolve(
+        LoadGroup,
+        LoadedGroup({
+          groupRef,
+          group: club,
+          membership: { isMember: false, role: null },
+          members: [],
+        }),
+      ),
+      Story.Command.expectExact(JoinGroup({ groupRef, token: "token-1" })),
+      Story.Command.resolve(JoinGroup, JoinedGroup({ group: club })),
+      Story.Command.resolve(ReplaceUrl, LeftTheApp()),
+    );
+  });
+
+  it("asks for the club only once when the reader was already signed in", () => {
+    const [initial] = init();
+    const [cold] = update(initial, Navigated({ route: Club({ groupRef }) }));
+    expect(commandNames(update(cold, LoadedSession({ user: reader }))[1])).not.toContain(
+      LoadGroup.name,
+    );
+  });
+
+  it("ignores the refusal of a request sent before signing in", () => {
+    const [signedIn] = update(visiting(`/clubs/${groupRef}`), LoadedSession({ user: reader }));
+    const [late] = update(signedIn, FailedGroup({ groupRef, reason: "signedout" }));
+    expect(late).toEqual(signedIn);
+  });
+
+  it("starts the sign-in form over after signing out", () => {
+    const [emailed] = update(
+      visiting(`/clubs/${groupRef}`),
+      ChangedLoginEmail({ email: reader.email }),
+    );
+    const [coded] = update(emailed, SentLoginCode());
+    const [signedIn] = update(coded, LoadedSession({ user: reader }));
+    const [signedOut] = update(signedIn, SignedOut());
+    expect(signedOut).toMatchObject({ loginStep: "email", loginEmail: "" });
+  });
+});
+
+describe("the sign-in success note", () => {
+  const resumedUpload = (): AppModel => {
+    const [uploading] = update(inClub(), OpenedOverlay({ overlay: UploadOverlay() }));
+    const [expired] = update(uploading, SessionExpired());
+    const [signedIn] = update(expired, LoadedSession({ user: reader }));
+    return update(signedIn, DismissedLogin())[0];
+  };
+
+  it("does not take the resumed upload with it when its timer runs out", () => {
+    const uploading = resumedUpload();
+    expect(uploading.overlay).toEqual(UploadOverlay());
+    expect(update(uploading, DismissedLogin())[0].overlay).toEqual(UploadOverlay());
+  });
+
+  it("is gone from behind a command palette opened over it", () => {
+    const [closed] = update(
+      { ...inClub(), overlay: CommandPaletteOverlay(), palettePreviousOverlay: LoginOverlay() },
+      DismissedLogin(),
+    );
+    expect(closed.overlay).toEqual(CommandPaletteOverlay());
+    expect(closed.palettePreviousOverlay).toEqual(NoOverlay());
+  });
+});
+
+it("tells the reader that the invite link was not copied", () => {
+  const [failed] = update(inClub(), FailedInviteLinkCopy());
+  expect(failed.toasts[0]).toMatchObject({ type: "error", message: "Couldn't copy the link." });
+  expect(failed.invite.copied).toBe(false);
+});
+
+it("describes a cancelled passkey setup as setup, not sign-in", () => {
+  const [failed] = update(inClub(), CompletedPasskeyRegistration({ error: "passkey_cancelled" }));
+  expect(failed.toasts[0]?.message).toBe("Passkey setup was cancelled.");
+});
+
+it("schedules the dismissal of the toast about skipped note changes", () => {
+  const [rejected, commands] = update(inClub(), RejectedNoteOperations({ count: 1 }));
+  const [toast] = rejected.toasts;
+  expect(commands).toContainEqual(
+    expect.objectContaining({
+      name: DismissToastLater.name,
+      args: { id: toast?.id, durationMs: toast?.durationMs },
+    }),
+  );
 });

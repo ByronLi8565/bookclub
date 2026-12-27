@@ -31,8 +31,18 @@ export const rememberSessionUser = (user: CachedUser): void => {
   writeLocal(SESSION_KEY, user);
 };
 
+let timesForgotten = 0;
+
 export const forgetSessionUser = (): void => {
+  timesForgotten += 1;
   removeLocal(SESSION_KEY);
+};
+
+/** Taken before asking who is signed in: the answer only holds if nobody has
+ *  signed out by the time it arrives. */
+export const watchForSignOut = (): (() => boolean) => {
+  const before = timesForgotten;
+  return () => timesForgotten !== before;
 };
 
 const CachedGroups = Schema.Array(GroupSummary);

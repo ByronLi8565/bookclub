@@ -21,7 +21,7 @@ import { Url } from "foldkit";
 import { AppRoute, Club, Home, hrefFor, routeOf } from "./routes.ts";
 import { clubNameErrorMessage } from "../logic/groups/groupMessages.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
-import { SESSION_EXPIRED_EVENT, setSessionToken } from "../logic/net/api.ts";
+import { SESSION_EXPIRED_EVENT, isNative, setSessionToken } from "../logic/net/api.ts";
 import { apiFailure } from "../logic/net/failure.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import {
@@ -32,7 +32,9 @@ import {
   rememberGroupView,
   rememberGroups,
   rememberSessionUser,
+  watchForSignOut,
 } from "./offlineCache.ts";
+import { readLocalText, removeLocal, writeLocalText } from "../logic/storage.ts";
 import { loadingView } from "./loading.ts";
 import { escapeKeyStream, modalView, pressOutsideModalStream } from "./modal.ts";
 import { settingsIconView } from "./icons.ts";
@@ -229,6 +231,11 @@ export const infoToast = (title: string, message: string): Toast => ({
  *  passkey), then the code that was mailed out if neither shortcut applied. */
 export const LoginStep = Schema.Literals(["email", "code", "done"]);
 
+/** "notfound" is the server's authoritative answer, "offline" means it never
+ *  answered and this device has no copy of the club to open instead, and
+ *  "signedout" means it is waiting to be told who is asking. */
+const ClubError = Schema.Literals(["notfound", "offline", "signedout"]);
+
 export const Model = Schema.Struct({
   route: AppRoute,
   session: Session,
@@ -251,7 +258,7 @@ export const Model = Schema.Struct({
   members: Schema.Array(RosterEntry),
   /** Why the club on screen could not be opened, when it could not be. Held on
    *  the Model rather than raised as a toast because each answer is a page. */
-  clubError: Schema.NullOr(Schema.Literals(["notfound", "offline"])),
+  clubError: Schema.NullOr(ClubError),
   /** The token an invite link arrived with, held until the club reports whether
    *  this reader is already a member. */
   pendingInvite: Schema.NullOr(Schema.String),
@@ -352,13 +359,7 @@ export const LoadedGroup = m("LoadedGroup", {
   membership: Membership,
   members: Schema.Array(RosterEntry),
 });
-/** The club could not be opened, and each reason is a page rather than a toast:
- *  "notfound" is the server's authoritative answer, and "offline" means it never
- *  answered and this device has no copy of the club to open instead. */
-export const FailedGroup = m("FailedGroup", {
-  groupRef: Schema.String,
-  reason: Schema.Literals(["notfound", "offline"]),
-});
+export const FailedGroup = m("FailedGroup", { groupRef: Schema.String, reason: ClubError });
 export const LoadedAccountSecurity = m("LoadedAccountSecurity", {
   userId: Schema.String,
   passkeys: Schema.Array(PasskeyInfo),
@@ -476,12 +477,13 @@ export type Message =
   | ReaderMessage
   | NotesMessage;
 
+const forgetSession = Effect.sync(forgetSessionUser).pipe(
+  Effect.andThen(Effect.promise(() => setSessionToken(null))),
+);
+
 export const ForgetSession = Command.define("ForgetSession", {
   messages: [LeftTheApp],
-  execute: Effect.sync(forgetSessionUser).pipe(
-    Effect.flatMap(() => Effect.promise(() => setSessionToken(null))),
-    Effect.as(LeftTheApp()),
-  ),
+  execute: forgetSession.pipe(Effect.as(LeftTheApp())),
 });
 
 /**
@@ -495,23 +497,27 @@ export const ForgetSession = Command.define("ForgetSession", {
  */
 export const LoadSession = Command.define("LoadSession", {
   messages: [LoadedSession, NoSession],
-  execute: bookclubClient.pipe(
-    Effect.flatMap((client) => client.auth.me({})),
-    Effect.map(({ user }) => {
-      rememberSessionUser(user);
-      return LoadedSession({ user });
-    }),
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        if (apiFailure(error) !== "unreachable") {
-          forgetSessionUser();
-          return NoSession();
-        }
-        const cached = cachedSessionUser();
-        return cached === null ? NoSession() : LoadedSession({ user: cached });
+  execute: Effect.suspend(() => {
+    const signedOutSince = watchForSignOut();
+    return bookclubClient.pipe(
+      Effect.flatMap((client) => client.auth.me({})),
+      Effect.map(({ user }) => {
+        if (signedOutSince()) return NoSession();
+        rememberSessionUser(user);
+        return LoadedSession({ user });
       }),
-    ),
-  ),
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          if (apiFailure(error) !== "unreachable") {
+            forgetSessionUser();
+            return NoSession();
+          }
+          const cached = cachedSessionUser();
+          return cached === null ? NoSession() : LoadedSession({ user: cached });
+        }),
+      ),
+    );
+  }),
 });
 
 /** Neither renderer's content sits behind the app's `:root` custom properties
@@ -549,11 +555,10 @@ const RememberGroups = Command.define("RememberGroups", {
   args: { userId: Schema.String, groups: Schema.Array(GroupSummary) },
   messages: [RememberedGroups],
   execute: ({ userId, groups }) =>
-    Effect.try(() => rememberGroups(userId, groups)).pipe(
-      // Cache writes are optional when device storage is full or unavailable.
-      Effect.catch(() => Effect.succeed(null)),
-      Effect.as(RememberedGroups()),
-    ),
+    Effect.sync(() => {
+      rememberGroups(userId, groups);
+      return RememberedGroups();
+    }),
 });
 
 /** Every API failure carries a code the forms turn into a sentence; a transport
@@ -660,10 +665,7 @@ export const RestoreSelectedSource = Command.define("RestoreSelectedSource", {
   messages: [RestoredSelectedSource],
   execute: ({ groupId }) =>
     Effect.sync(() =>
-      RestoredSelectedSource({
-        groupId,
-        sourceId: globalThis.localStorage?.getItem(selectedSourceKey(groupId)) ?? null,
-      }),
+      RestoredSelectedSource({ groupId, sourceId: readLocalText(selectedSourceKey(groupId)) }),
     ),
 });
 
@@ -672,8 +674,8 @@ export const RememberSelectedSource = Command.define("RememberSelectedSource", {
   messages: [RememberedSelectedSource],
   execute: ({ groupId, sourceId }) =>
     Effect.sync(() => {
-      if (sourceId === null) globalThis.localStorage?.removeItem(selectedSourceKey(groupId));
-      else globalThis.localStorage?.setItem(selectedSourceKey(groupId), sourceId);
+      if (sourceId === null) removeLocal(selectedSourceKey(groupId));
+      else writeLocalText(selectedSourceKey(groupId), sourceId);
       return RememberedSelectedSource();
     }),
 });
@@ -735,8 +737,9 @@ export const LoadGroup = Command.define("LoadGroup", {
       }),
       Effect.catch((error) =>
         Effect.sync(() => {
-          if (apiFailure(error) === "notfound")
-            return FailedGroup({ groupRef, reason: "notfound" });
+          const failure = apiFailure(error);
+          if (failure === "notfound" || failure === "signedout")
+            return FailedGroup({ groupRef, reason: failure });
           const user = cachedSessionUser();
           const view = user === null ? null : cachedGroupView(user.id, groupRef);
           return view === null
@@ -810,16 +813,22 @@ export const RemoveAccountPasskey = Command.define("RemoveAccountPasskey", {
     ),
 });
 
+const requestSignOut = bookclubClient.pipe(Effect.flatMap((client) => client.auth.signout({})));
+
 export const SignOut = Command.define("SignOut", {
   messages: [SignedOut, FailedClientCommand],
-  execute: bookclubClient.pipe(
-    Effect.tap(() => Effect.sync(forgetSessionUser)),
-    Effect.flatMap((client) => client.auth.signout({})),
-    Effect.as(SignedOut()),
-    Effect.catch(() =>
-      Effect.succeed(FailedClientCommand({ message: "Couldn't sign out. Try again." })),
-    ),
-  ),
+  // The native app is signed in for as long as it holds its token, so dropping
+  // that signs it out whether or not the server hears of it. On the web only the
+  // server can clear the cookie.
+  execute: isNative
+    ? forgetSession.pipe(Effect.andThen(Effect.ignore(requestSignOut)), Effect.as(SignedOut()))
+    : requestSignOut.pipe(
+        Effect.andThen(forgetSession),
+        Effect.as(SignedOut()),
+        Effect.catch(() =>
+          Effect.succeed(FailedClientCommand({ message: "Couldn't sign out. Try again." })),
+        ),
+      ),
 });
 
 export const RenameGroup = Command.define("RenameGroup", {
@@ -1231,10 +1240,10 @@ const sameHighlights = (a: readonly { id: string }[], b: readonly { id: string }
  * of the seam instead of teaching the notes slice about the renderer.
  */
 const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
-  const [notes, commands] = updateNotes(model.notes, message);
+  const [notes, notesCommands] = updateNotes(model.notes, message);
   // A rejected operation is a toast rather than a line in the panel, so the
   // note list never carries an error of its own.
-  const withNotes =
+  const [withNotes, toastCommands]: Update =
     message._tag === "RejectedNoteOperations"
       ? withToast(
           { ...model, notes },
@@ -1242,8 +1251,9 @@ const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
             "Some changes couldn't sync",
             "A note was edited or removed by someone else. Your change to it was skipped.",
           ),
-        )[0]
-      : { ...model, notes };
+        )
+      : [{ ...model, notes }, []];
+  const commands = [...notesCommands, ...toastCommands];
   if (withNotes.reader === null) return [withNotes, commands];
   const highlights = notesHighlights(notes, withNotes.reader.sourceId);
   if (sameHighlights(withNotes.reader.highlights, highlights)) return [withNotes, commands];
@@ -1329,7 +1339,13 @@ const commitSelection = (
 const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
   if (message._tag === "SelectedReaderSource") {
     const [opened, commands] = updateReader(openReader(message), message);
-    return [{ ...model, reader: opened }, commands];
+    // Another club's notes stay in the Model until this club's connection
+    // replaces them, and the same file can be a book in both.
+    const highlights =
+      model.notes.connectionKey === model.currentGroup?.groupId
+        ? notesHighlights(model.notes, message.sourceId)
+        : [];
+    return [{ ...model, reader: { ...opened, highlights } }, commands];
   }
   if (model.reader === null) return [model, []];
   const { selection, sourceId } = model.reader;
@@ -1366,7 +1382,8 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Update =
   const open = model.reader;
   // Reopening the book on screen would reset the reader to loading, but its
   // Mount is keyed by the same book, so nothing would ever report it ready.
-  if (open?.sourceId === sourceId && open.groupRef === groupUrlName(group)) {
+  // The club's slug follows its name, so only its id says it is the same club.
+  if (open?.sourceId === sourceId && publicIdFromGroupUrl(open.groupRef) === group.publicId) {
     return [{ ...model, reader: { ...open, bookMenuOpen: false } }, []];
   }
   const [opened, commands] = updateReaderSlice(
@@ -1558,6 +1575,8 @@ const updateInviteSlice = (model: Model, message: InviteMessage): Update => {
       return withToast(withInvite, errorToast("Invite failed", "Couldn't send that invite."));
     case "FailedInviteLinkRotation":
       return withToast(withInvite, errorToast("Failed", "Couldn't regenerate the link."));
+    case "FailedInviteLinkCopy":
+      return withToast(withInvite, errorToast("Copy failed", "Couldn't copy the link."));
     default:
       return [withInvite, commands];
   }
@@ -1727,12 +1746,17 @@ const updateSlices = (model: Model, message: Message): Update => {
       const signingIn = model.overlay._tag === "LoginOverlay";
       const sameReader =
         model.session._tag === "AuthenticatedSession" && model.session.user.id === message.user.id;
+      // A club asked for while signed out was refused, and only signing in makes
+      // it worth asking again.
+      const wasRefused =
+        model.session._tag === "AnonymousSession" || model.clubError === "signedout";
       const clubToRefresh =
         !sameReader &&
         model.route._tag === "Club" &&
-        model.currentGroup !== null &&
-        (model.session._tag === "AuthenticatedSession" ||
-          !model.members.some((member) => member.id === message.user.id))
+        (model.currentGroup === null
+          ? wasRefused
+          : model.session._tag === "AuthenticatedSession" ||
+            !model.members.some((member) => member.id === message.user.id))
           ? model.route.groupRef
           : null;
       return [
@@ -1741,6 +1765,7 @@ const updateSlices = (model: Model, message: Message): Update => {
           session: AuthenticatedSession({ user: message.user }),
           membership: clubToRefresh === null ? model.membership : null,
           members: clubToRefresh === null ? model.members : [],
+          clubError: clubToRefresh === null ? model.clubError : null,
           // The clubs this device already knows about paint now rather than
           // when the network answers, and remain the answer if it never does.
           groups:
@@ -1751,11 +1776,9 @@ const updateSlices = (model: Model, message: Message): Update => {
           accountSecurityStatus: sameReader ? model.accountSecurityStatus : "idle",
           // The login modal stays up long enough to say it worked; the page
           // behind it was already where the reader wanted to be.
-          loginStep: signingIn ? "done" : model.loginStep,
-          loginBusy: false,
-          loginError: null,
-          loginPassword: "",
-          loginCode: "",
+          ...blankLogin,
+          loginStep: signingIn ? "done" : "email",
+          resumeUploadAfterLogin: model.resumeUploadAfterLogin,
         },
         [
           LoadGroups({ userId: message.user.id }),
@@ -1945,18 +1968,27 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [{ ...model, loginStep: "code", loginBusy: false }, []];
     case "FailedLogin":
       return [{ ...model, loginBusy: false, loginError: loginErrorMessage(message.error) }, []];
-    case "DismissedLogin":
+    case "DismissedLogin": {
+      const next =
+        model.loginStep === "done" && model.resumeUploadAfterLogin ? UploadOverlay() : NoOverlay();
+      // The success note's timer can run out after the reader has moved on to
+      // another overlay, which is not this message's to close.
       return [
         {
           ...model,
           overlay:
-            model.loginStep === "done" && model.resumeUploadAfterLogin
-              ? UploadOverlay()
-              : NoOverlay(),
+            model.overlay._tag === "LoginOverlay" || model.overlay._tag === "NoOverlay"
+              ? next
+              : model.overlay,
+          palettePreviousOverlay:
+            model.palettePreviousOverlay._tag === "LoginOverlay"
+              ? next
+              : model.palettePreviousOverlay,
           ...blankLogin,
         },
         [],
       ];
+    }
     case "LoadedGroups":
       return isCurrentUser(model, message.userId)
         ? [{ ...model, groups: message.groups, groupsStatus: "ready" }, []]
@@ -2088,9 +2120,16 @@ const updateSlices = (model: Model, message: Message): Update => {
       ];
     }
     case "FailedGroup":
-      return model.route._tag !== "Club" || model.route.groupRef !== message.groupRef
-        ? [model, []]
-        : [{ ...model, clubError: message.reason, currentGroup: null, reader: null }, []];
+      if (model.route._tag !== "Club" || model.route.groupRef !== message.groupRef) {
+        return [model, []];
+      }
+      if (message.reason === "signedout") {
+        // Refused before the reader signed in; that club has been asked for again.
+        return model.session._tag === "AuthenticatedSession"
+          ? [model, []]
+          : [{ ...model, clubError: "signedout" }, []];
+      }
+      return [{ ...model, clubError: message.reason, currentGroup: null, reader: null }, []];
     case "RestoredSelectedSource": {
       const group = model.currentGroup;
       if (group?.groupId !== message.groupId) return [model, []];
@@ -2215,7 +2254,7 @@ const updateSlices = (model: Model, message: Message): Update => {
       if (message.error !== null) {
         return withToast(
           { ...model, accountBusy: false },
-          errorToast("Passkey failed", loginErrorMessage(message.error)),
+          errorToast("Passkey failed", accountErrorMessage(message.error)),
         );
       }
       return reloadAccountSecurity({ ...model, accountBusy: false, passkeyLabel: "" });
@@ -2709,8 +2748,11 @@ const settingsBook = (model: Model, group: GroupSummary) => {
 
 /** A double-click turns the text into a field that saves on blur or Enter and
  *  abandons on Escape. */
-const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): Html =>
-  model.renamingClub
+const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): Html => {
+  if (!permits(model.membership?.role ?? "visitor", GroupAction.RenameClub)) {
+    return h.h1([], [value]);
+  }
+  return model.renamingClub
     ? h.input([
         h.Class("topbar-title-edit"),
         h.Autofocus(true),
@@ -2730,6 +2772,7 @@ const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): H
         [h.Title("Double-click to rename the club"), h.OnDoubleClick(StartedRename({ value }))],
         [value],
       );
+};
 
 const backToClubs = (className: string, h: HtmlBuilder<Message>): Html =>
   h.a([h.Class(className), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")], ["\u2039"]);

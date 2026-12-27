@@ -8,6 +8,7 @@ import {
   Navigated,
   RenameBook,
   RequestedBookRename,
+  SelectedBook,
   init,
   update,
 } from "../../client/foldkit/application.ts";
@@ -367,6 +368,30 @@ describe("Foldkit application slice seams", () => {
     const [followed] = update(withNotes, FollowedNoteReference({ seq: 3 }));
     expect(followed.reader?.sourceId).toBe("source-2");
     expect(followed.pendingJump).toEqual({ sourceId: "source-2", anchor });
+  });
+
+  it("paints a book's saved highlights when switching to it", () => {
+    const reading = openedReader();
+    const anchor = { kind: "epub-cfi" as const, value: "epubcfi(/6/12)" };
+    const withNotes = {
+      ...reading,
+      currentGroup: clubWith({ "source-1": "epub", "source-2": "epub" }),
+      notes: {
+        ...reading.notes,
+        connectionKey: "group-1",
+        notes: [noteOn(3, "source-2", { anchor })],
+      },
+    };
+    const [switched] = update(withNotes, SelectedBook({ sourceId: "source-2" }));
+    expect(switched.reader?.highlights).toEqual([{ id: "hl-3", anchor }]);
+
+    // The same file can be a book in two clubs, and a club's notes outlive the
+    // visit until the next club's arrive.
+    const [elsewhere] = update(
+      { ...withNotes, notes: { ...withNotes.notes, connectionKey: "group-2" } },
+      SelectedBook({ sourceId: "source-2" }),
+    );
+    expect(elsewhere.reader?.highlights).toEqual([]);
   });
 
   it("only focuses a referenced note that has no passage to go to", () => {
