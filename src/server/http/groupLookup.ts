@@ -12,8 +12,7 @@ export const reservePublicId = Effect.fn("reservePublicId")(function* (groupId: 
   const registry = yield* groupRegistry;
   for (let tries = 0; tries < 10; tries++) {
     const publicId = randomId(6, PUBLIC_ID_ALPHABET);
-    const result = yield* io(() => registry.reservePublicId(publicId, groupId));
-    if (result.ok) return publicId;
+    if (yield* io(() => registry.reservePublicId(publicId, groupId))) return publicId;
   }
   return yield* new ServiceUnavailable({ error: "id_exhausted" });
 });

@@ -20,7 +20,6 @@ import {
   applyOperations,
   emptyNoteState,
   removeSourceNotes,
-  type NoteStamp,
   type NoteState,
 } from "../../shared/notes/noteState.ts";
 import {
@@ -33,7 +32,6 @@ import type { Note } from "../../shared/types/notes.ts";
 import type { Env } from "../env.ts";
 import { socketIdentity } from "../auth/cookies.ts";
 import { deleteImages } from "../services/images.ts";
-export type { NoteState } from "../../shared/notes/noteState.ts";
 
 const ulid = monotonicFactory();
 
@@ -73,8 +71,6 @@ type NoteRow = { readonly note: string };
 export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   initialState: Partial<NoteState> = {};
 
-  private stamp: NoteStamp = { id: () => ulid(), now: () => new Date().toISOString() };
-
   private book: NoteBook | null = null;
 
   private get notes(): NoteState {
@@ -104,7 +100,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     const epoch = meta.get("epoch");
     this.book =
       epoch === undefined
-        ? this.replaceHistory(this.legacyState())
+        ? this.replaceHistory({ ...emptyNoteState(), ...this.state })
         : { epoch, rev: Number(meta.get("rev") ?? 0), state: this.storedState(meta) };
     if (this.state.notes !== undefined) this.setState({});
     return this.book;
@@ -124,17 +120,6 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     // SAFETY: only `putMeta` stores this key, always as a JSON array of image ids.
     const pendingImageDeletes = pending === undefined ? [] : (JSON.parse(pending) as string[]);
     return pendingImageDeletes.length > 0 ? { ...stored, pendingImageDeletes } : stored;
-  }
-
-  private legacyState(): NoteState {
-    const legacy = this.state;
-    return {
-      ...emptyNoteState(),
-      ...legacy,
-      notes: legacy.notes ?? [],
-      nextSeq: legacy.nextSeq ?? 1,
-      appliedOpIds: legacy.appliedOpIds ?? [],
-    };
   }
 
   /** Starts a new history holding `state`. Readers on the old one start over. */
@@ -256,9 +241,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
    */
   @callable()
   syncNotes(cursor: NoteCursor | null): NoteChanges {
-    const { connection } = getCurrentAgent<NoteAgent>();
-    // SAFETY: `onConnect` stores ConnIdentity on every connection it admits, and nothing else.
-    if (!(connection?.state as ConnIdentity | null)?.userId) throw new Error("not admitted");
+    this.requireAdmitted();
     const book = this.load();
     if (cursor === null || cursor.epoch !== book.epoch || cursor.rev > book.rev) {
       return this.everything(book);
@@ -309,8 +292,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
     const me = await socketIdentity(ctx.request, this.env);
     if (!me) return connection.close(1008, "unauthenticated");
-    const group = await getAgentByName(this.env.GroupAgent, this.name);
-    const profile = await group.memberProfile(me.id);
+    const profile = await this.currentMember(me.id);
     if (!profile) return connection.close(1008, "forbidden");
     const identity = {
       userId: me.id,
@@ -340,11 +322,13 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     this.broadcast(JSON.stringify({ type: "presence", users: [...seen.values()] }));
   }
 
-  private get me(): ConnIdentity {
+  /** The identity behind the current call, refused unless `onConnect` admitted its socket. */
+  private requireAdmitted(): ConnIdentity {
     const { connection } = getCurrentAgent<NoteAgent>();
-    if (!connection) throw new Error("note mutation outside a connection");
-    // SAFETY: every accepted websocket connection stores ConnIdentity as its state.
-    return connection.state as ConnIdentity;
+    // SAFETY: `onConnect` stores ConnIdentity on every connection it admits, and nothing else.
+    const identity = connection?.state as ConnIdentity | null | undefined;
+    if (!identity?.userId) throw new Error("not admitted");
+    return identity;
   }
 
   // The local-first write path: a batch of client-authored ops is folded into
@@ -357,7 +341,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   // fold over a stale snapshot.
   @callable()
   async applyOperations(ops: NoteOp[]): Promise<ApplyOpsResult> {
-    const { userId } = this.me;
+    const { userId } = this.requireAdmitted();
     const member = await this.currentMember(userId);
     if (member === null || !permits(member.role, GroupAction.CreateNote)) {
       return {
@@ -399,7 +383,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
           const body = removeNoteImageReferences(note.body, imageId);
           return body === note.body
             ? note
-            : { ...note, body, editedAt: this.stamp.now(), version: note.version + 1 };
+            : { ...note, body, editedAt: new Date().toISOString(), version: note.version + 1 };
         }),
       },
       [imageId],

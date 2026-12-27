@@ -50,13 +50,7 @@ const fallbackRoute = Effect.gen(function* () {
   if (API_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
     return HttpServerResponse.jsonUnsafe({ error: "not_found" }, { status: 404 });
   }
-  const assets = env.ASSETS;
-  if (!assets) {
-    return HttpServerResponse.text("Run the client via the vite dev server (bun run dev).", {
-      status: 404,
-    });
-  }
-  const assetResponse = yield* io(() => assets.fetch(request));
+  const assetResponse = yield* io(() => env.ASSETS.fetch(request));
   // A missing hashed asset must not fall through to the SPA shell as HTML.
   if (
     pathname.startsWith("/assets/") &&

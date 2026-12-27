@@ -1,6 +1,7 @@
 import { getAgentByName } from "agents";
 import { Effect } from "effect";
 import { Conflict, Forbidden, InternalError, NotFound } from "../../shared/http/errors.ts";
+import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { GroupFailureReason } from "../../shared/types/groups.ts";
 import { REGISTRY_ID } from "../state/registryId.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
@@ -24,6 +25,7 @@ export const io = <F extends () => unknown>(
 
 export const authAgent = (email: string) =>
   Effect.flatMap(CloudflareEnv, (env) => io(() => getAgentByName(env.AuthAgent, email)));
+export const myAccount = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
 export const groupAgent = (groupId: string) =>
   Effect.flatMap(CloudflareEnv, (env) => io(() => getAgentByName(env.GroupAgent, groupId)));
 export const noteAgent = (groupId: string) =>

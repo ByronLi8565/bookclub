@@ -2,7 +2,6 @@ import * as Encoding from "effect/Encoding";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { constantTimeEqualBytes } from "../../shared/crypto.ts";
 
 const encoder = new TextEncoder();
 
@@ -37,9 +36,8 @@ export async function verifyToken<A extends { exp: number }>(
   const signature = token.slice(dot + 1);
   const key = await hmacKey(secret);
   try {
-    const expected = await crypto.subtle.sign("HMAC", key, encoder.encode(payload));
-    const provided = Result.getOrThrow(Encoding.decodeBase64Url(signature));
-    if (!constantTimeEqualBytes(new Uint8Array(expected), provided)) return null;
+    const provided = Uint8Array.from(Result.getOrThrow(Encoding.decodeBase64Url(signature)));
+    if (!(await crypto.subtle.verify("HMAC", key, provided, encoder.encode(payload)))) return null;
     const claims = Option.getOrNull(
       Schema.decodeUnknownOption(schema)(
         JSON.parse(new TextDecoder().decode(Result.getOrThrow(Encoding.decodeBase64Url(payload)))),

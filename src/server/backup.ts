@@ -1,9 +1,9 @@
 import { getAgentByName } from "agents";
 import { canonicalEmail } from "../shared/email.ts";
+import type { NoteState } from "../shared/notes/noteState.ts";
 import type { Env } from "./env.ts";
 import type { AuthState } from "./state/AuthAgent.ts";
 import type { GroupState } from "./state/GroupAgent.ts";
-import type { NoteState } from "./state/NoteAgent.ts";
 import type { RegistryState } from "./state/GroupRegistry.ts";
 import { REGISTRY_ID } from "./state/registryId.ts";
 import { selectStaleBackups } from "./backupRetention.ts";
@@ -18,15 +18,6 @@ export interface BackupSnapshot {
   groups: Record<string, GroupState>;
   notes: Record<string, NoteState>;
   auth: Record<string, AuthState>;
-}
-
-export interface BackupResult {
-  key: string;
-  takenAt: string;
-  groups: number;
-  notes: number;
-  auth: number;
-  pruned: number;
 }
 
 const PREFIX = "snapshots/";
@@ -45,7 +36,6 @@ async function collectSnapshot(env: Env): Promise<BackupSnapshot> {
   const registry = await (await getAgentByName(env.GroupRegistry, REGISTRY_ID)).exportState();
 
   const groups: Record<string, GroupState> = {};
-  const notes: Record<string, NoteState> = {};
   const emails = new Set<string>();
 
   const groupEntries = await Promise.all(
@@ -67,7 +57,7 @@ async function collectSnapshot(env: Env): Promise<BackupSnapshot> {
         [id, await (await getAgentByName(env.NoteAgent, id)).exportState()] as const,
     ),
   );
-  Object.assign(notes, Object.fromEntries(noteEntries));
+  const notes = Object.fromEntries(noteEntries);
 
   const authEntries = await Promise.all(
     [...emails].map(
@@ -75,13 +65,12 @@ async function collectSnapshot(env: Env): Promise<BackupSnapshot> {
         [email, await (await getAgentByName(env.AuthAgent, email)).exportState()] as const,
     ),
   );
-  // SAFETY: every entry is produced from an AuthState row keyed by its durable-object id.
-  const auth = Object.fromEntries(authEntries) as Record<string, AuthState>;
+  const auth = Object.fromEntries(authEntries);
 
   return { version: 1, takenAt: new Date().toISOString(), registry, groups, notes, auth };
 }
 
-export async function backupAll(env: Env): Promise<BackupResult> {
+export async function backupAll(env: Env) {
   const snapshot = await collectSnapshot(env);
   const body = JSON.stringify(snapshot);
   const metadata = { httpMetadata: { contentType: "application/json" } };
@@ -121,24 +110,13 @@ async function listSnapshotObjects(env: Env): Promise<R2Object[]> {
   return objects.filter((o) => o.key !== LATEST_KEY);
 }
 
-export interface BackupListing {
-  key: string;
-  size: number;
-  uploaded: string;
-}
-
-export async function listBackups(env: Env): Promise<BackupListing[]> {
+export async function listBackups(env: Env) {
   return (await listSnapshotObjects(env))
     .map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded.toISOString() }))
     .toSorted((a, b) => b.key.localeCompare(a.key));
 }
 
-export interface PruneResult {
-  deleted: number;
-  kept: number;
-}
-
-export async function pruneBackups(env: Env): Promise<PruneResult> {
+export async function pruneBackups(env: Env) {
   const objects = await listSnapshotObjects(env);
   const stale = selectStaleBackups(
     objects.map((o) => ({ key: o.key, uploaded: o.uploaded.getTime() })),
@@ -148,21 +126,13 @@ export async function pruneBackups(env: Env): Promise<PruneResult> {
   return { deleted: stale.length, kept: objects.length - stale.length };
 }
 
-export interface RestoreResult {
-  key: string;
-  takenAt: string;
-  groups: number;
-  notes: number;
-  auth: number;
-}
-
 // Writes a snapshot back into the Durable Objects. This overwrites current
 // state for every key present in the snapshot, so callers must gate it.
 // Resolves `null` when no snapshot has that key.
-export async function restoreFrom(env: Env, key: string): Promise<RestoreResult | null> {
+export async function restoreFrom(env: Env, key: string) {
   const object = await env.BACKUPS.get(key);
   if (!object) return null;
-  // SAFETY: this R2 object is written only by createBackup using the BackupSnapshot schema.
+  // SAFETY: this R2 object is written only by backupAll using the BackupSnapshot schema.
   const snapshot = (await object.json()) as BackupSnapshot;
 
   await (await getAgentByName(env.GroupRegistry, REGISTRY_ID)).importState(snapshot.registry);

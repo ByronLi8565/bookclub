@@ -1,8 +1,6 @@
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import type { Env } from "../env.ts";
 
-export { REGISTRY_ID } from "./registryId.ts";
-
 export interface RegistryState {
   /** Slug claims from before public ids. Never written now, but still read so
    *  backups and deletions reach Groups registered under the old scheme. */
@@ -10,23 +8,15 @@ export interface RegistryState {
   publicIds?: Record<string, string>;
 }
 
-export const RegistryFailureReason = { Taken: "taken" } as const;
-export type RegistryFailureReason =
-  (typeof RegistryFailureReason)[keyof typeof RegistryFailureReason];
-
-export type ReservePublicIdResult = { ok: true } | { ok: false; reason: RegistryFailureReason };
-
 export class GroupRegistry extends ServerOwnedAgent<Env, RegistryState> {
   initialState: RegistryState = { publicIds: {} };
 
-  reservePublicId(publicId: string, groupId: string): ReservePublicIdResult {
+  reservePublicId(publicId: string, groupId: string): boolean {
     const publicIds = this.state.publicIds ?? {};
     const existing = publicIds[publicId];
-    if (existing !== undefined && existing !== groupId) {
-      return { ok: false, reason: RegistryFailureReason.Taken };
-    }
+    if (existing !== undefined && existing !== groupId) return false;
     this.setState({ ...this.state, publicIds: { ...publicIds, [publicId]: groupId } });
-    return { ok: true };
+    return true;
   }
 
   resolvePublicId(publicId: string): string | null {

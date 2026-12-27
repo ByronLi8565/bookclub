@@ -21,5 +21,5 @@ export interface Env {
   ADMIN_API_TOKEN?: string;
   EMAIL?: SendEmail;
   EMAIL_FROM?: string;
-  ASSETS?: Fetcher;
+  ASSETS: Fetcher;
 }
