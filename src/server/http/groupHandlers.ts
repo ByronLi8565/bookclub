@@ -11,7 +11,12 @@ import { sendInvite } from "../services/email.ts";
 import type { GroupAgent } from "../state/GroupAgent.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 import * as GroupData from "./groupDataHandlers.ts";
-import { ensurePublicUrl, reservePublicId, resolveGroup } from "./groupLookup.ts";
+import {
+  ensurePublicUrl,
+  reservePublicId,
+  resolveGroup,
+  resolveGroupAgent,
+} from "./groupLookup.ts";
 import { authAgent, groupAgent, groupCall, io } from "./io.ts";
 
 const ulid = monotonicFactory();
@@ -36,7 +41,7 @@ const changeGroup = Effect.fn("changeGroup")(function* (
   ) => ReturnType<GroupAgent["renameGroup"]> | Promise<ReturnType<GroupAgent["renameGroup"]>>,
 ) {
   const me = yield* CurrentIdentity;
-  const { group } = yield* resolveGroup(groupRef);
+  const group = yield* resolveGroupAgent(groupRef);
   const { summary } = yield* groupCall(async () => await change(group, me.id));
   return { group: summary };
 });
@@ -71,7 +76,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("get", ({ params }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const { group } = yield* resolveGroup(params.groupRef);
+        const group = yield* resolveGroupAgent(params.groupRef);
         const view = yield* io(() => group.view(me));
         return view ?? (yield* new NotFound({ error: "not_found" }));
       }),
@@ -114,7 +119,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("setMemberRole", ({ params, payload }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const { group } = yield* resolveGroup(params.groupRef);
+        const group = yield* resolveGroupAgent(params.groupRef);
         const { roster } = yield* groupCall(() =>
           group.setMemberRole(me.id, params.memberId, payload.role),
         );
@@ -124,7 +129,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("join", ({ params, payload }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const { group } = yield* resolveGroup(params.groupRef);
+        const group = yield* resolveGroupAgent(params.groupRef);
         const { summary } = yield* groupCall(() => group.redeem(payload.token, me));
         return { group: summary };
       }),
@@ -132,7 +137,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("deleteBook", ({ params }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const { group } = yield* resolveGroup(params.groupRef);
+        const group = yield* resolveGroupAgent(params.groupRef);
         const result = yield* groupCall(() => group.deleteSource(me.id, params.sourceId));
         return { group: result.summary };
       }),
@@ -145,7 +150,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("delete", ({ params }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const { group } = yield* resolveGroup(params.groupRef);
+        const group = yield* resolveGroupAgent(params.groupRef);
         yield* groupCall(() => group.deleteGroup(me.id));
       }),
     )

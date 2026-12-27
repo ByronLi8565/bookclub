@@ -19,13 +19,17 @@ export const reservePublicId = Effect.fn("reservePublicId")(function* (groupId: 
 });
 
 /** A club URL's `slug-publicId` ref, resolved to the Group behind it. */
-export const resolveGroup = Effect.fn("resolveGroup")(function* (groupRef: string) {
+export const resolveGroupAgent = Effect.fn("resolveGroupAgent")(function* (groupRef: string) {
   const publicId = publicIdFromGroupUrl(groupRef);
   if (!publicId) return yield* new NotFound({ error: "not_found" });
   const registry = yield* groupRegistry;
   const groupId = yield* io(() => registry.resolvePublicId(publicId));
   if (!groupId) return yield* new NotFound({ error: "not_found" });
-  const group = yield* groupAgent(groupId);
+  return yield* groupAgent(groupId);
+});
+
+export const resolveGroup = Effect.fn("resolveGroup")(function* (groupRef: string) {
+  const group = yield* resolveGroupAgent(groupRef);
   const summary = yield* io(() => group.getSummary());
   if (!summary) return yield* new NotFound({ error: "not_found" });
   return { group, summary };
