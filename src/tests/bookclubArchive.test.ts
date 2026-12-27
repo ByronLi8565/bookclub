@@ -7,6 +7,7 @@ import {
   decodeBookclubArchive,
   type CreateBookclubArchiveInput,
 } from "../shared/backups/bookclubArchive.ts";
+import { makeNote } from "./fixtures/notes.ts";
 
 const IMAGE_ID = "01JH0000000000000000000000";
 
@@ -100,7 +101,28 @@ describe(".bookclub archives", () => {
     expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.UnsupportedVersion });
   });
 
-  it("rejects archives with missing referenced images", async () => {
+  it("keeps a note whose image is gone, with its reference intact", async () => {
+    const input = { ...source(), images: [] };
+    const decoded = await decodeBookclubArchive(await exportArchive(input));
+    if (!decoded.ok) throw new Error(decoded.error);
+    expect(decoded.value.notes).toEqual(source().notes);
+    expect(decoded.value.images).toEqual([]);
+  });
+
+  it("keeps a note whose book has been deleted", async () => {
+    const input = { ...source(), books: [] };
+    const decoded = await decodeBookclubArchive(await exportArchive(input));
+    if (!decoded.ok) throw new Error(decoded.error);
+    expect(decoded.value.notes).toEqual(source().notes);
+  });
+
+  it("rejects an image no note refers to", async () => {
+    const input = { ...source(), notes: [makeNote({ body: "Hello" })] };
+    const decoded = await decodeBookclubArchive(await exportArchive(input));
+    expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.InvalidArchive });
+  });
+
+  it("rejects archives missing an image their manifest lists", async () => {
     const archive = await exportArchive(source());
     const files = unzipSync(archive);
     delete files[`images/${IMAGE_ID}.webp`];

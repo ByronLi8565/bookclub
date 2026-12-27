@@ -245,7 +245,6 @@ export async function decodeBookclubArchive(
   const noteIds = new Set<string>();
   const sequences = new Set<number>();
   const files = new Set(["manifest.json"]);
-  const sourceIds = new Set(manifestSourceIds);
   const notes: Note[] = [];
   for (const metadata of manifest.notes) {
     if (
@@ -256,8 +255,7 @@ export async function decodeBookclubArchive(
       !Number.isSafeInteger(metadata.seq) ||
       metadata.seq < 1 ||
       !Number.isSafeInteger(metadata.version) ||
-      metadata.version < 1 ||
-      !sourceIds.has(metadata.sourceId)
+      metadata.version < 1
     ) {
       return invalid(BookclubArchiveError.InvalidArchive);
     }
@@ -315,9 +313,10 @@ export async function decodeBookclubArchive(
     imageIds.add(metadata.id);
     files.add(metadata.file);
   }
+  // A note can outlive its image, as it can its book, and is still worth
+  // restoring; an image no note refers to never came from an export.
   if (
-    referencedImages.size !== imageIds.size ||
-    [...referencedImages].some((id) => !imageIds.has(id)) ||
+    [...imageIds].some((id) => !referencedImages.has(id)) ||
     Object.keys(entries).some((file) => !files.has(file))
   ) {
     return invalid(BookclubArchiveError.InvalidArchive);

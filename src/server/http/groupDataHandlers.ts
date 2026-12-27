@@ -238,12 +238,13 @@ export const restoreBackup = Effect.fn("GroupData.restoreBackup")(function* (
   yield* io(() =>
     notes.importState({ notes: backup.notes, nextSeq: backup.manifest.nextSeq, appliedOpIds: [] }),
   );
-  const restoredIds = new Set(backup.images.map((restored) => restored.id));
+  // The backup may lack an image its notes refer to; one the club still has stays.
+  const referenced = new Set(backup.notes.flatMap((note) => [...noteImageIds(note.body)]));
   yield* io(() =>
     deleteImages(
       env,
       summary.groupId,
-      existing.flatMap((stale) => (restoredIds.has(stale.id) ? [] : [stale.id])),
+      existing.flatMap((stale) => (referenced.has(stale.id) ? [] : [stale.id])),
     ),
   );
   return {
