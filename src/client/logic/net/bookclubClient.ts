@@ -1,6 +1,7 @@
 import { Effect } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http";
+import { HttpClient, HttpClientRequest } from "effect/unstable/http";
 import { HttpApiClient } from "effect/unstable/httpapi";
+import { Http } from "foldkit";
 import { BookclubHttp } from "../../../shared/http/BookclubHttp.ts";
 import { apiOrigin, isNative, loadSessionToken, reportSessionExpiry } from "./api.ts";
 
@@ -21,4 +22,4 @@ export const bookclubClient = HttpApiClient.make(BookclubHttp, {
     HttpClient.tap(isNative ? withNativeSession(client) : client, (response) =>
       Effect.sync(() => reportSessionExpiry(response.status, response.request.url)),
     ),
-}).pipe(Effect.provide(FetchHttpClient.layer));
+}).pipe(Effect.provide(Http.layer));
