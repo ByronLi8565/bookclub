@@ -320,6 +320,10 @@
   font-size: 0.72rem;
 }
 
+.note-filter-status:empty {
+  display: none;
+}
+
 .note-card-tags,
 .note-editor-header {
   padding: 8px 10px 0;

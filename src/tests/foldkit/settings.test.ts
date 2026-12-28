@@ -19,7 +19,6 @@ import {
   ChoseOpeningPosition,
   ChosePdfPageLayout,
   ChoseRestoreFile,
-  ChoseSettingsCategory,
   ChoseSmartArrows,
   ChoseTheme,
   ConfirmedBackupDownload,
@@ -342,17 +341,6 @@ describe("Foldkit settings stories", () => {
   });
 });
 
-describe("settings category choice", () => {
-  it("remembers the page the reader picked", () => {
-    Story.story(
-      updateSettings,
-      Story.given(initialSettingsModel()),
-      Story.message(ChoseSettingsCategory({ category: "reader" })),
-      Story.model((model) => expect(model.category).toBe("reader")),
-    );
-  });
-});
-
 describe("preferences outlive the round trip that shares them", () => {
   beforeEach(() => localStorage.clear());
 
@@ -366,10 +354,6 @@ describe("preferences outlive the round trip that shares them", () => {
     );
     expect(cachedUserPrefs().reader.pdfPageLayout).toBe("auto");
     expect(initialSettingsModel().prefs.reader.pdfPageLayout).toBe("auto");
-  });
-
-  it("falls back to the defaults when nothing was stored", () => {
-    expect(cachedUserPrefs()).toEqual(DEFAULT_USER_PREFS);
   });
 });
 

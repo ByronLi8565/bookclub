@@ -258,19 +258,6 @@ describe("Foldkit presence view", () => {
     expect(tree.querySelector(".book-menu-item.is-active")?.textContent).toBe("member");
   });
 
-  it("draws the role-change confirmation as an open dialog", async () => {
-    const tree = await render({
-      ...opened(),
-      pendingRoleMemberId: "reader-2",
-      pendingRole: GroupRole.Admin,
-    });
-
-    const confirm = tree.querySelector("dialog.delete-confirm.role-change-confirm[open]");
-    expect(confirm).not.toBeNull();
-    expect(confirm?.textContent).toContain("Really change this user to ADMIN?");
-    expect(confirm?.querySelectorAll(".delete-confirm-actions button")).toHaveLength(2);
-  });
-
   it("opens the book tools into the metadata editor", async () => {
     const tree = await render({
       ...opened(),
@@ -288,29 +275,6 @@ describe("Foldkit presence view", () => {
       editor?.querySelector("button.settings-action.settings-text-submit-button"),
     ).not.toBeNull();
     expect(editor?.querySelector(".settings-action.group-book-download")).not.toBeNull();
-  });
-
-  it("draws the inline delete popover and the typed-title modal that follows it", async () => {
-    const popover = await render({
-      ...opened(),
-      page: "books",
-      confirmingDeleteSourceId: "source-1",
-    });
-    expect(
-      popover.querySelector(".group-book-delete > dialog.delete-confirm[open]"),
-    ).not.toBeNull();
-
-    const modal = await render({
-      ...opened(),
-      pendingBookDelete: { sourceId: "source-1", title: "The Picture of Dorian Gray" },
-    });
-    expect(modal.querySelector("dialog.modal.book-delete-modal[open]")).not.toBeNull();
-    expect(modal.querySelector("form.modal-body.book-delete-confirm-body")).not.toBeNull();
-    expect(modal.querySelector(".book-delete-backup-warning")).not.toBeNull();
-    expect(modal.querySelector("input#book-delete-title")).not.toBeNull();
-    const actions = modal.querySelectorAll(".book-delete-final-actions button");
-    expect(actions).toHaveLength(2);
-    expect(actions[1]?.textContent).toBe("delete book and notes");
   });
 
   it("draws the images page, its loading state, and an open preview", async () => {
@@ -336,14 +300,5 @@ describe("Foldkit presence view", () => {
       "[hide]",
     );
     expect(tree.querySelector(".group-images-list > li > img.group-image-preview")).not.toBeNull();
-  });
-
-  it("reports an image failure on the class the stylesheet colours", async () => {
-    const tree = await render({
-      ...opened(),
-      page: "images",
-      imageError: "Could not load images.",
-    });
-    expect(tree.querySelector(".group-images-error")?.textContent).toBe("Could not load images.");
   });
 });

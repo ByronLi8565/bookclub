@@ -11,6 +11,7 @@ aside.note-panel
       div.note-filter-terms
         div.note-filter-entry
           input[aria-label=Filter notes placeholder=Filter]
+        div.note-filter-status
   ul
     li.note-thread
       div.note-row

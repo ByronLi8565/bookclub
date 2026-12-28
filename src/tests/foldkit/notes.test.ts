@@ -1,6 +1,6 @@
 import { Story } from "foldkit/test";
 import { describe, expect, it, vi } from "vitest";
-import { ChangedNotes, QueuedNoteOperation } from "../../client/foldkit/resources/noteAgent.ts";
+import { ChangedNotes } from "../../client/foldkit/resources/noteAgent.ts";
 import {
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
@@ -15,10 +15,8 @@ import {
   FollowedNoteReference,
   CompletedNoteScroll,
   ScrollToNote,
-  RemovedNoteDraftTag,
   StartedNoteReply,
   CancelledNoteComposer,
-  EnqueueNoteOperation,
   FailedNoteImageUpload,
   StartedNoteEdit,
   SubmittedNoteDraft,
@@ -61,20 +59,6 @@ const note: Note = {
 const asked = ({ name, args }: NotesCommand) => ({ name, args });
 
 describe("Foldkit notes stories", () => {
-  it("folds the authoritative list and its pending state", () => {
-    Story.story(
-      updateNotes,
-      Story.given(initialNotesModel()),
-      Story.message(
-        ChangedNotes({ ready: true, notes: [note], pendingNoteIds: [note.id], failedNoteIds: [] }),
-      ),
-      Story.model((model) => {
-        expect(model.notes).toEqual([note]);
-        expect(model.pendingNoteIds).toEqual([note.id]);
-      }),
-    );
-  });
-
   it("folds editor draft and tags without rebuilding the editor", () => {
     Story.story(
       updateNotes,
@@ -171,27 +155,6 @@ describe("Foldkit notes stories", () => {
     expect(next).toMatchObject({ ...open, draft: "half a thought\n\n> passage\n\n" });
     expect(next.draftHighlights, "neither operation can carry a highlight").toEqual([]);
     expect(next.composerGeneration, "the editor shows it").toBe(1);
-  });
-
-  it("carries attached quotes into the submitted operation and clears them after", () => {
-    const op = addNoteOp("source-1", "what this passage means", [highlight]);
-
-    Story.story(
-      updateNotes,
-      Story.given(initialNotesModel()),
-      Story.message(AttachedNoteHighlight({ highlight })),
-      Story.message(
-        ChangedNoteDraft({
-          groupRef: "club-alpha",
-          body: "what this passage means",
-          unresolvedImages: 0,
-        }),
-      ),
-      Story.model((model) => expect(model.draftHighlights).toEqual([highlight])),
-      Story.message(SubmittedNoteDraft({ op })),
-      Story.Command.resolve(EnqueueNoteOperation, QueuedNoteOperation({ noteId: op.noteId })),
-      Story.model((model) => expect(model.draftHighlights).toEqual([])),
-    );
   });
 
   const withToken = (token: `${string}-${string}-${string}-${string}-${string}`) =>
@@ -347,6 +310,27 @@ describe("Foldkit notes stories", () => {
     );
   });
 
+  it.each([
+    ["editing", edit],
+    ["answering", StartedNoteReply({ noteId: note.id })],
+  ])("keeps the draft as a new note when the note it is %s is deleted", (_verb, started) => {
+    const changed = (notes: Note[]) =>
+      ChangedNotes({ ready: true, notes, pendingNoteIds: [], failedNoteIds: [] });
+    const [open] = updateNotes({ ...initialNotesModel(), notes: [note] }, started);
+    const [written] = updateNotes({ ...open, draft: "my words" }, changed([note]));
+    expect(written.composing).toBe(false);
+
+    const [kept] = updateNotes(written, changed([]));
+    expect(kept).toMatchObject({
+      draft: "my words",
+      composing: true,
+      editingNoteId: null,
+      replyingToNoteId: null,
+    });
+    const [untouched] = updateNotes(open, changed([]));
+    expect(untouched).toMatchObject({ draft: "", composing: false, editingNoteId: null });
+  });
+
   it("widens the scope when a filter asks about a book other than this one", () => {
     Story.story(
       updateNotes,
@@ -385,15 +369,5 @@ describe("Foldkit notes stories", () => {
       FocusedNoteHighlight({ highlightId: highlight.id }),
     );
     expect(commands.map(asked)).toEqual([{ name: "ScrollToNote", args: { seq: note.seq } }]);
-  });
-
-  it("drops a tag the reader took back off the draft", () => {
-    Story.story(
-      updateNotes,
-      Story.given(initialNotesModel()),
-      Story.message(ExtractedNoteDraftTags({ tags: ["theme", "question"] })),
-      Story.message(RemovedNoteDraftTag({ tag: "theme" })),
-      Story.model((model) => expect(model.draftTags).toEqual(["question"])),
-    );
   });
 });

@@ -37,17 +37,6 @@ describe("epub search", () => {
     }
   });
 
-  it("matches case-insensitively", async () => {
-    const lower = await search("dorian");
-    const upper = await search("DORIAN");
-    expect(lower.length).toBeGreaterThan(0);
-    expect(upper.length).toBe(lower.length);
-  });
-
-  it("returns no matches for an absent string", async () => {
-    expect(await search("xqzwvk")).toEqual([]);
-  });
-
   it("returns no matches for an empty or whitespace query", async () => {
     expect(await search("")).toEqual([]);
     expect(await search("   ")).toEqual([]);

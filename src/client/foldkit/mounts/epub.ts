@@ -325,11 +325,12 @@ export const epubJsEngine = async ({
   let destroyed = false;
   const resizeRendition = rendition.resize.bind(rendition);
   // SAFETY: epub.js's declaration omits the manager that its own resize
-  // implementation immediately dereferences, and the "resize" event that
-  // manager emits whenever a view changes size. ResizeObserver may fire before
+  // implementation immediately dereferences, the "resize" event that manager
+  // emits whenever a view changes size, and the display in progress. ResizeObserver may fire before
   // startup assigns it, which is why the added property remains optional.
   const renditionState = rendition as Rendition & {
     manager?: { on(event: "resize", listener: () => void): void };
+    displaying?: { resolve: () => void };
   };
   // epub.js can retain a queued resize after Rendition.destroy has discarded
   // that same manager. Keep both edge callbacks harmless.
@@ -348,11 +349,15 @@ export const epubJsEngine = async ({
   // its public declaration accepts the same optional string target.
   const startDisplay = rendition.display.bind(rendition) as (target?: string) => Promise<void>;
   // epub.js reports a section it cannot load only through this event: the
-  // promise it returned for the display never settles.
+  // promise it returned for the display never settles, and its command queue
+  // waits on that promise, so page turns would wait with it.
   const display = (target?: string): Promise<void> => {
     let onFailure: (error: unknown) => void = () => {};
     const failed = new Promise<never>((_resolve, reject) => {
-      onFailure = reject;
+      onFailure = (error) => {
+        renditionState.displaying?.resolve();
+        reject(error);
+      };
       rendition.on("displayerror", onFailure);
     });
     return Promise.race([startDisplay(target), failed]).finally(() =>
@@ -559,9 +564,20 @@ export const epubJsEngine = async ({
       focus = null;
       await (direction === "next" ? rendition.next() : rendition.prev());
     },
-    goTo(cfi) {
-      focus = linearSpineTarget(book, cfi) ?? null;
-      return display(focus ?? linearSpineTargets(book)[0]);
+    async goTo(cfi) {
+      const from = readPlace(rendition, pagination)?.cfi ?? lastTarget;
+      const jumped = linearSpineTarget(book, cfi) ?? null;
+      focus = jumped;
+      try {
+        await display(jumped ?? linearSpineTargets(book)[0]);
+      } catch (error) {
+        // The section left a blank page behind; put the reader back.
+        if (!destroyed && focus === jumped) {
+          focus = null;
+          if (from) await display(from);
+        }
+        throw error;
+      }
     },
     setFontSize(points) {
       wantedFontSize = points;

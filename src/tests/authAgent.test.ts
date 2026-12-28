@@ -5,20 +5,7 @@ import { DEFAULT_USER_PREFS } from "../shared/types/userPrefs.ts";
 
 // Workerd-only Agent storage is replaced with an in-memory state boundary here.
 // oxlint-disable-next-line anti-slop/no-module-mocking
-vi.mock("agents", () => ({
-  Agent: class<State> {
-    initialState!: State;
-    private stored?: State;
-
-    get state(): State {
-      return this.stored ?? this.initialState;
-    }
-
-    setState(state: State): void {
-      this.stored = state;
-    }
-  },
-}));
+vi.mock("agents", async () => await import("./fixtures/agents.ts"));
 
 const { hashing, hashed } = vi.hoisted(() => {
   function deferred<A>() {

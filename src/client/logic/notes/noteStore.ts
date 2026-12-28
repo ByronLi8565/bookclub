@@ -31,7 +31,8 @@ interface Internal {
   cursor: NoteCursor | null;
   pendingOps: NoteOp[];
   /** What the server refused. A refused add or reply exists nowhere else, so it
-   *  and the later ops on it are kept until the reader deletes the note. */
+   *  and the later ops on it are kept until the reader deletes the note. A
+   *  refused edit is kept the same way, as a note of its own. */
   failedOps: NoteOp[];
 }
 
@@ -46,21 +47,70 @@ const amendRefusedNote = (failedOps: NoteOp[], op: NoteOp): NoteOp[] =>
     ? failedOps.filter((failed) => failed.noteId !== op.noteId)
     : [...failedOps, op];
 
+const editCopyId = (noteId: string): string => `${noteId}:edit`;
+
+/** Keeps the text of edits to notes the reader can no longer edit, each as an
+ *  unsynced note of its own. `held` is a copy that still has those notes. */
+function keepLostEdits(failedOps: NoteOp[], lost: readonly NoteOp[], held: NoteState): NoteOp[] {
+  const edits = lost.filter((op) => op.kind === "edit");
+  return [...new Set(edits.map((op) => op.noteId))].reduce((failed, noteId) => {
+    const ops = edits.filter((op) => op.noteId === noteId);
+    const original = held.notes.find((note) => note.id === noteId);
+    const last = ops.at(-1);
+    if (!original || !last || failed.some((op) => op.opId === last.opId)) return failed;
+    // Edits older than the note's last change would be skipped as superseded.
+    const editable = { ...original, editedAt: null, deletedAt: null };
+    const edited = applyOperations({ ...emptyNoteState(), notes: [editable] }, ops, {
+      author: original.author,
+      isOwner: false,
+    }).state.notes[0];
+    if (!edited) return failed;
+    const { sourceId, parent, body, highlights, tags = [] } = edited;
+    const copy = {
+      opId: last.opId,
+      noteId: editCopyId(noteId),
+      sourceId,
+      body,
+      tags,
+      createdAt: last.at,
+    };
+    return [
+      ...failed.filter((op) => op.noteId !== copy.noteId),
+      parent === null
+        ? { ...copy, kind: "add" as const, highlights }
+        : { ...copy, kind: "reply" as const, parent },
+    ];
+  }, failedOps);
+}
+
+const isEditable = (state: NoteState, noteId: string): boolean =>
+  state.notes.some((note) => note.id === noteId && note.deletedAt === null);
+
+/** Edits waiting on notes that `after` no longer lets anyone edit. The server
+ *  will refuse them, but by then no copy says what they were edits of. */
+const strandedEdits = (pendingOps: readonly NoteOp[], before: NoteState, after: NoteState) =>
+  pendingOps.filter(
+    (op) => op.kind === "edit" && isEditable(before, op.noteId) && !isEditable(after, op.noteId),
+  );
+
 /** Moves each pending op the server has answered out of the queue. */
 function settleOps(
   { pendingOps, failedOps }: OpQueues,
   applied: ReadonlySet<string>,
   rejected: ReadonlySet<string>,
+  held: NoteState,
 ): OpQueues {
+  const lost = pendingOps.filter((op) => rejected.has(op.opId));
   let pending: NoteOp[] = [];
-  let failed = failedOps;
+  let failed = keepLostEdits(failedOps, lost, held);
   for (const op of pendingOps) {
     if (isRefusedNote(failed, op.noteId)) {
       failed = amendRefusedNote(failed, op);
     } else if (rejected.has(op.opId)) {
-      failed = [...failed, op];
+      const kept = failed.some((other) => other.noteId === editCopyId(op.noteId));
+      if (op.kind !== "edit" || !kept) failed = [...failed, op];
     } else if (applied.has(op.opId)) {
-      failed = failed.filter((other) => other.noteId !== op.noteId);
+      failed = failed.filter((other) => other.noteId !== op.noteId && other.opId !== op.opId);
       // The broadcast of a removal can land before the refusal of the add it
       // followed, and must not leave that add behind to come back.
       if (op.kind === "remove") pending = pending.filter((other) => other.noteId !== op.noteId);
@@ -152,7 +202,9 @@ export class NoteStore {
         },
         applied,
         new Set(),
+        snapshot,
       );
+      const stranded = strandedEdits(cached.pendingOps, stored.snapshot, snapshot);
       restored = cached.pendingOps.length;
       this.state = {
         ...this.state,
@@ -161,7 +213,10 @@ export class NoteStore {
         snapshot,
         cursor,
         pendingOps: [...this.state.pendingOps, ...cached.pendingOps],
-        failedOps: [...cached.failedOps, ...this.state.failedOps],
+        failedOps: [
+          ...keepLostEdits(cached.failedOps, stranded, stored.snapshot),
+          ...this.state.failedOps,
+        ],
       };
     } else {
       this.state = { ...this.state, hydrated: true, loaded: true };
@@ -178,16 +233,20 @@ export class NoteStore {
     function* (this: NoteStore, changes: NoteChanges) {
       const outcome = applyNoteChanges(this.state.snapshot, this.state.cursor, changes);
       if (outcome.kind !== "applied") return outcome.kind;
-      const pendingBefore = this.state.pendingOps.length;
+      const before = this.state;
+      const settled = settleOps(before, new Set(changes.appliedOpIds), new Set(), before.snapshot);
+      const stranded = strandedEdits(settled.pendingOps, before.snapshot, outcome.state);
       this.state = {
         ...this.state,
         hydrated: true,
         snapshot: outcome.state,
         cursor: outcome.cursor,
-        ...settleOps(this.state, new Set(changes.appliedOpIds), new Set()),
+        pendingOps: settled.pendingOps,
+        failedOps: keepLostEdits(settled.failedOps, stranded, before.snapshot),
       };
       this.recompute();
-      if (this.state.pendingOps.length === pendingBefore) this.persistSoon();
+      const answered = this.state.pendingOps.length !== before.pendingOps.length;
+      if (!answered && stranded.length === 0) this.persistSoon();
       else yield* this.persist();
       return outcome.kind;
     },
@@ -208,7 +267,7 @@ export class NoteStore {
       const rejected = new Set(result.rejectedOps.map((rejection) => rejection.opId));
       this.state = {
         ...this.state,
-        ...settleOps(this.state, new Set(result.appliedOpIds), rejected),
+        ...settleOps(this.state, new Set(result.appliedOpIds), rejected, this.state.snapshot),
       };
       this.recompute();
       yield* this.persist();

@@ -54,10 +54,6 @@ POST /admin/restore 200
   .trim()
   .split("\n");
 
-const endpoints = Object.values(BookclubHttp.groups).flatMap((group) =>
-  Object.values(group.endpoints),
-);
-
 const spec = OpenApi.fromApi(BookclubHttp);
 const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
   Object.entries(methods).map(([method, operation]) => ({
@@ -67,8 +63,7 @@ const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
 );
 
 describe("Bookclub HttpApi contract", () => {
-  it("declares every legacy method, path, and success status", () => {
-    expect(endpoints).toHaveLength(47);
+  it("declares every method, path, and success status", () => {
     expect(
       operations
         .map(

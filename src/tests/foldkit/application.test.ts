@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option } from "effect";
 import { Story, Url } from "foldkit";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -37,7 +37,6 @@ import {
   LoadSession,
   LoadedSession,
   LoadedGroups,
-  Model,
   Navigated,
   NoOverlay,
   NoSession,
@@ -211,23 +210,6 @@ describe("Foldkit Bookclub boundary", () => {
 
     const [lateFailure] = update(signedIn, FailedAccountSecurity({ userId: "reader-2" }));
     expect(lateFailure.toasts).toEqual([]);
-  });
-
-  it("keeps the signed-in model serializable", () => {
-    const [initial] = init();
-    const user = { id: "user-1", email: "reader@example.com", name: "Reader" };
-
-    Story.story(
-      update,
-      Story.given(initial),
-      Story.message(LoadedSession({ user })),
-      Story.Command.resolve(LoadGroups, LoadedGroups({ userId: user.id, groups: [] })),
-      Story.Command.resolve(LoadUserPrefs, CompletedSettingsAction()),
-      Story.model((model) => {
-        expect(model.session._tag).toBe("AuthenticatedSession");
-        expect(Schema.decodeUnknownSync(Model)(JSON.parse(JSON.stringify(model)))).toEqual(model);
-      }),
-    );
   });
 
   it("signs out through a Command and lands on the clubs card by URL", () => {

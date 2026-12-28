@@ -380,6 +380,25 @@ const clearComposer = (model: NotesModel): NotesModel => ({
   composing: false,
 });
 
+/** The composer sits on the note it edits or answers. When someone deletes that
+ *  note, what the reader wrote goes on as a new note instead of vanishing. */
+const releaseLostTarget = (model: NotesModel, notes: readonly Note[]): NotesModel => {
+  const targetId = model.editingNoteId ?? model.replyingToNoteId;
+  const isTarget = (note: Note) => note.id === targetId && note.deletedAt === null;
+  const target = model.notes.find(isTarget);
+  if (target === undefined || notes.some(isTarget)) return model;
+  const written = model.draft !== (model.editingNoteId === null ? "" : target.body);
+  return written
+    ? {
+        ...model,
+        editingNoteId: null,
+        replyingToNoteId: null,
+        composing: true,
+        composerGeneration: model.composerGeneration + 1,
+      }
+    : clearComposer(model);
+};
+
 const withTags = (existing: readonly string[], added: readonly string[]): string[] => [
   ...new Set([...existing, ...added]),
 ];
@@ -609,7 +628,7 @@ export const updateNotes = (
     case "ChangedNotes":
       return [
         {
-          ...model,
+          ...(message.ready ? releaseLostTarget(model, message.notes) : model),
           ready: message.ready,
           notes: keepUnchangedNotes(model.notes, message.notes),
           pendingNoteIds: message.pendingNoteIds,
@@ -1348,9 +1367,9 @@ export const notesView = <Message>(
                 ],
               );
             }),
-            // Keyed like the chips beside them: unkeyed, the diff can match this
-            // row to the status row when Clear removes it and rebuild the input
-            // under the reader's cursor, losing what they type next.
+            // The entry must stay put in the page while filters come and go: a moved
+            // or rebuilt input drops its focus, losing what the reader types next.
+            // Its key and the always-present status after it are what anchor it.
             h.div(
               [h.Key("entry"), h.Class("note-filter-entry")],
               [
@@ -1364,24 +1383,22 @@ export const notesView = <Message>(
                 ...(model.filterInput === "" ? [] : [suggestionsView()]),
               ],
             ),
-            ...(model.filterTerms.length === 0
-              ? []
-              : [
-                  h.div(
-                    [h.Key("status"), h.Class("note-filter-status")],
-                    [
-                      ...(model.filterTerms.filter((term) => !term.negated).length > 1
-                        ? [
-                            h.button(
-                              [h.Type("button"), h.OnClick(ToggledNoteFilterMode())],
-                              [`Match ${model.filterMode}`],
-                            ),
-                          ]
-                        : []),
-                      h.button([h.Type("button"), h.OnClick(ClearedNoteFilters())], ["Clear"]),
-                    ],
-                  ),
-                ]),
+            h.div(
+              [h.Key("status"), h.Class("note-filter-status")],
+              model.filterTerms.length === 0
+                ? []
+                : [
+                    ...(model.filterTerms.filter((term) => !term.negated).length > 1
+                      ? [
+                          h.button(
+                            [h.Type("button"), h.OnClick(ToggledNoteFilterMode())],
+                            [`Match ${model.filterMode}`],
+                          ),
+                        ]
+                      : []),
+                    h.button([h.Type("button"), h.OnClick(ClearedNoteFilters())], ["Clear"]),
+                  ],
+            ),
           ],
         ),
       ],

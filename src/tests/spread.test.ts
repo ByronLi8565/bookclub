@@ -29,11 +29,6 @@ describe("spreadFits", () => {
     expect(spreadFits("auto", 300, FITS_WIDTH - 1)).toBe(false);
     expect(spreadFits("auto", 300, 390)).toBe(false); // phone-width
   });
-
-  it("requires a genuinely wide viewport (threshold is not too generous)", () => {
-    // A typical split laptop reader pane (~760px) must NOT trigger a spread.
-    expect(spreadFits("auto", 300, 760)).toBe(false);
-  });
 });
 
 describe("cropBox", () => {

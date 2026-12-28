@@ -87,6 +87,20 @@ it("keeps retrying a deleted club's cleanup until it succeeds", async () => {
   expect(scheduler(club).nextAlarm()).toBeNull();
 });
 
+it("resumes a deletion whose schedule was lost when the club next wakes", async () => {
+  const { club, owner, clears } = world();
+  await club.create("Club", "abc123", owner);
+  const { members: _members, ...state } = club.exportState();
+  club.importState({ ...state, groupId: "", members: {}, pendingDeletion: { members: [owner] } });
+
+  await club.onStart();
+  await club.onStart();
+  expect(await scheduler(club).listSchedules()).toHaveLength(1);
+  await runNextAlarm(club);
+  expect(clears()).toBe(1);
+  expect(club.exportState().pendingDeletion).toBeUndefined();
+});
+
 it("queues one retry however often a step fails while it waits", async () => {
   const { club, owner, down } = world();
   down.accounts = true;

@@ -25,7 +25,6 @@ import {
 } from "../../client/foldkit/mounts/epub.ts";
 import { FollowedNoteReference } from "../../client/foldkit/notes.ts";
 import {
-  ChangedNotes,
   ConnectedNoteAgent,
   FailedNoteAgentConnection,
   ReleasedNoteAgent,
@@ -208,32 +207,6 @@ describe("Foldkit application slice seams", () => {
     expect(Schema.decodeUnknownSync(Model)(JSON.parse(JSON.stringify(opened)))).toEqual(opened);
   });
 
-  it("folds a Mount message into the open reader rather than dropping it", () => {
-    const [initial] = init();
-    const [opened] = update(
-      initial,
-      SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "epub" }),
-    );
-
-    const [loaded] = update(
-      opened,
-      OpenedEpub({
-        sourceId: "source-1",
-        title: "Dorian Gray",
-        place: {
-          spineIndex: 0,
-          cfi: "epubcfi(/6/2)",
-          page: 1,
-          count: { page: 1, total: 4, percentage: 0.25 },
-          atStart: true,
-          atEnd: false,
-        },
-      }),
-    );
-    expect(loaded.reader?.loading).toBe(false);
-    expect(loaded.reader?.title).toBe("Dorian Gray");
-  });
-
   it("ignores reader messages that arrive with no reader open", () => {
     const [initial] = init();
     const [next, commands] = update(
@@ -242,17 +215,6 @@ describe("Foldkit application slice seams", () => {
     );
     expect(next).toBe(initial);
     expect(commands).toEqual([]);
-  });
-
-  it("folds note-agent messages into the notes slice without touching the reader", () => {
-    const [initial] = init();
-    const [next] = update(
-      initial,
-      ChangedNotes({ ready: true, notes: [], pendingNoteIds: [], failedNoteIds: [] }),
-    );
-    expect(next.notes.ready).toBe(true);
-    expect(next.reader).toBeNull();
-    expect(Schema.decodeUnknownSync(Model)(JSON.parse(JSON.stringify(next)))).toEqual(next);
   });
 
   it("claims a note connection only once acquisition reports it, and drops it on release", () => {

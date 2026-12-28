@@ -8,6 +8,8 @@ import type { StoredNotes } from "../client/logic/notes/notesCache.ts";
 import { addOp, everything, makeNote } from "./fixtures/notes.ts";
 
 const author = { id: "u1", name: "Alice" };
+const editOp = (opId: string, noteId: string, minute: number) =>
+  ({ opId, noteId, kind: "edit", body: opId, at: `2026-01-01T00:0${minute}:00.000Z` }) as const;
 const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e);
 
 describe("NoteStore", () => {
@@ -138,25 +140,68 @@ describe("NoteStore", () => {
       isOwner: false,
     });
     await run(store.ingestChanges(everything(state)));
-    const edit = (opId: string, minute: number) =>
-      ({
-        opId,
-        noteId: "n1",
-        kind: "edit",
-        body: opId,
-        at: `2026-01-01T00:0${minute}:00.000Z`,
-      }) as const;
 
-    await run(store.enqueue(edit("refused", 1)));
+    await run(
+      store.enqueue({ opId: "refused", noteId: "n1", kind: "update-tags", add: ["x"], remove: [] }),
+    );
     await run(
       store.settle({ appliedOpIds: [], rejectedOps: [{ opId: "refused", reason: "forbidden" }] }),
     );
     expect([...store.getView().failedNoteIds]).toEqual(["n1"]);
     expect(store.getView().notes.map((note) => note.body)).toEqual(["first"]);
 
-    await run(store.enqueue(edit("accepted", 2)));
+    await run(store.enqueue(editOp("accepted", "n1", 2)));
     await run(store.settle({ appliedOpIds: ["accepted"], rejectedOps: [] }));
     expect([...store.getView().failedNoteIds]).toEqual([]);
+  });
+
+  it.each([
+    ["removed", []],
+    [
+      "left as a tombstone",
+      [makeNote({ id: "n1", author, deletedAt: "2026-01-02T00:00:00.000Z" })],
+    ],
+  ])("keeps an offline edit to a note someone else deleted, once it is %s", async (_how, left) => {
+    let disk: StoredNotes | null = null;
+    const persistence: NotePersistence = {
+      load: () => Effect.sync(() => disk),
+      save: (_groupId, value) => Effect.sync(() => void (disk = value)),
+    };
+    const store = new NoteStore("g1", author, false, persistence);
+    await run(store.hydrate());
+    const held = makeNote({ id: "n1", author, sourceId: "src", tags: ["theme"], body: "first" });
+    await run(store.ingestChanges(everything({ notes: [held], nextSeq: 2 })));
+    await run(store.enqueue(editOp("draft", "n1", 1)));
+    await run(store.enqueue(editOp("final words", "n1", 2)));
+
+    // Reconnecting brings the deletion before the server answers the edits.
+    await run(store.ingestChanges(everything({ notes: left, nextSeq: 2 }, 2)));
+    const rejectedOps = ["draft", "final words"].map((opId) => ({ opId, reason: "gone" as const }));
+    await run(store.settle({ appliedOpIds: [], rejectedOps }));
+
+    const reopened = new NoteStore("g1", author, false, persistence);
+    await run(reopened.hydrate());
+    for (const { notes, failedNoteIds } of [store.getView(), reopened.getView()]) {
+      const kept = notes.filter((note) => failedNoteIds.has(note.id));
+      expect(kept).toMatchObject([{ body: "final words", sourceId: "src", tags: ["theme"] }]);
+    }
+  });
+
+  it("keeps a refused edit beside the note it could not change, until the reader deletes it", async () => {
+    const store = new NoteStore("g1", author, false);
+    const held = makeNote({ id: "n1", author, body: "first" });
+    await run(store.ingestChanges(everything({ notes: [held], nextSeq: 2 })));
+    await run(store.enqueue(editOp("mine", "n1", 1)));
+    await run(
+      store.settle({ appliedOpIds: [], rejectedOps: [{ opId: "mine", reason: "forbidden" }] }),
+    );
+    expect(store.getView().notes.map((note) => note.body)).toEqual(["first", "mine"]);
+
+    const copy = store.getView().notes[1]!;
+    const at = "2026-01-01T00:03:00.000Z";
+    await run(store.enqueue({ opId: "bin", noteId: copy.id, kind: "remove", at }));
+    expect(store.getView().notes.map((note) => note.body)).toEqual(["first"]);
+    expect(store.getView().failedNoteIds.size).toBe(0);
   });
 
   it("words a deletion in the reader's own time, whatever the stored text says", async () => {

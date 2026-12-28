@@ -91,6 +91,11 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     createdAt: "",
   };
 
+  override async onStart(): Promise<void> {
+    if (!this.state.pendingDeletion) return;
+    await this.schedule(0, "finishDeletion", undefined, { idempotent: true });
+  }
+
   async create(
     displayName: string,
     publicId: string,
@@ -434,8 +439,6 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     const pending = this.state.pendingDeletion;
     if (!pending) return;
     await this.reconcile("finishDeletion", undefined, async () => {
-      const registry = await getAgentByName(this.env.GroupRegistry, REGISTRY_ID);
-      await registry.releaseGroup(this.name);
       await Promise.all(
         pending.members.map(async (member) => {
           const auth = await getAgentByName(this.env.AuthAgent, canonicalEmail(member.email));
@@ -444,6 +447,10 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
       );
       await (await getAgentByName(this.env.NoteAgent, this.name)).clear();
       await deleteImagesForScope(this.env, this.name);
+      // Last, because the backup sweep finds clubs through the registry, and
+      // waking this object is what resumes a deletion that lost its schedule.
+      const registry = await getAgentByName(this.env.GroupRegistry, REGISTRY_ID);
+      await registry.releaseGroup(this.name);
       const { pendingDeletion: _finished, ...state } = this.state;
       this.setState(state);
     });

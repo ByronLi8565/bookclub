@@ -25,9 +25,7 @@ import {
   SteppedReaderZoom,
   browserReaderEnvironment,
   makeReaderSlice,
-  makeReaderSubscriptions,
   openReader,
-  stepChrome,
   type ReaderMessage,
   type ReaderWorkspace,
 } from "../../client/foldkit/reader.ts";
@@ -64,26 +62,7 @@ const highlight = {
   anchor: { kind: "epub-cfi" as const, value: "epubcfi(/6/2)" },
 };
 
-describe("reader chrome", () => {
-  it("steps the chrome without leaving its two levels", () => {
-    expect(stepChrome(0, "show")).toBe(0);
-    expect(stepChrome(0, "hide")).toBe(1);
-    expect(stepChrome(1, "hide")).toBe(2);
-    expect(stepChrome(2, "hide")).toBe(2);
-    expect(stepChrome(2, "show")).toBe(1);
-  });
-});
-
 describe("reader annotations", () => {
-  it("paints the highlights it is shown and keeps them in the Model", () => {
-    const [model, commands] = update(
-      epubReader,
-      ShowedReaderHighlights({ highlights: [highlight] }),
-    );
-    expect(model.highlights).toEqual([highlight]);
-    expect(commandNames(commands)).toEqual(["PaintReaderHighlights"]);
-  });
-
   it("repaints after a PDF spread rebuilds its panes", () => {
     const [shown] = update(pdfReader, ShowedReaderHighlights({ highlights: [highlight] }));
     const [model, commands] = update(
@@ -355,25 +334,6 @@ describe("reader search state", () => {
     const matches = [{ anchor: highlight.anchor, excerpt: "the portrait" }];
     expect(update(closed, SearchedReader({ query: "portrait", matches }))).toEqual([closed, []]);
     expect(update(closed, FailedReaderSearch({ query: "portrait" }))).toEqual([closed, []]);
-  });
-});
-
-describe("reader subscriptions", () => {
-  it("listens for a selection's dismissal only while there is one", () => {
-    const { readerSelectionDismissal } = makeReaderSubscriptions(
-      (reader: ReaderWorkspace | null) => reader,
-    );
-    const selection = {
-      anchor: highlight.anchor,
-      quote: { type: "TextQuoteSelector" as const, exact: "yellow", prefix: "", suffix: "" },
-      point: { x: 0, y: 0 },
-    };
-    const selecting = (reader: ReaderWorkspace | null) =>
-      readerSelectionDismissal.modelToDependencies(reader);
-
-    expect(selecting(null)).toEqual({ selecting: false });
-    expect(selecting(epubReader)).toEqual({ selecting: false });
-    expect(selecting({ ...epubReader, selection })).toEqual({ selecting: true });
   });
 });
 

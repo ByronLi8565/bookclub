@@ -57,9 +57,13 @@ describe("the notes filter input", () => {
     const before = filterInput();
 
     clearButton()?.click();
+    before?.focus();
     await vi.waitFor(() => expect(clearButton()).toBeUndefined());
 
     expect(before?.isConnected, "the input the reader is typing into is not replaced").toBe(true);
     expect(filterInput()).toBe(before);
+    expect(document.activeElement, "moving the input in the page would drop its focus").toBe(
+      before,
+    );
   });
 });

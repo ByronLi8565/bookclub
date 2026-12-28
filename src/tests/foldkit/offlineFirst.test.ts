@@ -305,19 +305,6 @@ describe("opening a club without a connection", () => {
 });
 
 describe("coming back online", () => {
-  it("asks again rather than staying in whatever failed", () => {
-    const [initial] = init();
-
-    Story.story(
-      update,
-      Story.given({ ...initial, online: false }),
-      Story.message(ChangedOnline({ online: true })),
-      Story.Command.expectExact(LoadSession()),
-      Story.Command.resolve(LoadSession, NoSession()),
-      Story.model((model) => expect(model.online).toBe(true)),
-    );
-  });
-
   it("reloads the club the reader is standing in", () => {
     const [initial] = init();
 

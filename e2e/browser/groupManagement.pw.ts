@@ -1,10 +1,11 @@
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { strToU8, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import {
   authenticateContext,
   books,
+  createClub,
   joinGroup,
   openWorkspace,
   seedWorkspace,
@@ -12,6 +13,8 @@ import {
   uploadPart,
   test,
 } from "./browserSupport.ts";
+import { targetBaseUrl } from "../src/ports.ts";
+import { makeNotesSurface } from "../src/surfaces/notes.ts";
 
 function epubWithNavigationOnlyCover(): Buffer {
   const text = (value: string) => strToU8(value);
@@ -70,6 +73,18 @@ function epubWithNavigationOnlyCover(): Buffer {
 <body><h1>Chapter one</h1></body></html>`),
     }),
   );
+}
+
+/** The same book, whose package lists a chapter the archive does not hold. */
+function epubMissingAChapter(): Buffer {
+  const files = unzipSync(epubWithNavigationOnlyCover());
+  const listed = strFromU8(files["OEBPS/content.opf"]!)
+    .replace(
+      "<manifest>",
+      '<manifest><item id="lost" href="lost.xhtml" media-type="application/xhtml+xml"/>',
+    )
+    .replace('<itemref idref="chapter"/>', '<itemref idref="chapter"/><itemref idref="lost"/>');
+  return Buffer.from(zipSync({ ...files, "OEBPS/content.opf": strToU8(listed) }));
 }
 
 /** Picks a file in the "Add a book" dialog, as far as its inspection. */
@@ -387,6 +402,52 @@ test("Reader · an EPUB starts and advances in linear spine order", async ({ pag
     book.getByRole("heading", { name: "Chapter one" }),
     "page turns continue through linear spine items",
   ).toBeVisible();
+});
+
+test("Reader · jumping to a chapter the EPUB lacks leaves the reader in place and able to turn pages", async ({
+  page,
+}) => {
+  await authenticateContext(page.context());
+  const { group, ref } = await createClub(page.context(), "Lost Chapter Club");
+  const uploaded = await page
+    .context()
+    .request.put(`/groups/${ref}/book`, {
+      multipart: uploadPart(epubMissingAChapter(), "application/epub+zip", "lost.epub"),
+      headers: { "X-Source-Title": encodeURIComponent("Lost chapter") },
+    });
+  expect(uploaded.ok(), "the damaged EPUB uploads").toBe(true);
+  // SAFETY: the checked successful upload response contains its content hash.
+  const { hash: sourceId } = (await uploaded.json()) as { hash: string };
+  const session = (await page.context().cookies()).find(({ name }) => name === "bc_session");
+  const notes = await makeNotesSurface(targetBaseUrl("browser")).connect(group.groupId, {
+    user: { id: "", email: "", name: "" },
+    cookie: `bc_session=${session?.value}`,
+  });
+  await notes.addNote(sourceId, "about the lost chapter", [
+    {
+      id: "lost-passage",
+      sourceId,
+      anchor: { kind: "epub-cfi", value: "epubcfi(/6/8!/4/2/1:0)" },
+      quote: { type: "TextQuoteSelector", exact: "a lost passage", prefix: "", suffix: "" },
+      createdAt: new Date().toISOString(),
+    },
+  ]);
+  notes.close();
+
+  await openWorkspace(page, ref, books.epub.ready);
+  const book = page.frameLocator(books.epub.ready);
+  const start = book.getByRole("heading", { name: "Linear reading start" });
+  await expect(start).toBeVisible({ timeout: 30_000 });
+
+  const failure = page.waitForEvent("console", (message) =>
+    message.text().includes("Reader command failed"),
+  );
+  await page.getByTitle("Jump to highlight").click();
+  await failure;
+  await expect(start, "the reader stays where they were").toBeVisible();
+
+  await page.getByTitle("Next page").click();
+  await expect(book.getByRole("heading", { name: "Chapter one" })).toBeVisible();
 });
 
 test("Reader · a saved non-linear EPUB position falls forward to reading order", async ({
