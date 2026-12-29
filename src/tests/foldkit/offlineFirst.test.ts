@@ -87,6 +87,13 @@ describe("asking who is signed in", () => {
     expect(localStorage.getItem("bookclub.session.user")).not.toBeNull();
   });
 
+  it.each([429, 500, 503])("keeps the reader signed in through a %i", async (status) => {
+    localStorage.setItem("bookclub.session.user", JSON.stringify(reader));
+    answers(status, "no");
+    expect(await run(LoadSession())).toEqual(LoadedSession({ user: reader }));
+    expect(localStorage.getItem("bookclub.session.user")).not.toBeNull();
+  });
+
   it("is anonymous when the server never answers and nothing was cached", async () => {
     expect(await run(LoadSession())).toEqual(NoSession());
   });

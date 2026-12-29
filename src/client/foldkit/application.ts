@@ -511,7 +511,8 @@ export const LoadSession = Command.define("LoadSession", {
       }),
       Effect.catch((error) =>
         Effect.sync(() => {
-          if (apiFailure(error) !== "unreachable") {
+          // A server in trouble has not said who is signed in, any more than silence has.
+          if (apiFailure(error) === "signedout") {
             forgetSessionUser();
             return NoSession();
           }
