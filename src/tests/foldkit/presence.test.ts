@@ -19,15 +19,19 @@ import {
   DeletedGroupImage,
   DownloadBookCopy,
   FailedBookDownload,
+  FailedBookMetadata,
   FailedGroupImages,
   LoadGroupImages,
   LoadedGroupImages,
   OpenedPresence,
   PresenceModel,
   RequestedImageDelete,
+  SavedBookMetadata,
   SetMemberRole,
   StartedBookDeleteConfirm,
+  SubmittedBookAuthor,
   SubmittedBookDelete,
+  ToggledBookTools,
   ToggledRoleMenu,
   initialPresenceModel,
   presencePeopleView,
@@ -212,6 +216,22 @@ describe("Foldkit presence stories", () => {
       Story.Command.resolve(DeleteGroupBook, DeletedBook({ group })),
       Story.model((model) => expect(model.pendingBookDelete).toBeNull()),
     );
+  });
+
+  it.each([
+    ["a save", SavedBookMetadata({ sourceId: "source-1", group })],
+    ["a failed save", FailedBookMetadata({ sourceId: "source-1" })],
+  ])("keeps the next book's author open when %s for the last one arrives late", (_, late) => {
+    const editing = [
+      ToggledBookTools({ sourceId: "source-1", author: null }),
+      SubmittedBookAuthor(),
+      ToggledBookTools({ sourceId: "source-2", author: "Bram Stoker" }),
+      SubmittedBookAuthor(),
+    ].reduce<PresenceModel>((model, message) => updatePresence(model, message)[0], opened());
+
+    expect(updatePresence(editing, late)[0]).toEqual(editing);
+    const [saved] = updatePresence(editing, SavedBookMetadata({ sourceId: "source-2", group }));
+    expect(saved).toMatchObject({ savingAuthor: false, editingMetadataSourceId: null });
   });
 
   it("confirms a role change before it writes one", () => {

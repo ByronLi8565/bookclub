@@ -104,8 +104,11 @@ export const ToggledBookTools = m("ToggledBookTools", {
 });
 export const ChangedBookAuthor = m("ChangedBookAuthor", { author: Schema.String });
 export const SubmittedBookAuthor = m("SubmittedBookAuthor");
-export const SavedBookMetadata = m("SavedBookMetadata", { group: GroupSummary });
-export const FailedBookMetadata = m("FailedBookMetadata");
+export const SavedBookMetadata = m("SavedBookMetadata", {
+  sourceId: Schema.String,
+  group: GroupSummary,
+});
+export const FailedBookMetadata = m("FailedBookMetadata", { sourceId: Schema.String });
 export const RequestedBookDownload = m("RequestedBookDownload", { sourceId: Schema.String });
 export const CompletedBookDownload = m("CompletedBookDownload");
 export const FailedBookDownload = m("FailedBookDownload");
@@ -242,8 +245,8 @@ export const UpdateBookMetadata = Command.define("UpdateBookMetadata", {
       Effect.flatMap((client) =>
         client.groups.updateBookMetadata({ params: { groupRef, sourceId }, payload: { author } }),
       ),
-      Effect.map(({ group }) => SavedBookMetadata({ group })),
-      Effect.orElseSucceed(() => FailedBookMetadata()),
+      Effect.map(({ group }) => SavedBookMetadata({ sourceId, group })),
+      Effect.orElseSucceed(() => FailedBookMetadata({ sourceId })),
     ),
 });
 
@@ -352,10 +355,15 @@ export const updatePresence = (
               }),
             ],
           ];
+    // The editor may have moved to another book while the last one was saving.
     case "SavedBookMetadata":
-      return [{ ...model, savingAuthor: false, editingMetadataSourceId: null }, []];
+      return message.sourceId === model.editingMetadataSourceId
+        ? [{ ...model, savingAuthor: false, editingMetadataSourceId: null }, []]
+        : [model, []];
     case "FailedBookMetadata":
-      return [{ ...model, savingAuthor: false }, []];
+      return message.sourceId === model.editingMetadataSourceId
+        ? [{ ...model, savingAuthor: false }, []]
+        : [model, []];
     case "RequestedBookDownload":
       return [
         { ...model, downloadingBook: true },
