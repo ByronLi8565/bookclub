@@ -1301,6 +1301,9 @@ const routeShowsClub = (model: Model, publicId: string | null): boolean =>
   model.route._tag === "Club" &&
   publicIdFromGroupUrl(model.route.groupRef) === publicId;
 
+/** Everything the shell holds about the open club, held about none. */
+const outsideClubs = { currentGroup: null, membership: null, members: [], reader: null } as const;
+
 /**
  * Arriving at a route, however the reader got there: a link click, a redirect
  * after creating a club, or the first paint of a URL typed into the bar.
@@ -1308,7 +1311,6 @@ const routeShowsClub = (model: Model, publicId: string | null): boolean =>
  * it was made on, so no route carries one forward.
  */
 const navigateTo = (model: Model, route: AppRoute): Next => {
-  const noClub = { currentGroup: null, reader: null };
   const arrived = {
     ...model,
     route,
@@ -1317,7 +1319,7 @@ const navigateTo = (model: Model, route: AppRoute): Next => {
     pendingJump: null,
     clubError: null,
   };
-  if (route._tag === "Home") return [{ ...arrived, ...noClub }, []];
+  if (route._tag === "Home") return [{ ...arrived, ...outsideClubs }, []];
   const { groupRef, invite = null, book = null } = route;
   const alreadyShowing =
     model.currentGroup !== null && groupUrlName(model.currentGroup) === groupRef;
@@ -1328,7 +1330,7 @@ const navigateTo = (model: Model, route: AppRoute): Next => {
       // whether this reader still needs it.
       pendingInvite: invite,
       pendingLinkedBook: book,
-      ...(alreadyShowing ? undefined : { ...noClub, membership: null, members: [] }),
+      ...(alreadyShowing ? undefined : outsideClubs),
     },
     [LoadGroup({ groupRef })],
   ];
@@ -2071,6 +2073,7 @@ const updateSlices = (model: Model, message: Message): Next => {
           creatingClub: false,
           newGroupPending: false,
           newGroupError: null,
+          ...outsideClubs,
           currentGroup: message.group,
         },
         [PushUrl({ href: clubHref(message.group) })],
