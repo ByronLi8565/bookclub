@@ -751,7 +751,7 @@ const bookmarkControls = <Message>(
   const saved = liveBookmarks(reader);
   const used = new Set(saved.map((bookmark) => bookmark.color));
   const ready = reader.bookmarksStatus === "ready";
-  const canAdd = reader.position !== null && saved.length < BOOKMARK_COLORS.length;
+  const canAdd = saved.length < BOOKMARK_COLORS.length;
   const place = current === null ? "Bookmark this location" : "Edit this bookmark";
   const label = ready ? place : "Loading bookmarks";
   const title =

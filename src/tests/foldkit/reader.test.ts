@@ -26,8 +26,8 @@ import {
   browserReaderEnvironment,
   makeReaderSlice,
   openReader,
+  ReaderWorkspace,
   type ReaderMessage,
-  type ReaderWorkspace,
 } from "../../client/foldkit/reader.ts";
 import { PdfSpreadRendered } from "../../client/foldkit/mounts/pdf.ts";
 import {
@@ -37,6 +37,7 @@ import {
   type EpubPlace,
 } from "../../client/foldkit/mounts/epub.ts";
 import { epubPageCount } from "../../client/logic/reader/epubPagination.ts";
+import { renderFoldkit } from "../parity/render.ts";
 
 /** The slice owns live library handles, so a test builds its own with a byte
  *  loader that is never reached: nothing here mounts a document. */
@@ -343,6 +344,31 @@ describe("reader bookmarks", () => {
       const [, [save]] = slice.update(reading, edit);
       expect(save?.args).toMatchObject({ oldColor: "red", position: anchored.position });
     }
+  });
+
+  it("does not call every color taken while the book has no place yet", async () => {
+    const root = await renderFoldkit<ReaderWorkspace, ReaderMessage>({
+      Model: ReaderWorkspace,
+      model: { ...epubReader, positionStatus: "loading", bookmarksStatus: "ready" },
+      view: (reader, h) =>
+        slice.view<ReaderMessage>(
+          reader,
+          {
+            books: [],
+            title: null,
+            onSelectBook: () => ClosedReaderMenus(),
+            onRenameBook: null,
+            onAddBook: null,
+            onCommand: () => ClosedReaderMenus(),
+            readerOnlyControl: null,
+            colors: { background: "#fff", text: "#000", link: "#00e" },
+          },
+          h,
+        ),
+    });
+    const button = root.querySelector<HTMLButtonElement>(".reader-bookmark-button");
+    expect(button?.disabled).toBe(true);
+    expect(button?.title).toBe("Bookmark this location");
   });
 
   it("jumps to a bookmark by color", () => {
