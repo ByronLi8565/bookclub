@@ -3,17 +3,24 @@ import { afterEach, expect, it, vi } from "vitest";
 
 class Database extends EventTarget {
   readonly close = vi.fn();
+  outcome: "complete" | "abort" = "complete";
 
+  /** Settles the request, then the transaction, as the browser does. */
   transaction() {
-    return {
-      objectStore: () => ({
-        get: () => {
-          const request = Object.assign(new EventTarget(), { result: "book" });
-          queueMicrotask(() => request.dispatchEvent(new Event("success")));
-          return request;
-        },
-      }),
+    const outcome = this.outcome;
+    const answer = () => {
+      const request = Object.assign(new EventTarget(), { result: "book", error: null });
+      queueMicrotask(() => {
+        request.dispatchEvent(new Event("success"));
+        queueMicrotask(() => transaction.dispatchEvent(new Event(outcome)));
+      });
+      return request;
     };
+    const transaction = Object.assign(new EventTarget(), {
+      error: outcome === "abort" ? new DOMException("full", "QuotaExceededError") : null,
+      objectStore: () => ({ get: answer, put: answer }),
+    });
+    return transaction;
   }
 }
 
@@ -67,4 +74,15 @@ it("closes and forgets the cached database when another tab upgrades it", async 
   next.dispatchEvent(new Event("success"));
   await expect(retry).resolves.toBe("book");
   expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("reports a write the browser accepted and then could not commit", async () => {
+  const opened = openRequest();
+  opened.result.outcome = "abort";
+  vi.stubGlobal("indexedDB", { open: () => opened });
+  const { BOOKS_STORE, idbPut } = await import("../client/logic/db.ts");
+
+  const saving = Effect.runPromise(Effect.flip(idbPut(BOOKS_STORE, "source", "book")));
+  opened.dispatchEvent(new Event("success"));
+  expect((await saving).cause).toMatchObject({ name: "QuotaExceededError" });
 });

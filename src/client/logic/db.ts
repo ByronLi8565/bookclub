@@ -74,8 +74,10 @@ const request = Effect.fn("IndexedDb.request")(function* <T>(
       return await new Promise<T>((resolve, reject) => {
         const tx = db.transaction(store, mode);
         const dbRequest = run(tx.objectStore(store));
-        dbRequest.addEventListener("success", () => resolve(dbRequest.result));
-        dbRequest.addEventListener("error", () => reject(dbRequest.error));
+        // A write that succeeded can still be undone, when the disk is full say, until
+        // its transaction completes. A request that failed aborts it.
+        tx.addEventListener("complete", () => resolve(dbRequest.result));
+        tx.addEventListener("abort", () => reject(tx.error ?? dbRequest.error));
       });
     },
     catch: (cause) => new PersistError({ operation: `IndexedDb.${mode}.${store}`, cause }),
