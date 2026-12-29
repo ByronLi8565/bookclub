@@ -277,6 +277,8 @@ interface Session extends SessionOpening {
   renderSeq: number;
   fitSeq: number;
   page: number;
+  /** The pages on screen, left first; empty while a render replaces them. */
+  drawn: readonly number[];
   spread: boolean;
   searchMatch: SearchMatch | null;
   fitToPage: boolean;
@@ -345,6 +347,23 @@ function sharedExtent(pages: readonly (Bounds | null)[]): Pick<Bounds, "minY" | 
     minY: Math.min(...measured.map(({ minY }) => minY)),
     maxY: Math.max(...measured.map(({ maxY }) => maxY)),
   };
+}
+
+const clientRectOf = ({ minX, maxX, minY, maxY }: Bounds, page: DOMRect): DOMRect =>
+  new DOMRect(
+    page.left + minX * page.width,
+    page.top + minY * page.height,
+    (maxX - minX) * page.width,
+    (maxY - minY) * page.height,
+  );
+
+/** How far to scroll one axis so a target is in view, and no further: nothing
+ *  when it already fits inside the view or covers it. */
+function scrollShift(start: number, end: number, viewStart: number, viewEnd: number): number {
+  const before = start - viewStart;
+  const after = end - viewEnd;
+  if (Math.sign(before) !== Math.sign(after)) return 0;
+  return Math.abs(before) < Math.abs(after) ? before : after;
 }
 
 const maxScrollOf = (scroller: HTMLElement): number =>
@@ -578,6 +597,7 @@ function openSession(
     renderSeq: 0,
     fitSeq: 0,
     page: Math.max(1, Math.round(initialPage)),
+    drawn: [],
     spread: false,
     searchMatch: null,
     fitToPage: true,
@@ -777,18 +797,12 @@ function publishSelection(session: Session): void {
   if (bounds === null) return;
   pane.selection.replaceChildren();
   paintRects(pane.selection, rects, "bc-selection");
-  const box = new DOMRect(
-    inner.left + bounds.minX * inner.width,
-    inner.top + bounds.minY * inner.height,
-    (bounds.maxX - bounds.minX) * inner.width,
-    (bounds.maxY - bounds.minY) * inner.height,
-  );
   session.emit(
     PdfSelectionChanged({
       sourceId: session.sourceId,
       anchor: pdfAnchor(pane.page, rects),
       quote: quoteForRange(range, "pdf-text"),
-      point: popupPoint(box),
+      point: popupPoint(clientRectOf(bounds, inner)),
     }),
   );
 }
@@ -994,6 +1008,7 @@ async function renderSpread(session: Session): Promise<void> {
   const seq = ++session.renderSeq;
   const zoom = session.zoom;
   const stale = () => seq !== session.renderSeq || session.released || zoom !== session.zoom;
+  session.drawn = [];
 
   const spread = spreadFits(session.layout, doc.numPages, session.scroller.clientWidth);
   session.spread = spread;
@@ -1087,6 +1102,7 @@ async function renderSpread(session: Session): Promise<void> {
   }
 
   const lastPage = pages.at(-1) ?? left;
+  session.drawn = pages;
   session.scroller.dataset.renderedZoom = String(zoom);
   session.emit(
     PdfSpreadRendered({
@@ -1176,6 +1192,32 @@ async function fitSession(session: Session): Promise<void> {
   await renderSpread(session);
   session.scroller.scrollTop = scrollBounds(session).floor;
   publishPosition(session);
+}
+
+/** Whether a page is on screen now, with no page turn or zoom about to move it. */
+const isShown = (session: Session, page: number): boolean =>
+  session.drawn[0] === session.page && session.drawn.includes(page) && session.zoomAnchor === null;
+
+/** Scrolls an anchor on the shown spread into view. A page without rects shares
+ *  its row with its neighbour, so only sideways scrolling can hide it. */
+function revealAnchor(session: Session, page: number, rects: readonly PdfRect[]): void {
+  const pane = session.panes.find((candidate) => candidate.page === page);
+  if (!pane || !isShown(session, page)) return;
+  const { scroller } = session;
+  const view = scroller.getBoundingClientRect();
+  const bounds = boundsOf(rects);
+  const target =
+    bounds === null
+      ? pane.el.getBoundingClientRect()
+      : clientRectOf(bounds, pane.inner.getBoundingClientRect());
+  scroller.scrollLeft += scrollShift(target.left, target.right, view.left, view.right);
+  if (bounds !== null)
+    scroller.scrollTop += scrollShift(
+      target.top + PDF_RECT_Y_NUDGE_PX,
+      target.bottom + PDF_RECT_Y_NUDGE_PX,
+      view.top,
+      view.bottom,
+    );
 }
 
 const redraw = (session: Session): Promise<void> =>
@@ -1284,9 +1326,11 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
         return showPage(session, session.page + step);
       }),
     goTo: (anchor: HighlightAnchor) =>
-      onLiveSession((session) => {
+      onLiveSession(async (session) => {
         if (anchor.kind !== "pdf-text") return;
-        return showPage(session, anchor.page);
+        const { page, rects } = anchor;
+        if (!isShown(session, page)) await showPage(session, page);
+        revealAnchor(session, page, rects);
       }),
     syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>
       onLiveSession((session) => {

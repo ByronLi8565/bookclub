@@ -483,6 +483,64 @@ describe("PDF Foldkit Mount", () => {
     handle.dispose();
   }, 10_000);
 
+  describe("a jump to the right-hand page already on screen", () => {
+    // Two 600px-wide pages, 2000px tall, in a 600x800 view.
+    const openZoomedSpread = async () => {
+      sizePane(1200, 800);
+      const run = runReader(testEnvironment(), "source-a", { layout: "auto", page: 200 });
+      await waitForSpreads(run.received, 1);
+      await Effect.runPromise(run.adapter.setZoom(300));
+      await waitForSpreads(run.received, 2);
+      const scroller = document.querySelector<HTMLElement>(".pdf-scroller")!;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        function rect(this: Element) {
+          if (this === scroller) return new DOMRect(0, 0, 600, 800);
+          const index = [...document.querySelectorAll(".pdf-pane")].findIndex((pane) =>
+            pane.contains(this),
+          );
+          return new DOMRect(index * 600 - scroller.scrollLeft, -scroller.scrollTop, 600, 2000);
+        },
+      );
+      return { ...run, scroller };
+    };
+
+    it("leaves a page in view where the reader scrolled it", async () => {
+      const { adapter, handle, received, scroller } = await openZoomedSpread();
+      scroller.scrollLeft = 600;
+      scroller.scrollTop = 500;
+      await Effect.runPromise(adapter.goTo(pdfAnchor(201, [])));
+
+      expect(spreadsOf(received), "nothing changed, so nothing is drawn again").toHaveLength(2);
+      expect([scroller.scrollLeft, scroller.scrollTop]).toEqual([600, 500]);
+      handle.dispose();
+    }, 10_000);
+
+    it("brings a page scrolled off to the side into view", async () => {
+      const { adapter, handle, received, scroller } = await openZoomedSpread();
+      scroller.scrollTop = 500;
+      await Effect.runPromise(adapter.goTo(pdfAnchor(201, [])));
+
+      expect(spreadsOf(received)).toHaveLength(2);
+      expect([scroller.scrollLeft, scroller.scrollTop]).toEqual([600, 500]);
+      handle.dispose();
+    }, 10_000);
+
+    it("scrolls only as far as the highlighted passage", async () => {
+      const { adapter, handle, scroller } = await openZoomedSpread();
+      const passage = pdfAnchor(201, [{ x: 0.1, y: 0.8, width: 0.5, height: 0.01 }]);
+      await Effect.runPromise(adapter.goTo(passage));
+
+      const { scrollLeft, scrollTop } = scroller;
+      expect(scrollTop, "the passage ends inside the 800px view").toBeGreaterThanOrEqual(820);
+      expect(scrollTop, "and starts inside it").toBeLessThanOrEqual(1600);
+      expect(scrollLeft + 600).toBeGreaterThanOrEqual(600 + 0.6 * 600);
+
+      await Effect.runPromise(adapter.goTo(passage));
+      expect([scroller.scrollLeft, scroller.scrollTop]).toEqual([scrollLeft, scrollTop]);
+      handle.dispose();
+    }, 10_000);
+  });
+
   it("prefetches the page before the last one", async () => {
     stubCanvasContext();
     const { rasterized, rasterize } = recordingRasterizer();

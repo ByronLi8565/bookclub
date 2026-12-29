@@ -2,11 +2,14 @@ import { expect, type FrameLocator, type Locator, type Page } from "@playwright/
 import {
   type Book,
   books,
+  connectNotes,
   currentPage,
   epubFrame,
   eventually,
   openClub,
+  openWorkspace,
   paintedHighlights,
+  seedWorkspace,
   selectEpubText,
   selectPdfText,
   turnForward,
@@ -647,6 +650,56 @@ test("Reader · PDF zoom takes small steps beyond the old limits and keeps the r
   expect(after.x, "horizontal panning stays on the same part of the page").toBeCloseTo(before.x, 3);
   expect(after.y, "vertical scrolling stays on the same passage").toBeCloseTo(before.y, 3);
   expect(await currentPage(page), "zooming does not turn the page").toBe(firstPage);
+});
+
+test("Reader · jumping to a highlight on the right-hand page scrolls to it, and only when it is out of view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2600, height: 900 });
+  const { group, sourceId, ref } = await seedWorkspace(page.context());
+  const rightHandPage = 5;
+  const notes = await connectNotes(page.context(), group.groupId);
+  await notes.addNote(sourceId, "on the facing page", [
+    {
+      id: "facing-passage",
+      sourceId,
+      anchor: {
+        kind: "pdf-text",
+        page: rightHandPage,
+        rects: [{ x: 0.3, y: 0.75, width: 0.2, height: 0.02 }],
+      },
+      quote: { type: "TextQuoteSelector", exact: "a facing passage", prefix: "", suffix: "" },
+      createdAt: new Date().toISOString(),
+    },
+  ]);
+  notes.close();
+  await openWorkspace(page, ref);
+
+  const jump = page.getByTitle("Jump to highlight");
+  const highlight = page.locator(".bc-highlight");
+  await jump.click();
+  await expect.poll(() => currentPage(page)).toBe(rightHandPage);
+  await page.keyboard.press("d");
+  await eventually(page.locator(".pdf-pane"), "both pages are on screen").toHaveCount(2);
+  await expect.poll(() => currentPage(page)).toBe(rightHandPage - 1);
+
+  for (let step = 0; step < 12; step++) await stepPdfZoom(page, "in");
+  const scroller = page.locator(".pdf-scroller");
+  const place = () => scroller.evaluate(({ scrollLeft, scrollTop }) => [scrollLeft, scrollTop]);
+  await scroller.evaluate((element) => element.scrollTo(0, 0));
+  await expect(highlight).not.toBeInViewport();
+
+  await jump.click();
+  await expect(highlight, "the passage is brought into view").toBeInViewport({ ratio: 0.95 });
+  expect(await currentPage(page)).toBe(rightHandPage - 1);
+
+  await scroller.evaluate((element) => element.scrollBy(10, 20));
+  const reading = await place();
+  await jump.click();
+  await page.waitForTimeout(500);
+  expect(await place(), "a passage already in view leaves the reader where they were").toEqual(
+    reading,
+  );
 });
 
 test("Reader · reopening a PDF shows the last rendered page while the book downloads", async ({
