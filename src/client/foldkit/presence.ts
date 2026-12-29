@@ -55,7 +55,8 @@ export const PresenceModel = Schema.Struct({
   editingMetadataSourceId: Schema.NullOr(Schema.String),
   authorDraft: Schema.String,
   savingAuthor: Schema.Boolean,
-  downloadingBook: Schema.Boolean,
+  /** Every book whose copy is on its way: the tools can move on to another meanwhile. */
+  downloadingSourceIds: Schema.Array(Schema.String),
   images: Schema.NullOr(Schema.Array(GroupImage)),
   imageError: Schema.NullOr(Schema.String),
   visibleImages: Schema.Array(Schema.String),
@@ -76,7 +77,7 @@ export const initialPresenceModel = (): PresenceModel => ({
   editingMetadataSourceId: null,
   authorDraft: "",
   savingAuthor: false,
-  downloadingBook: false,
+  downloadingSourceIds: [],
   images: null,
   imageError: null,
   visibleImages: [],
@@ -114,8 +115,14 @@ export const FailedBookMetadata = m("FailedBookMetadata", {
   sourceId: Schema.String,
 });
 export const RequestedBookDownload = m("RequestedBookDownload", { sourceId: Schema.String });
-export const CompletedBookDownload = m("CompletedBookDownload");
-export const FailedBookDownload = m("FailedBookDownload");
+export const CompletedBookDownload = m("CompletedBookDownload", {
+  groupRef: Schema.String,
+  sourceId: Schema.String,
+});
+export const FailedBookDownload = m("FailedBookDownload", {
+  groupRef: Schema.String,
+  sourceId: Schema.String,
+});
 
 export const StartedBookDeleteConfirm = m("StartedBookDeleteConfirm", { sourceId: Schema.String });
 export const CancelledBookDeleteConfirm = m("CancelledBookDeleteConfirm");
@@ -275,9 +282,9 @@ export const DownloadBookCopy = Command.define("DownloadBookCopy", {
     fetchBookFile(groupRef, sourceId).pipe(
       Effect.map((file) => {
         if (!isNative) downloadFile(file);
-        return CompletedBookDownload();
+        return CompletedBookDownload({ groupRef, sourceId });
       }),
-      Effect.orElseSucceed(() => FailedBookDownload()),
+      Effect.orElseSucceed(() => FailedBookDownload({ groupRef, sourceId })),
     ),
 });
 
@@ -352,7 +359,6 @@ export const updatePresence = (
               editingMetadataSourceId: message.sourceId,
               authorDraft: message.author ?? "",
               savingAuthor: false,
-              downloadingBook: false,
             },
         [],
       ];
@@ -382,12 +388,18 @@ export const updatePresence = (
         : [model, []];
     case "RequestedBookDownload":
       return [
-        { ...model, downloadingBook: true },
+        { ...model, downloadingSourceIds: [...model.downloadingSourceIds, message.sourceId] },
         [DownloadBookCopy({ groupRef: model.groupRef, sourceId: message.sourceId })],
       ];
     case "CompletedBookDownload":
     case "FailedBookDownload":
-      return [{ ...model, downloadingBook: false }, []];
+      return [
+        {
+          ...model,
+          downloadingSourceIds: model.downloadingSourceIds.filter((id) => id !== message.sourceId),
+        },
+        [],
+      ];
     case "StartedBookDeleteConfirm":
       return [{ ...model, confirmingDeleteSourceId: message.sourceId }, []];
     case "CancelledBookDeleteConfirm":
@@ -635,8 +647,9 @@ const bookMetadataView = <Message>(
   sourceId: string,
   canEdit: boolean,
   h: HtmlBuilder<Message | PresenceMessage>,
-): Html =>
-  h.div(
+): Html => {
+  const downloading = model.downloadingSourceIds.includes(sourceId);
+  return h.div(
     [h.Class("group-book-metadata")],
     [
       ...(canEdit
@@ -659,19 +672,14 @@ const bookMetadataView = <Message>(
         h,
         {
           className: "settings-action group-book-download",
-          disabled: model.downloadingBook,
+          disabled: downloading,
           onClick: RequestedBookDownload({ sourceId }),
         },
-        [
-          model.downloadingBook
-            ? "downloading…"
-            : isNative
-              ? "Save offline"
-              : "Download local copy",
-        ],
+        [downloading ? "downloading…" : isNative ? "Save offline" : "Download local copy"],
       ),
     ],
   );
+};
 
 const bookRowView = <Message>(
   model: PresenceModel,

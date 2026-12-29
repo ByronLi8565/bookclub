@@ -10,6 +10,7 @@ import {
   ChangedMemberRole,
   ChangedPresencePage,
   ChoseMemberRole,
+  CompletedBookDownload,
   ConfirmedBookDeleteConfirm,
   ConfirmedImageDelete,
   ConfirmedRoleChange,
@@ -28,6 +29,7 @@ import {
   LoadedGroupImages,
   OpenedPresence,
   PresenceModel,
+  RequestedBookDownload,
   RequestedImageDelete,
   SavedBookMetadata,
   SetMemberRole,
@@ -58,8 +60,8 @@ const group: GroupSummary = {
   publicId: "abc123",
   displayName: "Parity Club",
   ownerId: "reader-1",
-  sources: ["source-1"],
-  bookTitles: { "source-1": "The Picture of Dorian Gray" },
+  sources: ["source-1", "source-2"],
+  bookTitles: { "source-1": "The Picture of Dorian Gray", "source-2": "Dracula" },
   sourceMeta: {
     "source-1": {
       kind: "epub",
@@ -156,6 +158,8 @@ describe("Foldkit presence stories", () => {
     FailedBookDelete({ groupRef: elsewhere }),
     DeletedGroupImage({ groupRef: elsewhere, imageId: "image-1" }),
     FailedGroupImageDelete({ groupRef: elsewhere }),
+    CompletedBookDownload({ groupRef: elsewhere, sourceId: "source-1" }),
+    FailedBookDownload({ groupRef: elsewhere, sourceId: "source-1" }),
   ])("ignores $_tag from a club the reader has left", (late) => {
     const working: PresenceModel = {
       ...opened(),
@@ -199,7 +203,9 @@ describe("Foldkit presence stories", () => {
   ])("answers a book download with a failure, not a crash, when %s", async (_, answer) => {
     respond = answer;
     const download = DownloadBookCopy({ groupRef: GROUP_REF, sourceId: "source-1" });
-    expect(await Effect.runPromise(download.effect)).toEqual(FailedBookDownload());
+    expect(await Effect.runPromise(download.effect)).toEqual(
+      FailedBookDownload({ groupRef: GROUP_REF, sourceId: "source-1" }),
+    );
   });
 
   it("asks before it deletes an upload, then drops that upload", () => {
@@ -260,6 +266,31 @@ describe("Foldkit presence stories", () => {
     );
     expect(saved).toMatchObject({ savingAuthor: false, editingMetadataSourceId: null });
   });
+
+  it.each([CompletedBookDownload, FailedBookDownload])(
+    "shows each book's own download until that one answers",
+    async (Answered) => {
+      const step = (from: PresenceModel, ...messages: PresenceMessage[]) =>
+        messages.reduce<PresenceModel>((model, message) => updatePresence(model, message)[0], from);
+      const openTools = (sourceId: string) => ToggledBookTools({ sourceId, author: null });
+      const downloadLabel = async (model: PresenceModel) =>
+        (await render(model)).querySelector(".group-book-download")?.textContent;
+
+      const both = step(
+        { ...opened(), page: "books" },
+        openTools("source-1"),
+        RequestedBookDownload({ sourceId: "source-1" }),
+        openTools("source-2"),
+        RequestedBookDownload({ sourceId: "source-2" }),
+      );
+      const firstDone = step(both, Answered({ groupRef: GROUP_REF, sourceId: "source-1" }));
+      expect(await downloadLabel(firstDone)).toBe("downloading…");
+      expect(await downloadLabel(step(firstDone, openTools("source-1")))).toBe(
+        "Download local copy",
+      );
+      expect(await downloadLabel(step(both, openTools("source-1")))).toBe("downloading…");
+    },
+  );
 
   it("confirms a role change before it writes one", () => {
     Story.story(

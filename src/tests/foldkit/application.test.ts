@@ -543,7 +543,11 @@ describe("a club change that did not go through", () => {
       "Save failed",
     ],
     ["a book delete", FailedBookDelete({ groupRef: "club-alpha" }), "Delete failed"],
-    ["a book download", FailedBookDownload(), "Download failed"],
+    [
+      "a book download",
+      FailedBookDownload({ groupRef: "club-alpha", sourceId: "source-1" }),
+      "Download failed",
+    ],
   ])("tells the reader about %s", (_, failure, title) => {
     const [told, commands] = update(inClub(), failure);
     expect(told.toasts).toMatchObject([{ type: "error", title }]);
