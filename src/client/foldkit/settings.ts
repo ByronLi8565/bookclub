@@ -463,12 +463,11 @@ export const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
 export const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
   args: { groupId: Schema.String, file: FoldkitFile.File },
   messages: [PreviewedBackup, FailedSettingsAction],
-  execute: ({ groupId, file }) =>
-    Effect.promise(() => previewGroupBackup(file)).pipe(
+  execute: ({ groupId, file }) => {
+    const invalid = failed("Invalid backup", "This file isn't a supported Bookclub backup.");
+    return Effect.tryPromise(() => previewGroupBackup(file)).pipe(
       Effect.map((result) => {
-        if (!result.ok) {
-          return failed("Invalid backup", "This file isn't a supported Bookclub backup.")();
-        }
+        if (!result.ok) return invalid();
         const { manifest } = result.value;
         if (manifest.club.id !== groupId) {
           return failed("Different club", "This backup belongs to a different club.")();
@@ -482,7 +481,10 @@ export const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
           createdAt: manifest.createdAt,
         });
       }),
-    ),
+      // A file moved or changed since it was picked cannot be read at all.
+      Effect.orElseSucceed(invalid),
+    );
+  },
 });
 
 export const RestoreGroupBackup = Command.define("RestoreGroupBackup", {

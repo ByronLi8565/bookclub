@@ -288,6 +288,16 @@ describe("Foldkit settings stories", () => {
     );
   });
 
+  it("answers a backup file the browser cannot read with a notice", async () => {
+    const file = new File(["zip"], "notes.bookclub");
+    file.arrayBuffer = () => Promise.reject(new DOMException("gone", "NotReadableError"));
+
+    const model = await settle(initialSettingsModel(), SelectedBackupFile({ groupId, file }));
+
+    expect(model.notice).toMatchObject({ title: "Invalid backup", tone: "error" });
+    expect(model.restorePreview).toBeNull();
+  });
+
   it("drops a server copy that was asked for before the reader's own change", () => {
     const stale = {
       ...DEFAULT_USER_PREFS,
