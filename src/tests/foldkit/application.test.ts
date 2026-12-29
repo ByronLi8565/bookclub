@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { Effect, Option } from "effect";
-import { Story, Url } from "foldkit";
+import { Story } from "foldkit";
 import { describe, expect, it, vi } from "vitest";
 import {
   DismissedToast,
@@ -67,7 +66,6 @@ import {
   SetAccountPassword,
   SettingsOverlay,
   UploadOverlay,
-  init,
   initFromUrl,
   update,
   type Model as AppModel,
@@ -110,32 +108,22 @@ import {
 } from "../../client/foldkit/settings.ts";
 import { ToggledBookMenu } from "../../client/foldkit/reader.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
+import {
+  answers,
+  clubWith,
+  commandNames,
+  initial,
+  reader,
+  respondWith,
+  run,
+  unreachable,
+  urlOf,
+} from "../fixtures/application.ts";
 
-/** The generated client resolves `fetch` once and holds it, so one stub that
- *  delegates to a swappable answer is what lets each test choose one. */
-let respond: () => Promise<Response> = () => Promise.reject(new TypeError("Failed to fetch"));
-vi.stubGlobal("fetch", () => respond());
-
-const reader = { id: "reader-1", email: "reader@example.com", name: "Reader" };
-
-const club: GroupSummary = {
-  groupId: "group-1",
-  slug: "club",
-  publicId: "alpha",
-  displayName: "Club",
-  ownerId: reader.id,
-  sources: ["source-1", "source-2"],
-  bookTitles: {},
-  sourceMeta: {
-    "source-1": { kind: "pdf", contentType: "application/pdf", size: 1, addedBy: reader.id },
-    "source-2": { kind: "pdf", contentType: "application/pdf", size: 1, addedBy: reader.id },
-  },
-  memberCount: 1,
-};
+const club = clubWith({ "source-1": "pdf", "source-2": "pdf" });
 
 /** A signed-in member standing in a loaded club with no book open yet. */
 const inClub = (): AppModel => {
-  const [initial] = init();
   const [signedIn] = update(initial, LoadedSession({ user: reader }));
   const [routed] = update(signedIn, Navigated({ route: Club({ groupRef: "club-alpha" }) }));
   return update(
@@ -151,27 +139,22 @@ const inClub = (): AppModel => {
 
 describe("Foldkit Bookclub boundary", () => {
   it("opens public settings without requesting private account security", () => {
-    const [initial] = init();
     const [anonymous, anonymousCommands] = update(
       initial,
       OpenedOverlay({ overlay: SettingsOverlay() }),
     );
     expect(anonymous.overlay).toEqual(SettingsOverlay());
-    expect(anonymousCommands.map((command) => command.name)).not.toContain(
-      LoadAccountSecurity.name,
-    );
+    expect(commandNames(anonymousCommands)).not.toContain(LoadAccountSecurity.name);
   });
 
   it("does not expose empty account security state while its request is pending", () => {
-    const [initial] = init();
-    const user = { id: "reader-1", email: "reader@example.com", name: "Reader" };
-    const [signedIn] = update(initial, LoadedSession({ user }));
+    const [signedIn] = update(initial, LoadedSession({ user: reader }));
     const [opened, commands] = update(signedIn, OpenedOverlay({ overlay: SettingsOverlay() }));
 
     expect(opened.accountSecurityStatus).toBe("loading");
     expect(commands.map(({ name, args }) => ({ name, args }))).toContainEqual({
       name: LoadAccountSecurity.name,
-      args: { userId: user.id },
+      args: { userId: reader.id },
     });
 
     const [ignored, ignoredCommands] = update(
@@ -183,24 +166,22 @@ describe("Foldkit Bookclub boundary", () => {
 
     const [ready] = update(
       opened,
-      LoadedAccountSecurity({ userId: user.id, passkeys: [], hasPassword: false }),
+      LoadedAccountSecurity({ userId: reader.id, passkeys: [], hasPassword: false }),
     );
     const [saving, saveCommands] = update(ready, RequestedSetPassword({ password: "long-enough" }));
     expect(saving.accountBusy).toBe(true);
-    expect(saveCommands.map((command) => command.name)).toEqual([SetAccountPassword.name]);
+    expect(commandNames(saveCommands)).toEqual([SetAccountPassword.name]);
 
     const [refreshing, refreshCommands] = update(
       saving,
       CompletedAccountAction({ title: "Password saved", message: "Saved." }),
     );
     expect(refreshing.accountSecurityStatus).toBe("loading");
-    expect(refreshCommands.map((command) => command.name)).toContain(LoadAccountSecurity.name);
+    expect(commandNames(refreshCommands)).toContain(LoadAccountSecurity.name);
   });
 
   it("ignores account security answers for an earlier reader", () => {
-    const [initial] = init();
-    const user = { id: "reader-1", email: "reader@example.com", name: "Reader" };
-    const [signedIn] = update(initial, LoadedSession({ user }));
+    const [signedIn] = update(initial, LoadedSession({ user: reader }));
 
     const [lateSuccess] = update(
       signedIn,
@@ -213,8 +194,6 @@ describe("Foldkit Bookclub boundary", () => {
   });
 
   it("signs out through a Command and lands on the clubs card by URL", () => {
-    const [initial] = init();
-
     Story.story(
       update,
       Story.given({ ...initial, route: Club({ groupRef: "club-ref" }) }),
@@ -229,8 +208,6 @@ describe("Foldkit Bookclub boundary", () => {
   });
 
   it("routes and submits the serializable password form through a generated-client Command", () => {
-    const [initial] = init();
-
     Story.story(
       update,
       Story.given(initial),
@@ -240,17 +217,12 @@ describe("Foldkit Bookclub boundary", () => {
       Story.Command.expectExact(
         PasswordLogin({ email: "reader@example.com", password: "secret-password" }),
       ),
-      Story.Command.resolve(
-        PasswordLogin,
-        LoadedSession({ user: { id: "reader-1", email: "reader@example.com", name: "Reader" } }),
-      ),
-      Story.Command.resolve(LoadGroups, LoadedGroups({ userId: "reader-1", groups: [] })),
+      Story.Command.resolve(PasswordLogin, LoadedSession({ user: reader })),
+      Story.Command.resolve(LoadGroups, LoadedGroups({ userId: reader.id, groups: [] })),
       Story.Command.resolve(LoadUserPrefs, CompletedSettingsAction()),
     );
   });
   it("falls back to a mailed code when no password was typed", () => {
-    const [initial] = init();
-
     Story.story(
       update,
       Story.given(initial),
@@ -266,11 +238,8 @@ describe("Foldkit Bookclub boundary", () => {
       Story.message(ChangedLoginCode({ code: "123456" })),
       Story.message(SubmittedLoginCode()),
       Story.Command.expectExact(VerifyLoginCode({ email: "reader@example.com", code: "123456" })),
-      Story.Command.resolve(
-        VerifyLoginCode,
-        LoadedSession({ user: { id: "reader-1", email: "reader@example.com", name: "Reader" } }),
-      ),
-      Story.Command.resolve(LoadGroups, LoadedGroups({ userId: "reader-1", groups: [] })),
+      Story.Command.resolve(VerifyLoginCode, LoadedSession({ user: reader })),
+      Story.Command.resolve(LoadGroups, LoadedGroups({ userId: reader.id, groups: [] })),
       Story.Command.resolve(LoadUserPrefs, CompletedSettingsAction()),
       // The modal says it worked before it goes away, so it is still up.
       Story.model((model) => {
@@ -287,8 +256,6 @@ describe("Foldkit Bookclub boundary", () => {
   });
 
   it("turns an API error code into the sentence the reader sees", () => {
-    const [initial] = init();
-
     Story.story(
       update,
       Story.given(initial),
@@ -307,7 +274,6 @@ describe("Foldkit Bookclub boundary", () => {
     );
   });
   it("asks for a club name only once the reader asks to create one", () => {
-    const [initial] = init();
     const group = { ...club, slug: "new-club", publicId: "public-1" };
 
     Story.story(
@@ -340,8 +306,6 @@ describe("Foldkit Bookclub boundary", () => {
   });
 
   it("says why a club name was refused, in the field and in a toast", () => {
-    const [initial] = init();
-
     Story.story(
       update,
       Story.given({ ...initial, creatingClub: true, newGroupName: "x".repeat(200) }),
@@ -359,7 +323,6 @@ describe("Foldkit Bookclub boundary", () => {
   });
 
   it("takes a toast off screen when its own timer comes back", () => {
-    const [initial] = init();
     const toast = errorToast("Rename failed", "Couldn't rename the club.");
 
     Story.story(
@@ -458,8 +421,8 @@ describe("private reader state", () => {
 
     const [changed, commands] = update(opened, LoadedSession({ user: replacement }));
     expect(changed.reader?.userId).toBeNull();
-    expect(commands.map(({ name }) => name)).toContain("LoadGroup");
-    expect(commands.map(({ name }) => name)).not.toContain("RestoreReaderPosition");
+    expect(commandNames(commands)).toContain("LoadGroup");
+    expect(commandNames(commands)).not.toContain("RestoreReaderPosition");
 
     const groupReply = {
       groupRef: "club-alpha",
@@ -477,7 +440,7 @@ describe("private reader state", () => {
       LoadedGroup({ ...groupReply, members: [{ ...replacement, role: "owner" }] }),
     );
     expect(confirmed.reader?.userId).toBe(replacement.id);
-    expect(restores.map(({ name }) => name)).toContain("RestoreReaderPosition");
+    expect(commandNames(restores)).toContain("RestoreReaderPosition");
   });
 
   it("does not keep syncing when a club refresh reports lost membership", () => {
@@ -580,7 +543,7 @@ describe("a club change that did not go through", () => {
   ])("tells the reader about %s", (_, failure, title) => {
     const [told, commands] = update(inClub(), failure);
     expect(told.toasts).toMatchObject([{ type: "error", title }]);
-    expect(commands.map((command) => command.name)).toEqual([DismissToastLater.name]);
+    expect(commandNames(commands)).toEqual([DismissToastLater.name]);
   });
 });
 
@@ -615,7 +578,7 @@ describe("a finished upload", () => {
     const model = uploading();
     const [after, commands] = finish(model, model.upload.inspectingToken);
     expect(after.overlay._tag).toBe("NoOverlay");
-    expect(commands.map((command) => command.name)).toContain("LoadGroup");
+    expect(commandNames(commands)).toContain("LoadGroup");
   });
 
   it("leaves an overlay opened since then, or another chosen book, alone", () => {
@@ -626,7 +589,7 @@ describe("a finished upload", () => {
     const [settings] = update(closed, OpenedOverlay({ overlay: SettingsOverlay() }));
     const [stillSettings, commands] = finish(settings, token);
     expect(stillSettings.overlay._tag).toBe("SettingsOverlay");
-    expect(commands.map((command) => command.name)).toContain("LoadGroup");
+    expect(commandNames(commands)).toContain("LoadGroup");
 
     const [reopened] = update(closed, OpenedOverlay({ overlay: UploadOverlay() }));
     const [second] = update(reopened, SelectedBookFile({ file: new File(["next"], "next.epub") }));
@@ -702,7 +665,7 @@ describe("a reply about a club the reader has left", () => {
     expect(after.currentGroup, "the note socket follows currentGroup").toEqual(other);
     expect(after.members).toEqual(otherMembers);
     expect(after.reader?.sourceId ?? null).toBe(before.reader?.sourceId ?? null);
-    expect(commands.map((command) => command.name)).not.toContainEqual(
+    expect(commandNames(commands)).not.toContainEqual(
       expect.stringMatching(/Url$|^LoadGroup$|^RememberSelectedSource$/u),
     );
   });
@@ -718,21 +681,15 @@ describe("a reply about a club the reader has left", () => {
 
 describe("requests that never reach the server", () => {
   it("turns a passkey sign-in with no connection into a sign-in error", async () => {
-    respond = () => Promise.reject(new TypeError("Failed to fetch"));
-    const failed = await Effect.runPromise(PasskeyLogin({ email: reader.email }).effect);
+    unreachable();
+    const failed = await run(PasskeyLogin({ email: reader.email }));
 
     expect(failed._tag).toBe("FailedLogin");
   });
 
   it("names a refused passkey sign-in by the server's code", async () => {
-    respond = () =>
-      Promise.resolve(
-        new Response(JSON.stringify({ _tag: "NotFound", error: "no_passkeys" }), {
-          status: 404,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    expect(await Effect.runPromise(PasskeyLogin({ email: reader.email }).effect)).toEqual(
+    answers(404, { _tag: "NotFound", error: "no_passkeys" });
+    expect(await run(PasskeyLogin({ email: reader.email }))).toEqual(
       FailedLogin({ error: "no_passkeys" }),
     );
   });
@@ -742,17 +699,13 @@ describe("requests that never reach the server", () => {
       throw new DOMException("full", "QuotaExceededError");
     });
     try {
-      respond = () => Promise.resolve(Response.json({ user: reader }));
-      expect(await Effect.runPromise(LoadSession().effect)).toEqual(
-        LoadedSession({ user: reader }),
-      );
-      respond = () => Promise.resolve(Response.json({ groups: [club] }));
-      expect(await Effect.runPromise(LoadGroups({ userId: reader.id }).effect)).toEqual(
+      answers(200, { user: reader });
+      expect(await run(LoadSession())).toEqual(LoadedSession({ user: reader }));
+      answers(200, { groups: [club] });
+      expect(await run(LoadGroups({ userId: reader.id }))).toEqual(
         LoadedGroups({ userId: reader.id, groups: [club] }),
       );
-      await Effect.runPromise(
-        RememberSelectedSource({ groupId: club.groupId, sourceId: "source-1" }).effect,
-      );
+      await run(RememberSelectedSource({ groupId: club.groupId, sourceId: "source-1" }));
     } finally {
       setItem.mockRestore();
     }
@@ -760,15 +713,17 @@ describe("requests that never reach the server", () => {
 
   it("does not let a session check that was already in flight undo a sign-out", async () => {
     let answer: ((response: Response) => void) | undefined;
-    respond = () =>
-      new Promise((resolve) => {
-        answer = resolve;
-      });
-    const checking = Effect.runPromise(LoadSession().effect);
+    respondWith(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const checking = run(LoadSession());
     await vi.waitFor(() => expect(answer).toBeDefined());
 
-    respond = () => Promise.resolve(new Response(null, { status: 204 }));
-    expect(await Effect.runPromise(SignOut().effect)).toEqual(SignedOut());
+    respondWith(() => Promise.resolve(new Response(null, { status: 204 })));
+    expect(await run(SignOut())).toEqual(SignedOut());
     answer?.(Response.json({ user: reader }));
 
     expect(await checking).toEqual(NoSession());
@@ -776,58 +731,44 @@ describe("requests that never reach the server", () => {
   });
 
   it("says nothing when a parsed title could not be saved", async () => {
-    respond = () => Promise.reject(new TypeError("Failed to fetch"));
+    unreachable();
     const save = SaveParsedBookTitle({
       groupRef: "club-alpha",
       sourceId: "source-1",
       title: "Moby Dick",
     });
-    expect(await Effect.runPromise(save.effect)).toEqual(CompletedReaderAction());
+    expect(await run(save)).toEqual(CompletedReaderAction());
   });
 
   it("says a book the server refused is too large, not to try it again", async () => {
     const token = "book-1";
-    await Effect.runPromise(InspectBook({ token, file: new File(["x"], "book.txt") }).effect);
-    respond = () =>
-      Promise.resolve(
-        new Response(JSON.stringify({ _tag: "TooLarge", error: "too_large" }), {
-          status: 413,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+    await run(InspectBook({ token, file: new File(["x"], "book.txt") }));
+    answers(413, { _tag: "TooLarge", error: "too_large" });
     const upload = { groupRef: "club-alpha", token, title: null, author: null, wordCount: null };
-    expect(await Effect.runPromise(UploadBook(upload).effect)).toEqual(
+    expect(await run(UploadBook(upload))).toEqual(
       FailedBookUpload({ token, message: "That book is over the 200.0 MB limit." }),
     );
   });
 
   it("says in words that a sign-out did not go through", async () => {
-    respond = () => Promise.reject(new TypeError("Failed to fetch"));
-    expect(await Effect.runPromise(SignOut().effect)).toEqual(
+    unreachable();
+    expect(await run(SignOut())).toEqual(
       FailedClientCommand({ message: "Couldn't sign out. Try again." }),
     );
   });
 });
 
-const commandNames = (commands: readonly { readonly name: string }[]) =>
-  commands.map(({ name }) => name);
-
 describe("signing in on a club's own page", () => {
   const groupRef = "club-alpha";
   const visiting = (href: string): AppModel => {
-    const url = Url.fromString(`http://localhost${href}`);
-    if (Option.isNone(url)) throw new Error(`unparseable: ${href}`);
-    const [cold] = initFromUrl(url.value);
+    const [cold] = initFromUrl(urlOf(href));
     const [anonymous] = update(cold, NoSession());
     return anonymous;
   };
 
   it("tells a signed-out visitor's refusal apart from being offline", async () => {
-    respond = () =>
-      Promise.resolve(
-        Response.json({ _tag: "Unauthenticated", error: "unauthenticated" }, { status: 401 }),
-      );
-    expect(await Effect.runPromise(LoadGroup({ groupRef }).effect)).toEqual(
+    answers(401, { _tag: "Unauthenticated", error: "unauthenticated" });
+    expect(await run(LoadGroup({ groupRef }))).toEqual(
       FailedGroup({ groupRef, reason: "signedout" }),
     );
   });
@@ -878,7 +819,6 @@ describe("signing in on a club's own page", () => {
   });
 
   it("asks for the club only once when the reader was already signed in", () => {
-    const [initial] = init();
     const [cold] = update(initial, Navigated({ route: Club({ groupRef }) }));
     expect(commandNames(update(cold, LoadedSession({ user: reader }))[1])).not.toContain(
       LoadGroup.name,

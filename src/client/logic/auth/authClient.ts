@@ -44,36 +44,26 @@ const prompt = <Options, Response>(
       })
     : Effect.fail(new PasskeyCeremonyFailed({ error: "verification_failed" }));
 
-// Registration ceremony: fetch creation options, prompt the authenticator, then
-// verify.
 export const registerPasskey = (label: string) =>
-  bookclubClient.pipe(
-    Effect.flatMap((client) =>
-      client.auth.passkeyRegistrationOptions({}).pipe(
-        Effect.flatMap((options) =>
-          prompt(options, isCreationOptions, (optionsJSON) => startRegistration({ optionsJSON })),
-        ),
-        Effect.flatMap((response) =>
-          client.auth.verifyPasskeyRegistration({ payload: { response, label } }),
-        ),
-      ),
-    ),
-    Effect.asVoid,
-  );
+  Effect.gen(function* () {
+    const { auth } = yield* bookclubClient;
+    const options = yield* auth.passkeyRegistrationOptions({});
+    const response = yield* prompt(options, isCreationOptions, (optionsJSON) =>
+      startRegistration({ optionsJSON }),
+    );
+    yield* auth.verifyPasskeyRegistration({ payload: { response, label } });
+  });
 
-// Authentication ceremony: fetch request options, prompt the authenticator, then
-// verify. The caller owns what the returned session does next.
+/** The caller owns what the returned session does next. */
 export const passkeyLogin = (email: string) =>
-  bookclubClient.pipe(
-    Effect.flatMap((client) =>
-      client.auth.passkeyLoginOptions({ payload: { email } }).pipe(
-        Effect.flatMap((options) =>
-          prompt(options, isRequestOptions, (optionsJSON) => startAuthentication({ optionsJSON })),
-        ),
-        Effect.flatMap((response) => client.auth.verifyPasskeyLogin({ payload: { response } })),
-      ),
-    ),
-  );
+  Effect.gen(function* () {
+    const { auth } = yield* bookclubClient;
+    const options = yield* auth.passkeyLoginOptions({ payload: { email } });
+    const response = yield* prompt(options, isRequestOptions, (optionsJSON) =>
+      startAuthentication({ optionsJSON }),
+    );
+    return yield* auth.verifyPasskeyLogin({ payload: { response } });
+  });
 
 // Whether this device/browser can plausibly use passkeys. Cheap gate for the UI.
 export function passkeysSupported(): boolean {

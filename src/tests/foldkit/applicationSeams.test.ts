@@ -11,7 +11,6 @@ import {
   SelectedBook,
   SaveParsedBookTitle,
   SavedParsedBookTitle,
-  init,
   shellView,
   update,
   type Message,
@@ -39,6 +38,7 @@ import {
 } from "../../client/foldkit/reader.ts";
 import { renderFoldkit } from "../parity/render.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
+import { clubWith, commandNames, initial } from "../fixtures/application.ts";
 import { HIGHLIGHT_TAG } from "../../shared/types/notes.ts";
 
 /**
@@ -55,31 +55,8 @@ const unionTags = <
 const readerTags = unionTags(ReaderMessage);
 const notesTags = unionTags(NotesMessage);
 
-const clubWith = (sources: Record<string, "pdf" | "epub">): GroupSummary => ({
-  groupId: "group-1",
-  slug: "club",
-  publicId: "alpha",
-  displayName: "Club",
-  ownerId: "reader-1",
-  sources: Object.keys(sources),
-  bookTitles: {},
-  sourceMeta: Object.fromEntries(
-    Object.entries(sources).map(([sourceId, kind]) => [
-      sourceId,
-      {
-        kind,
-        contentType: kind === "pdf" ? "application/pdf" : "application/epub+zip",
-        size: 1,
-        addedBy: "reader-1",
-      },
-    ]),
-  ),
-  memberCount: 1,
-});
-
 describe("Foldkit application slice seams", () => {
   it("submits the current book-title draft when a key handler carries stale text", () => {
-    const [initial] = init();
     const [opened] = update(
       initial,
       SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "pdf" }),
@@ -102,7 +79,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("saves the title a book file carries once, for a club that has none stored", () => {
-    const [initial] = init();
     const group = clubWith({ "source-1": "epub" });
     const openedBy = (role: "admin" | "member", club: GroupSummary) => {
       const [opened] = update(
@@ -142,7 +118,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("shows the title a book file carries while the club has none stored", async () => {
-    const [initial] = init();
     const [opened] = update(
       {
         ...initial,
@@ -164,7 +139,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("opens a deep-linked book instead of the device's remembered selection", () => {
-    const [initial] = init();
     const group = clubWith({ "source-1": "epub", "source-2": "pdf" });
     const [routed] = update(
       initial,
@@ -182,8 +156,8 @@ describe("Foldkit application slice seams", () => {
 
     expect(opened.reader?.sourceId).toBe("source-2");
     expect(opened.pendingLinkedBook).toBeNull();
-    expect(commands.map((command) => command.name)).toContain("RememberSelectedSource");
-    expect(commands.map((command) => command.name)).toContain("ReplaceUrl");
+    expect(commandNames(commands)).toContain("RememberSelectedSource");
+    expect(commandNames(commands)).toContain("ReplaceUrl");
   });
 
   it("routes each slice's tags to exactly one owner", () => {
@@ -191,7 +165,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("opens a reader workspace and keeps the whole model serializable", () => {
-    const [initial] = init();
     expect(initial.reader).toBeNull();
 
     const [opened] = update(
@@ -208,7 +181,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("ignores reader messages that arrive with no reader open", () => {
-    const [initial] = init();
     const [next, commands] = update(
       initial,
       OpenedEpub({ sourceId: "source-1", title: "Dorian Gray", place: null }),
@@ -218,7 +190,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   it("claims a note connection only once acquisition reports it, and drops it on release", () => {
-    const [initial] = init();
     // A stream started before acquisition has no queue to read, so the key must
     // stay null no matter what the requirements already look like.
     expect(initial.notes.connectionKey).toBeNull();
@@ -241,7 +212,6 @@ describe("Foldkit application slice seams", () => {
   });
 
   const openedReader = () => {
-    const [initial] = init();
     return update(
       initial,
       SelectedReaderSource({ groupRef: "club-alpha", sourceId: "source-1", kind: "epub" }),
@@ -381,7 +351,7 @@ describe("Foldkit application slice seams", () => {
     // goes to its passage, rather than only the former.
     expect(followed.notes.focusedNoteId).toBe("note-3");
     expect(followed.reader?.pane).toBe("reader");
-    expect(commands.map((command) => command.name)).toContain("GoToReaderAnchor");
+    expect(commandNames(commands)).toContain("GoToReaderAnchor");
   });
 
   it("opens the other book to follow a reference into it", () => {
@@ -432,7 +402,7 @@ describe("Foldkit application slice seams", () => {
 
     const [followed, commands] = update(withNotes, FollowedNoteReference({ seq: 3 }));
     expect(followed.notes.focusedNoteId).toBe("note-3");
-    expect(commands.map((command) => command.name)).not.toContain("GoToReaderAnchor");
+    expect(commandNames(commands)).not.toContain("GoToReaderAnchor");
   });
 
   it("opens the other book before jumping to a note that lives in it", () => {
@@ -451,7 +421,7 @@ describe("Foldkit application slice seams", () => {
     // that cannot resolve it.
     expect(switching.reader?.sourceId).toBe("source-2");
     expect(switching.pendingJump).toEqual({ sourceId: "source-2", anchor });
-    expect(switchCommands.map((command) => command.name)).not.toContain("GoToReaderAnchor");
+    expect(commandNames(switchCommands)).not.toContain("GoToReaderAnchor");
 
     // A book still loading cannot resolve an anchor either, so the jump waits.
     expect(switching.reader?.loading).toBe(true);
@@ -462,7 +432,7 @@ describe("Foldkit application slice seams", () => {
     );
     expect(arrived.pendingJump).toBeNull();
     expect(arrived.reader?.pane).toBe("reader");
-    expect(arrivedCommands.map((command) => command.name)).toContain("GoToReaderAnchor");
+    expect(commandNames(arrivedCommands)).toContain("GoToReaderAnchor");
   });
 
   it("ignores an anchor meant for a book that is not open", () => {
@@ -476,7 +446,7 @@ describe("Foldkit application slice seams", () => {
     // No club loaded, so there is no book to switch to; the open reader must not
     // be sent someone else's anchor.
     expect(ignored.reader?.sourceId).toBe("source-1");
-    expect(commands.map((command) => command.name)).not.toContain("GoToReaderAnchor");
+    expect(commandNames(commands)).not.toContain("GoToReaderAnchor");
   });
 
   it("sends the reader back to the passage a note points at", () => {
@@ -488,6 +458,6 @@ describe("Foldkit application slice seams", () => {
       }),
     );
     expect(jumped.reader?.pane).toBe("reader");
-    expect(commands.map((command) => command.name)).toEqual(["GoToReaderAnchor"]);
+    expect(commandNames(commands)).toEqual(["GoToReaderAnchor"]);
   });
 });

@@ -12,29 +12,22 @@ import { FAILURE_STATUS } from "../../../shared/http/errors.ts";
  */
 export type ApiFailure = "notfound" | "signedout" | "unreachable" | "refused";
 
-const tagOf = (error: unknown): string | null =>
-  typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string"
-    ? error._tag
-    : null;
-
-const statusOf = (error: unknown): number | null =>
-  HttpClientError.isHttpClientError(error) ? (error.response?.status ?? null) : null;
-
 /**
  * A typed error from the API contract carries its own tag; a transport failure
  * carries none because no response was ever decoded. Both shapes are read here
  * rather than at each call site, so a client upgrade that changes one of them
  * has a single place to break.
  */
+const statusOf = (error: unknown): number | undefined => {
+  const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
+  const contractStatus = Object.entries(FAILURE_STATUS).find(([known]) => known === tag)?.[1];
+  if (contractStatus !== undefined) return contractStatus;
+  return HttpClientError.isHttpClientError(error) ? error.response?.status : undefined;
+};
+
 export const apiFailure = (error: unknown): ApiFailure => {
-  const tag = tagOf(error);
-  if (tag !== null && tag in FAILURE_STATUS) {
-    if (tag === "NotFound") return "notfound";
-    return tag === "Unauthenticated" ? "signedout" : "refused";
-  }
   const status = statusOf(error);
+  if (status === undefined) return "unreachable";
   if (status === 404) return "notfound";
-  if (status === 401) return "signedout";
-  if (status === null) return "unreachable";
-  return "refused";
+  return status === 401 ? "signedout" : "refused";
 };

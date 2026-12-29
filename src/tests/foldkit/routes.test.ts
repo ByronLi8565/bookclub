@@ -1,13 +1,8 @@
-import { Option } from "effect";
-import { Url } from "foldkit";
 import { describe, expect, it } from "vitest";
 import { Club, Home, hrefFor, routeOf } from "../../client/foldkit/routes.ts";
+import { urlOf } from "../fixtures/application.ts";
 
-const at = (href: string) => {
-  const url = Url.fromString(`http://localhost${href}`);
-  if (Option.isNone(url)) throw new Error(`unparseable: ${href}`);
-  return routeOf(url.value);
-};
+const at = (href: string) => routeOf(urlOf(href));
 
 describe("the Foldkit route table", () => {
   it("serves the two URLs React serves", () => {

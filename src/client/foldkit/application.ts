@@ -1,5 +1,5 @@
 import { Duration, Effect, Option, Schema, Stream } from "effect";
-import { Command, Navigation, Runtime, Subscription } from "foldkit";
+import { Command, Navigation, Runtime, Subscription, Update, Url } from "foldkit";
 import { createLazy, type Html, type HtmlBuilder } from "foldkit/html";
 import type { Highlight as NoteHighlight } from "../../shared/types/notes.ts";
 import { m } from "foldkit/message";
@@ -17,7 +17,6 @@ import {
 } from "./resources/noteAgent.ts";
 import { passkeyLogin, passkeysSupported, registerPasskey } from "../logic/auth/authClient.ts";
 import { loginErrorMessage } from "../logic/auth/authMessages.ts";
-import { Url } from "foldkit";
 import { AppRoute, Club, Home, hrefFor, routeOf } from "./routes.ts";
 import { clubNameErrorMessage } from "../logic/groups/groupMessages.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
@@ -60,6 +59,8 @@ import {
   ChoseSettingsCategory,
   LoadUserPrefs,
   OpenedSettings,
+  backupControlsView,
+  settingsUserCommands,
   settingsView,
   updateSettings,
   type SettingsMessage,
@@ -95,7 +96,6 @@ import {
   updatePresence,
   type PresenceMessage,
 } from "./presence.ts";
-import { backupControlsView } from "./settings.ts";
 import {
   AttachedNoteHighlight,
   FocusedNoteHighlight,
@@ -130,7 +130,6 @@ import {
   SelectedReaderSource,
   readerUserCommands,
   PendingJump,
-  type ReaderUpdate,
   type ReaderMessage,
   type ReaderSelection,
 } from "./reader.ts";
@@ -153,7 +152,6 @@ import {
   paletteView,
   type PaletteMessage,
 } from "./commandPalette.ts";
-import { settingsUserCommands } from "./settings.ts";
 
 // One slice per application: the Mounts inside it own the live book handles.
 const reader = makeReaderSlice(browserReaderEnvironment);
@@ -546,13 +544,13 @@ export const LoadGroups = Command.define("LoadGroups", {
   args: { userId: Schema.String },
   messages: [LoadedGroups, FailedGroups],
   execute: ({ userId }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.list({})),
-      Effect.map(({ groups }) => {
+    requestApi(
+      (client) => client.groups.list({}),
+      ({ groups }) => {
         rememberGroups(userId, groups);
         return LoadedGroups({ userId, groups });
-      }),
-      Effect.catch(() => Effect.succeed(FailedGroups({ userId }))),
+      },
+      () => FailedGroups({ userId }),
     ),
 });
 
@@ -583,6 +581,12 @@ const rememberSession = (session: { user: SessionUser; token?: string }) =>
     Effect.as(LoadedSession({ user: session.user })),
   );
 
+/** Every way of signing in ends in a session or in the code the form explains. */
+const orFailedLogin = <A, E, R>(signingIn: Effect.Effect<A, E, R>) =>
+  signingIn.pipe(
+    Effect.catch((error) => Effect.succeed(FailedLogin({ error: apiErrorCode(error) }))),
+  );
+
 export const PasswordLogin = Command.define("PasswordLogin", {
   args: { email: Schema.String, password: Schema.String },
   messages: [LoadedSession, FailedLogin],
@@ -590,7 +594,7 @@ export const PasswordLogin = Command.define("PasswordLogin", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.auth.passwordLogin({ payload: { email, password } })),
       Effect.flatMap(({ body }) => rememberSession(body)),
-      Effect.catch((error) => Effect.succeed(FailedLogin({ error: apiErrorCode(error) }))),
+      orFailedLogin,
     ),
 });
 
@@ -606,7 +610,7 @@ export const StartLogin = Command.define("StartLogin", {
         (result): Effect.Effect<typeof LoadedSession.Type | typeof SentLoginCode.Type> =>
           result === undefined ? Effect.succeed(SentLoginCode()) : rememberSession(result.body),
       ),
-      Effect.catch((error) => Effect.succeed(FailedLogin({ error: apiErrorCode(error) }))),
+      orFailedLogin,
     ),
 });
 
@@ -617,7 +621,7 @@ export const VerifyLoginCode = Command.define("VerifyLoginCode", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.auth.verify({ payload: { email, code } })),
       Effect.flatMap(({ body }) => rememberSession(body)),
-      Effect.catch((error) => Effect.succeed(FailedLogin({ error: apiErrorCode(error) }))),
+      orFailedLogin,
     ),
 });
 
@@ -626,11 +630,7 @@ export const VerifyLoginCode = Command.define("VerifyLoginCode", {
 export const PasskeyLogin = Command.define("PasskeyLogin", {
   args: { email: Schema.String },
   messages: [LoadedSession, FailedLogin],
-  execute: ({ email }) =>
-    passkeyLogin(email).pipe(
-      Effect.flatMap(rememberSession),
-      Effect.catch((error) => Effect.succeed(FailedLogin({ error: apiErrorCode(error) }))),
-    ),
+  execute: ({ email }) => passkeyLogin(email).pipe(Effect.flatMap(rememberSession), orFailedLogin),
 });
 
 /** Account settings speak their own small set of codes. */
@@ -666,12 +666,11 @@ export const SaveParsedBookTitle = Command.define("SaveParsedBookTitle", {
   args: { groupRef: Schema.String, sourceId: Schema.String, title: Schema.String },
   messages: [SavedParsedBookTitle, CompletedReaderAction],
   execute: ({ groupRef, sourceId, title }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
+    requestApi(
+      (client) =>
         client.groups.resolveBookTitle({ params: { groupRef }, payload: { sourceId, title } }),
-      ),
-      Effect.map(({ group }) => SavedParsedBookTitle({ group })),
-      Effect.catch(() => Effect.succeed(CompletedReaderAction())),
+      ({ group }) => SavedParsedBookTitle({ group }),
+      () => CompletedReaderAction(),
     ),
 });
 
@@ -726,10 +725,10 @@ export const CreateGroup = Command.define("CreateGroup", {
   args: { displayName: Schema.String },
   messages: [CreatedGroup, FailedCreateGroup],
   execute: ({ displayName }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.create({ payload: { displayName } })),
-      Effect.map(({ group }) => CreatedGroup({ group })),
-      Effect.catch((error) => Effect.succeed(FailedCreateGroup({ error: apiErrorCode(error) }))),
+    requestApi(
+      (client) => client.groups.create({ payload: { displayName } }),
+      ({ group }) => CreatedGroup({ group }),
+      (error) => FailedCreateGroup({ error: apiErrorCode(error) }),
     ),
 });
 
@@ -743,25 +742,23 @@ export const LoadGroup = Command.define("LoadGroup", {
   args: { groupRef: Schema.String },
   messages: [LoadedGroup, FailedGroup],
   execute: ({ groupRef }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.get({ params: { groupRef } })),
-      Effect.map(({ group, membership, members }) => {
+    requestApi(
+      (client) => client.groups.get({ params: { groupRef } }),
+      ({ group, membership, members }) => {
         const user = cachedSessionUser();
         if (user !== null) rememberGroupView(user.id, groupRef, { group, membership, members });
         return LoadedGroup({ groupRef, group, membership, members });
-      }),
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          const failure = apiFailure(error);
-          if (failure === "notfound" || failure === "signedout")
-            return FailedGroup({ groupRef, reason: failure });
-          const user = cachedSessionUser();
-          const view = user === null ? null : cachedGroupView(user.id, groupRef);
-          return view === null
-            ? FailedGroup({ groupRef, reason: "offline" })
-            : LoadedGroup({ groupRef, ...view });
-        }),
-      ),
+      },
+      (error) => {
+        const failure = apiFailure(error);
+        if (failure === "notfound" || failure === "signedout")
+          return FailedGroup({ groupRef, reason: failure });
+        const user = cachedSessionUser();
+        const view = user === null ? null : cachedGroupView(user.id, groupRef);
+        return view === null
+          ? FailedGroup({ groupRef, reason: "offline" })
+          : LoadedGroup({ groupRef, ...view });
+      },
     ),
 });
 
@@ -769,39 +766,37 @@ export const LoadAccountSecurity = Command.define("LoadAccountSecurity", {
   args: { userId: Schema.String },
   messages: [LoadedAccountSecurity, FailedAccountSecurity],
   execute: ({ userId }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.auth.passkeys({})),
-      Effect.map(({ passkeys, hasPassword }) =>
-        LoadedAccountSecurity({ userId, passkeys, hasPassword }),
-      ),
-      Effect.catch(() => Effect.succeed(FailedAccountSecurity({ userId }))),
+    requestApi(
+      (client) => client.auth.passkeys({}),
+      ({ passkeys, hasPassword }) => LoadedAccountSecurity({ userId, passkeys, hasPassword }),
+      () => FailedAccountSecurity({ userId }),
     ),
 });
 
 /** Every account change reports the same two ways: a toast that says what now
  *  holds, or the code the account page turns into a sentence. */
-const settledAccountAction =
-  (done: { readonly title: string; readonly message: string }) =>
-  <A, E, R>(request: Effect.Effect<A, E, R>) =>
-    request.pipe(
-      Effect.as(CompletedAccountAction(done)),
-      Effect.catch((error) => Effect.succeed(FailedAccountAction({ error: apiErrorCode(error) }))),
-    );
+const changeAccount = <A, E, R>(
+  call: (client: Effect.Success<typeof bookclubClient>) => Effect.Effect<A, E, R>,
+  title: string,
+  message: string,
+) =>
+  requestApi(
+    call,
+    () => CompletedAccountAction({ title, message }),
+    (error) => FailedAccountAction({ error: apiErrorCode(error) }),
+  );
 
 export const SetAccountPassword = Command.define("SetAccountPassword", {
   args: { password: Schema.String, currentPassword: Schema.optionalKey(Schema.String) },
   messages: [CompletedAccountAction, FailedAccountAction],
   execute: ({ password, currentPassword }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
+    changeAccount(
+      (client) =>
         client.auth.setPassword({
           payload: currentPassword === undefined ? { password } : { password, currentPassword },
         }),
-      ),
-      settledAccountAction({
-        title: "Password saved",
-        message: "You can now sign in with your password.",
-      }),
+      "Password saved",
+      "You can now sign in with your password.",
     ),
 });
 
@@ -809,12 +804,10 @@ export const RemoveAccountPassword = Command.define("RemoveAccountPassword", {
   args: { currentPassword: Schema.String },
   messages: [CompletedAccountAction, FailedAccountAction],
   execute: ({ currentPassword }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.auth.removePassword({ payload: { currentPassword } })),
-      settledAccountAction({
-        title: "Password removed",
-        message: "You'll sign in with a code or passkey.",
-      }),
+    changeAccount(
+      (client) => client.auth.removePassword({ payload: { currentPassword } }),
+      "Password removed",
+      "You'll sign in with a code or passkey.",
     ),
 });
 
@@ -822,9 +815,10 @@ export const RemoveAccountPasskey = Command.define("RemoveAccountPasskey", {
   args: { id: Schema.String },
   messages: [CompletedAccountAction, FailedAccountAction],
   execute: ({ id }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.auth.removePasskey({ params: { id } })),
-      settledAccountAction({ title: "Passkey", message: "That passkey is gone." }),
+    changeAccount(
+      (client) => client.auth.removePasskey({ params: { id } }),
+      "Passkey",
+      "That passkey is gone.",
     ),
 });
 
@@ -850,14 +844,10 @@ export const RenameGroup = Command.define("RenameGroup", {
   args: { groupRef: Schema.String, title: Schema.String },
   messages: [RenamedGroup, FailedClientCommand],
   execute: ({ groupRef, title }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
-        client.groups.rename({ params: { groupRef }, payload: { title } }),
-      ),
-      Effect.map(({ group }) => RenamedGroup({ group })),
-      Effect.catch(() =>
-        Effect.succeed(FailedClientCommand({ message: "Couldn't rename the club." })),
-      ),
+    requestApi(
+      (client) => client.groups.rename({ params: { groupRef }, payload: { title } }),
+      ({ group }) => RenamedGroup({ group }),
+      () => FailedClientCommand({ message: "Couldn't rename the club." }),
     ),
 });
 
@@ -865,10 +855,10 @@ export const JoinGroup = Command.define("JoinGroup", {
   args: { groupRef: Schema.String, token: Schema.String },
   messages: [JoinedGroup, FailedJoin],
   execute: ({ groupRef, token }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.join({ params: { groupRef }, payload: { token } })),
-      Effect.map(({ group }) => JoinedGroup({ group })),
-      Effect.catch(() => Effect.succeed(FailedJoin({ groupRef }))),
+    requestApi(
+      (client) => client.groups.join({ params: { groupRef }, payload: { token } }),
+      ({ group }) => JoinedGroup({ group }),
+      () => FailedJoin({ groupRef }),
     ),
 });
 
@@ -908,8 +898,23 @@ const DESKTOP_READER_SHARE = 62;
 const MIN_SPLIT_SHARE = 25;
 const MAX_SPLIT_SHARE = 75;
 
+const can = (model: Model, action: GroupAction): boolean =>
+  permits(model.membership?.role ?? "visitor", action);
+
+const clubHref = (group: GroupSummary, book: string | null = null): string => {
+  const groupRef = groupUrlName(group);
+  return hrefFor(Club(book === null ? { groupRef } : { groupRef, book }));
+};
+
+/** An invite names the book it was sent from, when there was one open. */
+const bookInvite = (groupRef: string, sourceId: string | undefined) =>
+  sourceId === undefined ? { groupRef } : { groupRef, sourceId };
+
+const viewerOf = ({ session }: Model): SessionUser | null =>
+  session._tag === "AuthenticatedSession" ? session.user : null;
+
 const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] => {
-  const signedIn = model.session._tag === "AuthenticatedSession";
+  const signedIn = viewerOf(model) !== null;
   const commands: UserCommand<Message>[] = [
     {
       id: "app.settings",
@@ -954,13 +959,11 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
         title: `Switch to club: ${group.displayName}`,
         category: "Clubs",
         keywords: ["group", group.displayName],
-        message: RequestedUrl({ href: hrefFor(Club({ groupRef: groupUrlName(group) })) }),
+        message: RequestedUrl({ href: clubHref(group) }),
       })),
     );
   const group = model.currentGroup;
   if (group === null || model.membership?.isMember !== true) return commands;
-  const role = model.membership?.role ?? "visitor";
-  const groupRef = groupUrlName(group);
   commands.push(
     {
       id: "club.settings",
@@ -984,7 +987,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       message: OpenedOverlay({ overlay: PresenceOverlay() }),
     },
   );
-  if (signedIn && permits(role, GroupAction.UploadBook))
+  if (signedIn && can(model, GroupAction.UploadBook))
     commands.push({
       id: "club.upload",
       title: "Upload book",
@@ -992,19 +995,17 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       keywords: ["add book", "pdf", "epub"],
       message: OpenedOverlay({ overlay: UploadOverlay() }),
     });
-  if (signedIn && permits(role, GroupAction.InviteMember))
+  if (signedIn && can(model, GroupAction.InviteMember))
     commands.push({
       id: "club.invite",
       title: "Invite people",
       category: "Club",
       keywords: ["invite link", "share"],
       message: OpenedOverlay({
-        overlay: InviteOverlay(
-          model.reader === null ? { groupRef } : { groupRef, sourceId: model.reader.sourceId },
-        ),
+        overlay: InviteOverlay(bookInvite(groupUrlName(group), model.reader?.sourceId)),
       }),
     });
-  if (permits(role, GroupAction.RenameClub))
+  if (can(model, GroupAction.RenameClub))
     commands.push({
       id: "club.rename",
       title: "Rename club",
@@ -1012,6 +1013,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       message: StartedRename({ value: group.displayName }),
     });
   if (model.reader !== null) {
+    const singlePage = model.settings.prefs.reader.pdfPageLayout === "single";
     commands.push(
       {
         id: "reader.settings",
@@ -1021,16 +1023,11 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       },
       {
         id: "reader.layout",
-        title:
-          model.settings.prefs.reader.pdfPageLayout === "single"
-            ? "Double page layout"
-            : "Single page layout",
+        title: singlePage ? "Double page layout" : "Single page layout",
         category: "Reader",
         keywords: ["double page", "single page", "spread", "two pages", "layout"],
         binding: { key: "d", modifier: "none" },
-        message: ChosePdfPageLayout({
-          value: model.settings.prefs.reader.pdfPageLayout === "single" ? "auto" : "single",
-        }),
+        message: ChosePdfPageLayout({ value: singlePage ? "auto" : "single" }),
       },
     );
     if (model.viewport === "wide")
@@ -1096,7 +1093,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
 };
 
 const bookUserCommands = (model: Model): readonly UserCommand<Message>[] => {
-  if (model.session._tag !== "AuthenticatedSession") return [];
+  if (viewerOf(model) === null) return [];
   const current = model.currentGroup;
   return model.groups.flatMap((group) =>
     current?.groupId === group.groupId && model.membership?.isMember === false
@@ -1109,9 +1106,7 @@ const bookUserCommands = (model: Model): readonly UserCommand<Message>[] => {
           message:
             current?.groupId === group.groupId
               ? SelectedBook({ sourceId: book.id })
-              : RequestedUrl({
-                  href: hrefFor(Club({ groupRef: groupUrlName(group), book: book.id })),
-                }),
+              : RequestedUrl({ href: clubHref(group, book.id) }),
         })),
   );
 };
@@ -1122,10 +1117,7 @@ export const discoverUserCommands = commandRegistry<Model, Message>(
   (model) =>
     model.reader === null
       ? []
-      : readerUserCommands(
-          model.reader,
-          permits(model.membership?.role ?? "visitor", GroupAction.CreateNote),
-        ),
+      : readerUserCommands(model.reader, can(model, GroupAction.CreateNote)),
   (model) => settingsUserCommands(model.settings),
   (model) =>
     model.reader === null || model.membership?.isMember !== true
@@ -1136,12 +1128,30 @@ export const discoverUserCommands = commandRegistry<Model, Message>(
 const paletteCommands = (model: Model): readonly UserCommand<Message>[] =>
   rankCommands(discoverUserCommands(model), model.palette.query, model.palette.history);
 
+/** Every way into or out of the sign-in modal leaves the form as it was found. */
+const blankLogin = {
+  resumeUploadAfterLogin: false,
+  loginStep: "email",
+  loginEmail: "",
+  loginPassword: "",
+  loginCode: "",
+  loginError: null,
+  loginBusy: false,
+} as const;
+
+/** What the account page knows about nobody. */
+const noAccountSecurity = {
+  accountPasskeys: [],
+  hasPassword: false,
+  accountSecurityStatus: "idle",
+} as const;
+
 /**
  * The first paint of whatever URL the browser opened on. Asking who is signed
  * in is part of starting up: the session cookie is only worth anything if
  * something presents it.
  */
-export const initFromUrl = (url: Url.Url): Update => {
+export const initFromUrl = (url: Url.Url): Next => {
   const [model] = init();
   const [routed, commands] = navigateTo(model, routeOf(url));
   return [routed, [LoadSession(), ...commands]];
@@ -1151,13 +1161,7 @@ export const init = (): readonly [Model, []] => [
   {
     route: Home(),
     session: LoadingSession(),
-    resumeUploadAfterLogin: false,
-    loginStep: "email",
-    loginEmail: "",
-    loginPassword: "",
-    loginCode: "",
-    loginError: null,
-    loginBusy: false,
+    ...blankLogin,
     passkeysAvailable: passkeysSupported(),
     groups: [],
     groupsStatus: "idle",
@@ -1171,9 +1175,7 @@ export const init = (): readonly [Model, []] => [
     clubError: null,
     pendingInvite: null,
     pendingLinkedBook: null,
-    accountPasskeys: [],
-    hasPassword: false,
-    accountSecurityStatus: "idle",
+    ...noAccountSecurity,
     passkeyLabel: "",
     currentPassword: "",
     newPassword: "",
@@ -1203,45 +1205,47 @@ export const init = (): readonly [Model, []] => [
 
 /** A toast is raised and its own dismissal is scheduled in one move, so nothing
  *  can put one on screen and forget to take it off again. */
-const withToast = (model: Model, toast: Toast): Update => [
+const withToast = (model: Model, toast: Toast): Next => [
   { ...model, toasts: [toast, ...model.toasts] },
   [DismissToastLater({ id: toast.id, durationMs: toast.durationMs })],
 ];
 
-/** Every way into or out of the sign-in modal leaves the form as it was found. */
-const blankLogin = {
-  resumeUploadAfterLogin: false,
-  loginStep: "email",
-  loginEmail: "",
-  loginPassword: "",
-  loginCode: "",
-  loginError: null,
-  loginBusy: false,
-} as const;
+const withError = (model: Model, title: string, message: string): Next =>
+  withToast(model, errorToast(title, message));
 
-type Update = readonly [Model, readonly Command.Command<Message, never, NoteAgentService>[]];
+type Next = Update.Return<Model, Message, NoteAgentService>;
+type Step = Update.Step<Model, Message, NoteAgentService>;
+
+const combine = (model: Model, steps: readonly Step[]): Next => Update.combine(model, steps);
+
+const run =
+  (...commands: Next[1]): Step =>
+  (model) => [model, commands];
+
+const submitLogin = (model: Model, attempt: Next[1][number]): Next => [
+  { ...model, loginBusy: true, loginError: null },
+  [attempt],
+];
 
 /** Answers that name a reader are only believed while that reader is signed in;
  *  anything else arrived after a sign-out or an account switch. */
-const isCurrentUser = (model: Model, userId: string): boolean =>
-  model.session._tag === "AuthenticatedSession" && model.session.user.id === userId;
+const isCurrentUser = (model: Model, userId: string): boolean => viewerOf(model)?.id === userId;
 
 /** The account page never shows sign-in methods it has not just read, so every
  *  change to them, and every visit, reads them again. */
-const reloadAccountSecurity = (model: Model): Update =>
-  model.session._tag === "AuthenticatedSession"
-    ? [
+const reloadAccountSecurity: Step = (model) => {
+  const viewer = viewerOf(model);
+  return viewer === null
+    ? [model, []]
+    : [
         { ...model, accountSecurityStatus: "loading" },
-        [LoadAccountSecurity({ userId: model.session.user.id })],
-      ]
-    : [model, []];
+        [LoadAccountSecurity({ userId: viewer.id })],
+      ];
+};
 
 /** One account change at a time, and none against sign-in methods that are
  *  still loading: acting on a stale list could remove the wrong one. */
-const startAccountAction = (
-  model: Model,
-  command: Command.Command<Message, never, NoteAgentService>,
-): Update =>
+const startAccountAction = (model: Model, command: Next[1][number]): Next =>
   model.accountBusy || model.accountSecurityStatus !== "ready"
     ? [model, []]
     : [{ ...model, accountBusy: true }, [command]];
@@ -1249,34 +1253,40 @@ const startAccountAction = (
 const sameHighlights = (a: readonly { id: string }[], b: readonly { id: string }[]): boolean =>
   a.length === b.length && a.every((left, index) => left.id === b[index]?.id);
 
+/** Passes a Message to the open book, if there is one. */
+const tellReader = (model: Model, message: ReaderMessage): Next => {
+  if (model.reader === null) return [model, []];
+  const [told, commands] = updateReader(model.reader, message);
+  return [{ ...model, reader: told }, commands];
+};
+
 /**
  * Notes own the highlights; the reader paints them. Feeding the reader slice
  * the desired set as a Message keeps the painting Command on the reader's side
  * of the seam instead of teaching the notes slice about the renderer.
  */
-const updateNotesSlice = (model: Model, message: NotesMessage): Update => {
-  const [notes, notesCommands] = updateNotes(model.notes, message);
-  // A rejected operation is a toast rather than a line in the panel, so the
-  // note list never carries an error of its own.
-  const [withNotes, toastCommands]: Update =
-    message._tag === "RejectedNoteOperations"
-      ? withToast(
-          { ...model, notes },
-          errorToast(
+const updateNotesSlice = (model: Model, message: NotesMessage): Next => {
+  const [notes, commands] = updateNotes(model.notes, message);
+  return combine({ ...model, notes }, [
+    run(...commands),
+    // A rejected operation is a toast rather than a line in the panel, so the
+    // note list never carries an error of its own.
+    (current) =>
+      message._tag === "RejectedNoteOperations"
+        ? withError(
+            current,
             "Some changes couldn't sync",
             "A note you changed was edited or removed by someone else. Notes marked unsynced are only on this device.",
-          ),
-        )
-      : [{ ...model, notes }, []];
-  const commands = [...notesCommands, ...toastCommands];
-  if (withNotes.reader === null) return [withNotes, commands];
-  const highlights = notesHighlights(notes, withNotes.reader.sourceId);
-  if (sameHighlights(withNotes.reader.highlights, highlights)) return [withNotes, commands];
-  const [painted, paintCommands] = updateReader(
-    withNotes.reader,
-    ShowedReaderHighlights({ highlights }),
-  );
-  return [{ ...withNotes, reader: painted }, [...commands, ...paintCommands]];
+          )
+        : [current, []],
+    (current) => {
+      if (current.reader === null) return [current, []];
+      const highlights = notesHighlights(notes, current.reader.sourceId);
+      return sameHighlights(current.reader.highlights, highlights)
+        ? [current, []]
+        : tellReader(current, ShowedReaderHighlights({ highlights }));
+    },
+  ]);
 };
 
 /**
@@ -1296,39 +1306,28 @@ const routeShowsClub = (model: Model, publicId: string | null): boolean =>
  * Leaving a club puts its book away. A jump held for a book belongs to the page
  * it was made on, so no route carries one forward.
  */
-const navigateTo = (model: Model, route: AppRoute): Update => {
-  if (route._tag === "Home") {
-    return [
-      {
-        ...model,
-        route,
-        reader: null,
-        currentGroup: null,
-        pendingInvite: null,
-        pendingLinkedBook: null,
-        pendingJump: null,
-        clubError: null,
-      },
-      [],
-    ];
-  }
-  const { groupRef, invite, book } = route;
+const navigateTo = (model: Model, route: AppRoute): Next => {
+  const noClub = { currentGroup: null, reader: null };
+  const arrived = {
+    ...model,
+    route,
+    pendingInvite: null,
+    pendingLinkedBook: null,
+    pendingJump: null,
+    clubError: null,
+  };
+  if (route._tag === "Home") return [{ ...arrived, ...noClub }, []];
+  const { groupRef, invite = null, book = null } = route;
   const alreadyShowing =
     model.currentGroup !== null && groupUrlName(model.currentGroup) === groupRef;
   return [
-    // The token is held rather than acted on: only the club's own answer says
-    // whether this reader still needs it.
     {
-      ...model,
-      route,
-      pendingInvite: invite ?? null,
-      pendingLinkedBook: book ?? null,
-      pendingJump: null,
-      clubError: null,
-      currentGroup: alreadyShowing ? model.currentGroup : null,
-      membership: alreadyShowing ? model.membership : null,
-      members: alreadyShowing ? model.members : [],
-      reader: alreadyShowing ? model.reader : null,
+      ...arrived,
+      // The token is held rather than acted on: only the club's own answer says
+      // whether this reader still needs it.
+      pendingInvite: invite,
+      pendingLinkedBook: book,
+      ...(alreadyShowing ? undefined : { ...noClub, membership: null, members: [] }),
     },
     [LoadGroup({ groupRef })],
   ];
@@ -1341,7 +1340,7 @@ const commitSelection = (
   selection: ReaderSelection,
   sourceId: string,
   intent: "note" | "highlight",
-): Update => {
+): Next => {
   const highlight = selectionHighlight(sourceId, selection);
   return updateNotesSlice(
     model,
@@ -1353,19 +1352,20 @@ const commitSelection = (
 
 /** A book uploaded without a title gets the one its file carries, saved for the
  *  whole club the first time someone allowed to name it opens the book. */
-const saveParsedTitle = (model: Model, before: ReaderWorkspace, opened: ReaderWorkspace) => {
-  const { title, sourceId } = opened;
-  const group = model.currentGroup;
-  if (before.title !== null || title === null || group === null) return [];
-  const book = sourceById(group, sourceId);
-  return book === null ||
-    (book.title ?? "") !== "" ||
-    !permits(model.membership?.role ?? "visitor", GroupAction.RenameBook)
-    ? []
-    : [SaveParsedBookTitle({ groupRef: groupUrlName(group), sourceId, title })];
-};
+const saveParsedTitle =
+  (before: ReaderWorkspace): Step =>
+  (model) => {
+    const { reader: opened, currentGroup: group } = model;
+    if (before.title !== null || opened === null || opened.title === null || group === null)
+      return [model, []];
+    const { title, sourceId } = opened;
+    const book = sourceById(group, sourceId);
+    return book === null || (book.title ?? "") !== "" || !can(model, GroupAction.RenameBook)
+      ? [model, []]
+      : [model, [SaveParsedBookTitle({ groupRef: groupUrlName(group), sourceId, title })]];
+  };
 
-const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
+const updateReaderSlice = (model: Model, message: ReaderMessage): Next => {
   if (message._tag === "SelectedReaderSource") {
     const [opened, commands] = updateReader(openReader(message), message);
     // Another club's notes stay in the Model until this club's connection
@@ -1376,28 +1376,22 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
         : [];
     return [{ ...model, reader: { ...opened, highlights } }, commands];
   }
-  if (model.reader === null) return [model, []];
-  const { selection, sourceId } = model.reader;
-  const [nextReader, readerCommands] = updateReader(model.reader, message);
-  const withReader: Model = { ...model, reader: nextReader };
-  // A click on a painted highlight is the reader pointing at a note.
-  if (message._tag === "ClickedEpubHighlight") {
-    const [focused, focusCommands] = updateNotesSlice(
-      withReader,
-      FocusedNoteHighlight({ highlightId: message.highlightId }),
-    );
-    return [focused, [...readerCommands, ...focusCommands]];
-  }
-  if (message._tag !== "CommittedReaderSelection" || selection === null) {
-    return [withReader, [...readerCommands, ...saveParsedTitle(model, model.reader, nextReader)]];
-  }
-  const [committed, noteCommands] = commitSelection(
-    withReader,
-    selection,
-    sourceId,
-    message.intent,
-  );
-  return [committed, [...readerCommands, ...noteCommands]];
+  const before = model.reader;
+  if (before === null) return [model, []];
+  return combine(model, [
+    (current) => tellReader(current, message),
+    (current) => {
+      // A click on a painted highlight is the reader pointing at a note.
+      if (message._tag === "ClickedEpubHighlight")
+        return updateNotesSlice(
+          current,
+          FocusedNoteHighlight({ highlightId: message.highlightId }),
+        );
+      return message._tag === "CommittedReaderSelection" && before.selection !== null
+        ? commitSelection(current, before.selection, before.sourceId, message.intent)
+        : saveParsedTitle(before)(current);
+    },
+  ]);
 };
 
 /**
@@ -1405,7 +1399,7 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Update => {
  * was open is remembered per device. A jump held for some other book is
  * dropped, or it would fire whenever that book next happened to open.
  */
-const openBook = (model: Model, group: GroupSummary, sourceId: string): Update => {
+const openBook = (model: Model, group: GroupSummary, sourceId: string): Next => {
   const meta = group.sourceMeta[sourceId];
   if (meta === undefined) return [model, []];
   const open = model.reader;
@@ -1415,11 +1409,16 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Update =
   if (open?.sourceId === sourceId && publicIdFromGroupUrl(open.groupRef) === group.publicId) {
     return [{ ...model, reader: { ...open, bookMenuOpen: false } }, []];
   }
-  const [opened, commands] = updateReaderSlice(
-    { ...model, pendingJump: model.pendingJump?.sourceId === sourceId ? model.pendingJump : null },
-    SelectedReaderSource({ groupRef: groupUrlName(group), sourceId, kind: meta.kind }),
-  );
-  return [opened, [...commands, RememberSelectedSource({ groupId: group.groupId, sourceId })]];
+  const pendingJump = model.pendingJump?.sourceId === sourceId ? model.pendingJump : null;
+  const selected = SelectedReaderSource({
+    groupRef: groupUrlName(group),
+    sourceId,
+    kind: meta.kind,
+  });
+  return combine({ ...model, pendingJump }, [
+    (current) => updateReaderSlice(current, selected),
+    run(RememberSelectedSource({ groupId: group.groupId, sourceId })),
+  ]);
 };
 
 /**
@@ -1428,9 +1427,9 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Update =
  * after every Message is what lets the reader stay a slice that is told who is
  * reading rather than one that reaches into the session.
  */
-const reconcileReaderIdentity = ([model, commands]: Update): Update => {
+const reconcileReaderIdentity: Step = (model) => {
   const { reader: currentReader, currentGroup, session } = model;
-  if (currentReader === null) return [model, commands];
+  if (currentReader === null) return [model, []];
   const eligible =
     currentGroup !== null &&
     session._tag === "AuthenticatedSession" &&
@@ -1440,23 +1439,20 @@ const reconcileReaderIdentity = ([model, commands]: Update): Update => {
     currentReader.userId === session.user.id &&
     currentReader.groupId === currentGroup.groupId
   ) {
-    return [model, commands];
+    return [model, []];
   }
   // The membership flag can describe the account that loaded the roster.
   if (!eligible || !model.members.some((member) => member.id === session.user.id)) {
-    if (currentReader.userId === null) return [model, commands];
-    const [cleared] = updateReader(currentReader, ClearedReaderIdentity());
-    return [{ ...model, reader: cleared }, commands];
+    return currentReader.userId === null ? [model, []] : tellReader(model, ClearedReaderIdentity());
   }
-  const [identified, identifyCommands] = updateReader(
-    currentReader,
+  return tellReader(
+    model,
     IdentifiedReaderSession({
       userId: session.user.id,
       groupId: currentGroup.groupId,
       positionPolicy: model.settings.prefs.reader.readingPositionOpenPolicy,
     }),
   );
-  return [{ ...model, reader: identified }, [...commands, ...identifyCommands]];
 };
 
 /**
@@ -1465,18 +1461,15 @@ const reconcileReaderIdentity = ([model, commands]: Update): Update => {
  * Message is what keeps the reader showing what the preferences say, however
  * either side changed.
  */
-const reconcileReaderPrefs = ([model, commands]: Update): Update => {
-  const currentReader = model.reader;
-  if (currentReader === null) return [model, commands];
+const reconcileReaderPrefs: Step = (model) => {
   const { pdfPageLayout, smartArrows } = model.settings.prefs.reader;
-  const [relaid, layoutCommands]: ReaderUpdate =
-    currentReader.layout === pdfPageLayout
-      ? [currentReader, []]
-      : updateReader(currentReader, ChangedReaderLayout({ layout: pdfPageLayout }));
-  const reconciled = relaid.smartArrows === smartArrows ? relaid : { ...relaid, smartArrows };
-  return reconciled === currentReader
-    ? [model, commands]
-    : [{ ...model, reader: reconciled }, [...commands, ...layoutCommands]];
+  const [relaid, commands] =
+    model.reader === null || model.reader.layout === pdfPageLayout
+      ? [model, []]
+      : tellReader(model, ChangedReaderLayout({ layout: pdfPageLayout }));
+  return relaid.reader === null || relaid.reader.smartArrows === smartArrows
+    ? [relaid, commands]
+    : [{ ...relaid, reader: { ...relaid.reader, smartArrows } }, commands];
 };
 
 /** The viewer's club name and avatar are saved from settings, but the roster
@@ -1505,40 +1498,47 @@ const withViewerProfile = (model: Model, message: SettingsMessage): Model => {
  * Settings publishes a notice rather than raising a toast itself, so every toast
  * in the application is raised in one place. Raising it takes it off.
  */
-const updateSettingsSlice = (model: Model, message: SettingsMessage): Update => {
-  const [settings, commands] = updateSettings(model.settings, message);
-  const applied = withViewerProfile({ ...model, settings: { ...settings, notice: null } }, message);
-  // `updateSettings` only ever replaces `appearance` when it actually changes,
-  // so identity is enough to tell — neither renderer's content sits behind
-  // the app's `:root` custom properties, so a change has to be told directly
-  // to whichever one is open (a PDF re-renders its page; an EPUB restyles its
-  // iframe in place).
-  const appearance = settings.prefs.appearance;
-  const withColors =
-    appearance === model.settings.prefs.appearance || applied.reader === null
-      ? commands
-      : [
-          ...commands,
-          ApplyReaderColors({ tokens: resolveThemeTokens(appearance), kind: applied.reader.kind }),
-        ];
-  const notice = settings.notice;
-  if (notice === null) return [applied, withColors];
-  const [toasted, toastCommands] = withToast(
-    applied,
-    notice.tone === "error"
-      ? errorToast(notice.title, notice.body)
-      : infoToast(notice.title, notice.body),
+const updateSettingsSlice = (model: Model, message: SettingsMessage): Next => {
+  const [{ notice, ...settings }, commands] = updateSettings(model.settings, message);
+  const { appearance } = settings.prefs;
+  return combine(
+    withViewerProfile({ ...model, settings: { ...settings, notice: null } }, message),
+    [
+      run(...commands),
+      // `updateSettings` only ever replaces `appearance` when it actually changes,
+      // so identity is enough to tell — neither renderer's content sits behind
+      // the app's `:root` custom properties, so a change has to be told directly
+      // to whichever one is open (a PDF re-renders its page; an EPUB restyles its
+      // iframe in place).
+      (current) => [
+        current,
+        appearance === model.settings.prefs.appearance || current.reader === null
+          ? []
+          : [
+              ApplyReaderColors({
+                tokens: resolveThemeTokens(appearance),
+                kind: current.reader.kind,
+              }),
+            ],
+      ],
+      (current) =>
+        notice === null
+          ? [current, []]
+          : withToast(
+              current,
+              (notice.tone === "error" ? errorToast : infoToast)(notice.title, notice.body),
+            ),
+    ],
   );
-  return [toasted, [...withColors, ...toastCommands]];
 };
 
 /** A finished upload re-reads its club, which is what opens the reader on the
  *  book. The modal closes only if it still shows that book. */
-const updateUploadSlice = (model: Model, message: UploadMessage): Update => {
+const updateUploadSlice = (model: Model, message: UploadMessage): Next => {
   const [upload, commands] = updateUpload(model.upload, message);
   const withUpload = { ...model, upload };
   if (message._tag === "FailedBookUpload") {
-    return withToast(withUpload, errorToast("Upload failed", message.message));
+    return withError(withUpload, "Upload failed", message.message);
   }
   if (message._tag !== "UploadedBook") return [withUpload, commands];
   const group = routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
@@ -1560,7 +1560,7 @@ const updateUploadSlice = (model: Model, message: UploadMessage): Update => {
 
 /** Presence owns the club's roster, its books and its images, so what it
  *  changes is the host's own club state rather than a copy of it. */
-const updatePresenceSlice = (model: Model, message: PresenceMessage): Update => {
+const updatePresenceSlice = (model: Model, message: PresenceMessage): Next => {
   const [presence, commands] = updatePresence(model.presence, message);
   const withPresence = { ...model, presence };
   switch (message._tag) {
@@ -1572,14 +1572,16 @@ const updatePresenceSlice = (model: Model, message: PresenceMessage): Update => 
       }
       // The open book is gone, so the club falls back to its first remaining one.
       const next = message.group.sources[0];
-      const [opened, openCommands] =
-        next === undefined || message.group.sourceMeta[next] === undefined
-          ? [
-              { ...updated, reader: null },
-              [RememberSelectedSource({ groupId: message.group.groupId, sourceId: null })],
-            ]
-          : openBook(updated, message.group, next);
-      return [opened, [...commands, ...openCommands]];
+      return combine(updated, [
+        run(...commands),
+        (current) =>
+          next === undefined || message.group.sourceMeta[next] === undefined
+            ? [
+                { ...current, reader: null },
+                [RememberSelectedSource({ groupId: message.group.groupId, sourceId: null })],
+              ]
+            : openBook(current, message.group, next),
+      ]);
     }
     case "SavedBookMetadata":
       return routeShowsClub(model, message.group.publicId)
@@ -1590,77 +1592,77 @@ const updatePresenceSlice = (model: Model, message: PresenceMessage): Update => 
         ? [{ ...withPresence, members: message.members }, commands]
         : [withPresence, commands];
     case "FailedRoleChange":
-      return withToast(
-        withPresence,
-        errorToast("Role change failed", "Couldn't change that member's role."),
-      );
+      return withError(withPresence, "Role change failed", "Couldn't change that member's role.");
     case "FailedBookMetadata":
-      return withToast(withPresence, errorToast("Save failed", "Couldn't save that author."));
+      return withError(withPresence, "Save failed", "Couldn't save that author.");
     case "FailedBookDelete":
-      return withToast(withPresence, errorToast("Delete failed", "Couldn't delete that book."));
+      return withError(withPresence, "Delete failed", "Couldn't delete that book.");
     case "FailedBookDownload":
-      return withToast(withPresence, errorToast("Download failed", "Couldn't download that book."));
+      return withError(withPresence, "Download failed", "Couldn't download that book.");
     default:
       return [withPresence, commands];
   }
 };
 
-const updateInviteSlice = (model: Model, message: InviteMessage): Update => {
+const updateInviteSlice = (model: Model, message: InviteMessage): Next => {
   const [invite, commands] = updateInvite(model.invite, message);
   const withInvite = { ...model, invite };
   switch (message._tag) {
     case "SentInvite":
       return withToast(withInvite, infoToast("Invite sent", `Invited ${message.email}.`));
     case "FailedInvite":
-      return withToast(withInvite, errorToast("Invite failed", "Couldn't send that invite."));
+      return withError(withInvite, "Invite failed", "Couldn't send that invite.");
     case "FailedInviteLinkRotation":
-      return withToast(withInvite, errorToast("Failed", "Couldn't regenerate the link."));
+      return withError(withInvite, "Failed", "Couldn't regenerate the link.");
     case "FailedInviteLinkCopy":
-      return withToast(withInvite, errorToast("Copy failed", "Couldn't copy the link."));
+      return withError(withInvite, "Copy failed", "Couldn't copy the link.");
     default:
       return [withInvite, commands];
   }
 };
 
-export const update = (model: Model, message: Message): Update =>
-  reconcilePendingJump(
-    reconcileReaderIdentity(
-      reconcileReaderPrefs(reconcileGroupCatalog(model, updateSlices(model, message))),
-    ),
-  );
+export const update = (model: Model, message: Message): Next =>
+  combine(model, [
+    (current) => updateSlices(current, message),
+    reconcileGroupCatalog(model),
+    reconcileReaderPrefs,
+    reconcileReaderIdentity,
+    reconcilePendingJump,
+  ]);
 
 /** A loaded or changed club updates the shared catalog before leaving its workspace. */
-const reconcileGroupCatalog = (previous: Model, [model, commands]: Update): Update => {
-  const group = model.currentGroup;
-  if (
-    group === null ||
-    group === previous.currentGroup ||
-    model.session._tag !== "AuthenticatedSession" ||
-    model.membership?.isMember !== true
-  )
-    return [model, commands];
-  const groups = model.groups.some((entry) => entry.groupId === group.groupId)
-    ? model.groups.map((entry) => (entry.groupId === group.groupId ? group : entry))
-    : [...model.groups, group];
-  return [
-    { ...model, groups },
-    [...commands, RememberGroups({ userId: model.session.user.id, groups })],
-  ];
-};
+const reconcileGroupCatalog =
+  (previous: Model): Step =>
+  (model) => {
+    const group = model.currentGroup;
+    if (
+      group === null ||
+      group === previous.currentGroup ||
+      model.session._tag !== "AuthenticatedSession" ||
+      model.membership?.isMember !== true
+    )
+      return [model, []];
+    const groups = model.groups.some((entry) => entry.groupId === group.groupId)
+      ? model.groups.map((entry) => (entry.groupId === group.groupId ? group : entry))
+      : [...model.groups, group];
+    return [{ ...model, groups }, [RememberGroups({ userId: model.session.user.id, groups })]];
+  };
 
 /** Replays a jump that was waiting on its book. A reader still loading cannot
  *  resolve an anchor, so this waits for the book to report itself open. */
-const reconcilePendingJump = ([model, commands]: Update): Update => {
+const reconcilePendingJump: Step = (model) => {
   const { pendingJump, reader: currentReader } = model;
-  if (pendingJump === null || currentReader === null) return [model, commands];
-  if (currentReader.sourceId !== pendingJump.sourceId || currentReader.loading) {
-    return [model, commands];
-  }
-  const [jumped, jumpCommands] = updateReader(currentReader, JumpedToHighlight(pendingJump));
-  return [{ ...model, pendingJump: null, reader: jumped }, [...commands, ...jumpCommands]];
+  return pendingJump === null ||
+    currentReader?.sourceId !== pendingJump.sourceId ||
+    currentReader.loading
+    ? [model, []]
+    : tellReader({ ...model, pendingJump: null }, JumpedToHighlight(pendingJump));
 };
 
-const updateSlices = (model: Model, message: Message): Update => {
+const jumpToHighlight = ({ anchor, sourceId }: NoteHighlight): Message =>
+  JumpedToHighlight({ anchor, sourceId });
+
+const updateSlices = (model: Model, message: Message): Next => {
   switch (message._tag) {
     case "ToggledCommandPalette":
       return model.overlay._tag === "CommandPaletteOverlay"
@@ -1727,17 +1729,18 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [next, [...effects, PersistCommandHistory({ history })]];
     }
     case "CompletedPaletteAction":
+    case "RememberedSelectedSource":
+    case "RememberedGroups":
+    case "LeftTheApp":
       return [model, []];
     case "ChoseExpandedPane":
       return [{ ...model, expandedPane: message.pane }, []];
-    case "OpenedSettingsCategory": {
-      const [opened, effects] = updateSlices(model, OpenedOverlay({ overlay: SettingsOverlay() }));
-      const [next, categoryEffects] = updateSettingsSlice(
-        opened,
-        ChoseSettingsCategory({ category: message.category }),
-      );
-      return [next, [...effects, ...categoryEffects]];
-    }
+    case "OpenedSettingsCategory":
+      return combine(model, [
+        (current) => updateSlices(current, OpenedOverlay({ overlay: SettingsOverlay() })),
+        (current) =>
+          updateSettingsSlice(current, ChoseSettingsCategory({ category: message.category })),
+      ]);
   }
   if (
     message._tag === "JumpedToHighlight" &&
@@ -1759,18 +1762,20 @@ const updateSlices = (model: Model, message: Message): Update => {
     // A reference to note 3 is a way of pointing at note 3, so following one is
     // clicking it: the same jump, and therefore the same book-opening and the
     // same held anchor when the note lives in a book that is not open.
-    const [focused, commands] = updateNotesSlice(model, message);
-    const target = focused.notes.notes.find((note) => note.seq === message.seq);
-    const byId = new Map(focused.notes.notes.map((note) => [note.id, note] as const));
-    const highlight = target === undefined ? null : effectiveHighlight(target, byId);
-    // A note with no highlight of its own, and no ancestor carrying one, has no
-    // place in the book to go to. Focusing it in the panel is the whole answer.
-    if (highlight === null) return [focused, commands];
-    const [jumped, jumpCommands] = updateSlices(
-      focused,
-      JumpedToHighlight({ anchor: highlight.anchor, sourceId: highlight.sourceId }),
-    );
-    return [jumped, [...commands, ...jumpCommands]];
+    return combine(model, [
+      (current) => updateNotesSlice(current, message),
+      (current) => {
+        const { notes } = current.notes;
+        const target = notes.find((note) => note.seq === message.seq);
+        const byId = new Map(notes.map((note) => [note.id, note] as const));
+        const highlight = target === undefined ? null : effectiveHighlight(target, byId);
+        // A note with no highlight of its own, and no ancestor carrying one, has no
+        // place in the book to go to. Focusing it in the panel is the whole answer.
+        return highlight === null
+          ? [current, []]
+          : updateSlices(current, jumpToHighlight(highlight));
+      },
+    ]);
   }
   if (isNotesMessage(message)) return updateNotesSlice(model, message);
   if (isInfoMessage(message)) {
@@ -1784,8 +1789,7 @@ const updateSlices = (model: Model, message: Message): Update => {
   switch (message._tag) {
     case "LoadedSession": {
       const signingIn = model.overlay._tag === "LoginOverlay";
-      const sameReader =
-        model.session._tag === "AuthenticatedSession" && model.session.user.id === message.user.id;
+      const sameReader = isCurrentUser(model, message.user.id);
       // A club asked for while signed out was refused, and only signing in makes
       // it worth asking again.
       const wasRefused =
@@ -1811,9 +1815,7 @@ const updateSlices = (model: Model, message: Message): Update => {
           groups:
             sameReader && model.groups.length > 0 ? model.groups : cachedGroups(message.user.id),
           groupsStatus: "loading",
-          accountPasskeys: sameReader ? model.accountPasskeys : [],
-          hasPassword: sameReader ? model.hasPassword : false,
-          accountSecurityStatus: sameReader ? model.accountSecurityStatus : "idle",
+          ...(sameReader ? undefined : noAccountSecurity),
           // The login modal stays up long enough to say it worked; the page
           // behind it was already where the reader wanted to be.
           ...blankLogin,
@@ -1831,14 +1833,15 @@ const updateSlices = (model: Model, message: Message): Update => {
     case "SessionExpired": {
       if (model.session._tag !== "AuthenticatedSession") return [model, []];
       const [anonymous] = update(model, NoSession());
-      const [prompted, commands] = withToast(
+      const [prompted, commands] = withError(
         {
           ...anonymous,
           overlay: LoginOverlay(),
           ...blankLogin,
           resumeUploadAfterLogin: model.overlay._tag === "UploadOverlay",
         },
-        errorToast("Session expired", "Please sign in again. Your session is no longer valid."),
+        "Session expired",
+        "Please sign in again. Your session is no longer valid.",
       );
       return [prompted, [ForgetSession(), ...commands]];
     }
@@ -1851,9 +1854,7 @@ const updateSlices = (model: Model, message: Message): Update => {
           session: AnonymousSession(),
           groups: [],
           groupsStatus: "idle",
-          accountPasskeys: [],
-          hasPassword: false,
-          accountSecurityStatus: "idle",
+          ...noAccountSecurity,
         },
         [],
       ];
@@ -1867,19 +1868,15 @@ const updateSlices = (model: Model, message: Message): Update => {
           ? { ...model, overlay: message.overlay, ...blankLogin }
           : { ...model, overlay: message.overlay };
       switch (message.overlay._tag) {
-        case "SettingsOverlay": {
-          const [next, commands] = updateSettingsSlice(opened, OpenedSettings());
-          const [reloading, reloadCommands] = reloadAccountSecurity(next);
-          return [reloading, [...reloadCommands, ...commands]];
-        }
+        case "SettingsOverlay":
+          return combine(opened, [
+            reloadAccountSecurity,
+            (current) => updateSettingsSlice(current, OpenedSettings()),
+          ]);
         case "InviteOverlay":
           return updateInviteSlice(
             opened,
-            OpenedInvite(
-              message.overlay.sourceId === undefined
-                ? { groupRef: message.overlay.groupRef }
-                : { groupRef: message.overlay.groupRef, sourceId: message.overlay.sourceId },
-            ),
+            OpenedInvite(bookInvite(message.overlay.groupRef, message.overlay.sourceId)),
           );
         case "UploadOverlay":
           return [{ ...opened, upload: initialUploadModel() }, []];
@@ -1889,17 +1886,14 @@ const updateSlices = (model: Model, message: Message): Update => {
           // The people page nests the roster inside the invite controls, so both
           // are told the modal opened.
           const groupRef = groupUrlName(group);
-          const [shown, presenceCommands] = updatePresenceSlice(
-            opened,
-            OpenedPresence({ groupRef }),
-          );
-          const [invited, inviteCommands] = updateInviteSlice(
-            shown,
-            OpenedInvite(
-              model.reader === null ? { groupRef } : { groupRef, sourceId: model.reader.sourceId },
-            ),
-          );
-          return [invited, [...presenceCommands, ...inviteCommands]];
+          return combine(opened, [
+            (current) => updatePresenceSlice(current, OpenedPresence({ groupRef })),
+            (current) =>
+              updateInviteSlice(
+                current,
+                OpenedInvite(bookInvite(groupRef, model.reader?.sourceId)),
+              ),
+          ]);
         }
         default:
           return [opened, []];
@@ -1986,24 +1980,19 @@ const updateSlices = (model: Model, message: Message): Update => {
     case "SubmittedLogin":
       // A typed password is the shortcut; without one the server mails a code.
       // A wrong password does not lock anyone out — clearing it asks for a code.
-      return [
-        { ...model, loginBusy: true, loginError: null },
-        [
-          model.loginPassword === ""
-            ? StartLogin({ email: model.loginEmail })
-            : PasswordLogin({ email: model.loginEmail, password: model.loginPassword }),
-        ],
-      ];
+      return submitLogin(
+        model,
+        model.loginPassword === ""
+          ? StartLogin({ email: model.loginEmail })
+          : PasswordLogin({ email: model.loginEmail, password: model.loginPassword }),
+      );
     case "SubmittedLoginCode":
-      return [
-        { ...model, loginBusy: true, loginError: null },
-        [VerifyLoginCode({ email: model.loginEmail, code: model.loginCode })],
-      ];
+      return submitLogin(
+        model,
+        VerifyLoginCode({ email: model.loginEmail, code: model.loginCode }),
+      );
     case "RequestedPasskeyLogin":
-      return [
-        { ...model, loginBusy: true, loginError: null },
-        [PasskeyLogin({ email: model.loginEmail })],
-      ];
+      return submitLogin(model, PasskeyLogin({ email: model.loginEmail }));
     case "SentLoginCode":
       return [{ ...model, loginStep: "code", loginBusy: false }, []];
     case "FailedLogin":
@@ -2040,9 +2029,10 @@ const updateSlices = (model: Model, message: Message): Update => {
       // so a refusal is only worth saying when there is nothing behind it.
       return model.groups.length > 0
         ? [failed, []]
-        : withToast(
+        : withError(
             failed,
-            errorToast("Couldn't load your clubs", "You appear to be offline. Try again later."),
+            "Couldn't load your clubs",
+            "You appear to be offline. Try again later.",
           );
     }
     case "ChangedNewGroupName":
@@ -2060,9 +2050,10 @@ const updateSlices = (model: Model, message: Message): Update => {
         : [{ ...model, newGroupPending: true }, [CreateGroup({ displayName: model.newGroupName })]];
     case "FailedCreateGroup": {
       const sentence = clubNameErrorMessage(message.error);
-      return withToast(
+      return withError(
         { ...model, newGroupPending: false, newGroupError: sentence },
-        errorToast("Invalid club name", sentence),
+        "Invalid club name",
+        sentence,
       );
     }
     case "CreatedGroup":
@@ -2079,7 +2070,7 @@ const updateSlices = (model: Model, message: Message): Update => {
           newGroupError: null,
           currentGroup: message.group,
         },
-        [PushUrl({ href: hrefFor(Club({ groupRef: groupUrlName(message.group) })) })],
+        [PushUrl({ href: clubHref(message.group) })],
       ];
     case "RenamedGroup": {
       // A rename keeps the reader where they are, under the club's new URL: the
@@ -2090,7 +2081,7 @@ const updateSlices = (model: Model, message: Message): Update => {
       if (!routeShowsClub(model, message.group.publicId)) return [{ ...model, groups }, []];
       return [
         { ...model, groups, currentGroup: message.group },
-        [ReplaceUrl({ href: hrefFor(Club({ groupRef: groupUrlName(message.group) })) })],
+        [ReplaceUrl({ href: clubHref(message.group) })],
       ];
     }
     case "JoinedGroup":
@@ -2100,17 +2091,7 @@ const updateSlices = (model: Model, message: Message): Update => {
       if (!routeShowsClub(model, message.group.publicId)) return [model, []];
       return [
         { ...model, currentGroup: message.group },
-        [
-          ReplaceUrl({
-            href: hrefFor(
-              Club(
-                model.pendingLinkedBook === null
-                  ? { groupRef: groupUrlName(message.group) }
-                  : { groupRef: groupUrlName(message.group), book: model.pendingLinkedBook },
-              ),
-            ),
-          }),
-        ],
+        [ReplaceUrl({ href: clubHref(message.group, model.pendingLinkedBook) })],
       ];
     case "LoadedGroup": {
       if (model.route._tag !== "Club" || model.route.groupRef !== message.groupRef) {
@@ -2124,40 +2105,28 @@ const updateSlices = (model: Model, message: Message): Update => {
           [JoinGroup({ groupRef: groupUrlName(message.group), token: model.pendingInvite })],
         ];
       }
-      const loaded = {
-        ...model,
-        pendingInvite: null,
-        clubError: null,
-        currentGroup: message.group,
-        membership: message.membership,
-        members: message.members,
-      };
+      const { group } = message;
       const linkedBook = model.pendingLinkedBook;
-      if (linkedBook !== null && message.group.sources.includes(linkedBook)) {
-        const [opened, commands] = openBook(
-          { ...loaded, pendingLinkedBook: null },
-          message.group,
-          linkedBook,
-        );
-        return [
-          opened,
-          [
-            ...commands,
-            ReplaceUrl({ href: hrefFor(Club({ groupRef: groupUrlName(message.group) })) }),
-          ],
-        ];
-      }
-      // A club is its open book, so loading one asks which book this device
-      // was last reading before deciding what the page shows.
-      return [
-        { ...loaded, pendingLinkedBook: null },
+      return combine(
+        {
+          ...model,
+          pendingInvite: null,
+          pendingLinkedBook: null,
+          clubError: null,
+          currentGroup: group,
+          membership: message.membership,
+          members: message.members,
+        },
         [
-          RestoreSelectedSource({ groupId: message.group.groupId }),
-          ...(linkedBook === null
-            ? []
-            : [ReplaceUrl({ href: hrefFor(Club({ groupRef: groupUrlName(message.group) })) })]),
+          // A club is its open book, so loading one asks which book this device
+          // was last reading before deciding what the page shows.
+          (current) =>
+            linkedBook !== null && group.sources.includes(linkedBook)
+              ? openBook(current, group, linkedBook)
+              : [current, [RestoreSelectedSource({ groupId: group.groupId })]],
+          run(...(linkedBook === null ? [] : [ReplaceUrl({ href: clubHref(group) })])),
         ],
-      ];
+      );
     }
     case "FailedGroup":
       if (model.route._tag !== "Club" || model.route.groupRef !== message.groupRef) {
@@ -2181,9 +2150,6 @@ const updateSlices = (model: Model, message: Message): Update => {
         ? [model, []]
         : openBook(model, group, stored);
     }
-    case "RememberedSelectedSource":
-    case "RememberedGroups":
-      return [model, []];
     case "SelectedBook":
       return model.currentGroup === null
         ? [model, []]
@@ -2196,9 +2162,7 @@ const updateSlices = (model: Model, message: Message): Update => {
           : message.title.trim();
       const currentTitle = sourceById(model.currentGroup, message.sourceId)?.title ?? null;
       if (title === "" || title === currentTitle) {
-        if (model.reader === null) return [model, []];
-        const [cancelled, cancelCommands] = updateReader(model.reader, CancelledBookRename());
-        return [{ ...model, reader: cancelled }, cancelCommands];
+        return tellReader(model, CancelledBookRename());
       }
       return [
         model,
@@ -2245,23 +2209,25 @@ const updateSlices = (model: Model, message: Message): Update => {
         : [model, []];
     case "FailedAccountSecurity":
       return isCurrentUser(model, message.userId)
-        ? withToast(
+        ? withError(
             { ...model, accountSecurityStatus: "failed" },
-            errorToast("Account", "Couldn't load your sign-in methods."),
+            "Account",
+            "Couldn't load your sign-in methods.",
           )
         : [model, []];
-    case "CompletedAccountAction": {
-      const [toasted, toastCommands] = withToast(
+    case "CompletedAccountAction":
+      return combine(
         { ...model, accountBusy: false, passkeyLabel: "", currentPassword: "", newPassword: "" },
-        infoToast(message.title, message.message),
+        [
+          (current) => withToast(current, infoToast(message.title, message.message)),
+          reloadAccountSecurity,
+        ],
       );
-      const [reloading, reloadCommands] = reloadAccountSecurity(toasted);
-      return [reloading, [...toastCommands, ...reloadCommands]];
-    }
     case "FailedAccountAction":
-      return withToast(
+      return withError(
         { ...model, accountBusy: false },
-        errorToast("Account", accountErrorMessage(message.error)),
+        "Account",
+        accountErrorMessage(message.error),
       );
     case "ChangedPasskeyLabel":
       return [{ ...model, passkeyLabel: message.label }, []];
@@ -2288,26 +2254,22 @@ const updateSlices = (model: Model, message: Message): Update => {
       return [model, [PushUrl({ href: message.href })]];
     case "LeftForExternalUrl":
       return [model, [LoadExternalUrl({ href: message.href })]];
-    case "LeftTheApp":
-      return [model, []];
     case "FailedJoin": {
-      const [told, toastCommands] = withToast(
-        model,
-        errorToast("Invite failed", "That invite link isn't valid."),
-      );
+      const [told, commands] = withError(model, "Invite failed", "That invite link isn't valid.");
       // The club was held back until the invite settled, so it is asked for again.
       return model.route._tag === "Club" &&
         routeShowsClub(model, publicIdFromGroupUrl(message.groupRef))
-        ? [told, [...toastCommands, LoadGroup({ groupRef: model.route.groupRef })]]
-        : [told, toastCommands];
+        ? [told, [...commands, LoadGroup({ groupRef: model.route.groupRef })]]
+        : [told, commands];
     }
     case "FailedClientCommand":
-      return withToast(model, errorToast("Something went wrong", message.message));
+      return withError(model, "Something went wrong", message.message);
     case "CompletedPasskeyRegistration":
       if (message.error !== null) {
-        return withToast(
+        return withError(
           { ...model, accountBusy: false },
-          errorToast("Passkey failed", accountErrorMessage(message.error)),
+          "Passkey failed",
+          accountErrorMessage(message.error),
         );
       }
       return reloadAccountSecurity({ ...model, accountBusy: false, passkeyLabel: "" });
@@ -2355,46 +2317,30 @@ const paletteSubscriptions = makePaletteSubscriptions<Model>(
 
 const uploadSubscriptions = makeUploadSubscriptions<Model>((model) => model.upload);
 
-/** The workspace layout follows one breakpoint: a media-query listener is the
- *  browser fact, the Model holds the answer. */
-const viewportSubscriptions = Subscription.make<Model, Message>()((entry) => ({
-  viewport: entry(
-    {},
-    {
-      modelToDependencies: () => ({}),
-      dependenciesToStream: () =>
-        Subscription.fromEvent<MediaQueryListEvent, Message>({
-          target: () => globalThis.matchMedia(MOBILE_VIEWPORT_QUERY),
-          type: "change",
-          toMessage: (event) => ResizedViewport({ viewport: event.matches ? "narrow" : "wide" }),
-        }),
-    },
-  ),
-}));
+const windowEvent = (type: string, message: Message) =>
+  Subscription.fromEvent<Event, Message>({
+    target: () => globalThis.window,
+    type,
+    toMessage: () => message,
+  });
 
-const connectivitySubscriptions = Subscription.make<Model, Message>()((entry) => ({
-  online: entry(
-    {},
-    {
-      modelToDependencies: () => ({}),
-      dependenciesToStream: () =>
-        Stream.merge(
-          Subscription.fromEvent<Event, Message>({
-            target: globalThis.window,
-            type: "online",
-            toMessage: () => ChangedOnline({ online: true }),
-          }),
-          Subscription.fromEvent<Event, Message>({
-            target: globalThis.window,
-            type: "offline",
-            toMessage: () => ChangedOnline({ online: false }),
-          }),
-        ),
-    },
+const shellSubscriptions = Subscription.make<Model, Message>()((entry) => ({
+  sessionExpiry: Subscription.persistent(windowEvent(SESSION_EXPIRED_EVENT, SessionExpired())),
+  online: Subscription.persistent(
+    Stream.merge(
+      windowEvent("online", ChangedOnline({ online: true })),
+      windowEvent("offline", ChangedOnline({ online: false })),
+    ),
   ),
-}));
-
-const overlaySubscriptions = Subscription.make<Model, Message>()((entry) => ({
+  /** The workspace layout follows one breakpoint: a media-query listener is the
+   *  browser fact, the Model holds the answer. */
+  viewport: Subscription.persistent(
+    Subscription.fromEvent<MediaQueryListEvent, Message>({
+      target: () => globalThis.matchMedia(MOBILE_VIEWPORT_QUERY),
+      type: "change",
+      toMessage: (event) => ResizedViewport({ viewport: event.matches ? "narrow" : "wide" }),
+    }),
+  ),
   overlayDismissal: entry(
     { open: Schema.Boolean },
     {
@@ -2409,9 +2355,6 @@ const overlaySubscriptions = Subscription.make<Model, Message>()((entry) => ({
         ),
     },
   ),
-}));
-
-const splitSubscriptions = Subscription.make<Model, Message>()((entry) => ({
   splitDrag: entry(
     { dragging: Schema.Boolean },
     {
@@ -2425,37 +2368,18 @@ const splitSubscriptions = Subscription.make<Model, Message>()((entry) => ({
               target: globalThis.window,
               type: "pointermove",
               toMessage: (event) => {
-                const layout = globalThis.document?.querySelector(".workspace-layout");
-                if (layout === null || layout === undefined) return Option.none();
-                const box = layout.getBoundingClientRect();
-                if (box.width === 0) return Option.none();
+                const box = globalThis.document
+                  ?.querySelector(".workspace-layout")
+                  ?.getBoundingClientRect();
+                if (box === undefined || box.width === 0) return Option.none();
                 const share = ((event.clientX - box.left) / box.width) * 100;
                 return Option.some(MovedSplitDivider({ share }));
               },
             }),
-            Subscription.fromEvent<PointerEvent, Message>({
-              target: globalThis.window,
-              type: "pointerup",
-              toMessage: () => EndedSplitDrag(),
-            }),
+            windowEvent("pointerup", EndedSplitDrag()),
           ),
           Effect.sync(() => dragging),
         ),
-    },
-  ),
-}));
-
-const sessionSubscriptions = Subscription.make<Model, Message>()((entry) => ({
-  sessionExpiry: entry(
-    {},
-    {
-      modelToDependencies: () => ({}),
-      dependenciesToStream: () =>
-        Subscription.fromEvent<Event, Message>({
-          target: globalThis.window,
-          type: SESSION_EXPIRED_EVENT,
-          toMessage: () => SessionExpired(),
-        }),
     },
   ),
 }));
@@ -2464,23 +2388,16 @@ const sessionSubscriptions = Subscription.make<Model, Message>()((entry) => ({
 // still supports iOS Safari versions without Object.hasOwn, which that helper
 // uses while the application module is being evaluated.
 const subscriptions = {
-  ...sessionSubscriptions,
+  ...shellSubscriptions,
   ...paletteSubscriptions,
   ...noteAgentSubscriptions,
   ...readerSubscriptions,
   ...commandShortcutSubscriptions,
   ...uploadSubscriptions,
-  ...viewportSubscriptions,
-  ...connectivitySubscriptions,
-  ...overlaySubscriptions,
-  ...splitSubscriptions,
 };
 
 const paneClass = (base: string, hidden: boolean): string =>
   hidden ? `${base} split-pane--hidden` : base;
-
-const jumpToHighlight = (highlight: NoteHighlight): Message =>
-  JumpedToHighlight({ anchor: highlight.anchor, sourceId: highlight.sourceId });
 
 const notesPanelLazy = createLazy();
 
@@ -2536,7 +2453,7 @@ const workspaceLayoutView = (
   h: HtmlBuilder<Message>,
 ): Html => {
   const narrow = model.viewport === "narrow";
-  const viewerId = model.session._tag === "AuthenticatedSession" ? model.session.user.id : "";
+  const viewerId = viewerOf(model)?.id ?? "";
   // Most frames carry a reader or chrome message the notes never see. Every
   // argument is the Model's own reference or a primitive, so the panel is
   // rebuilt only when something it shows changed.
@@ -2590,10 +2507,10 @@ const workspaceLayoutView = (
                 InvokedUserCommand({ id: `book.${model.currentGroup?.groupId}.${sourceId}` }),
               onCommand: (id) => InvokedUserCommand({ id }),
               // Renaming a book is a permission, not a decoration.
-              onRenameBook: permits(model.membership?.role ?? "visitor", GroupAction.RenameBook)
+              onRenameBook: can(model, GroupAction.RenameBook)
                 ? (sourceId, title) => RequestedBookRename({ sourceId, title })
                 : null,
-              onAddBook: permits(model.membership?.role ?? "visitor", GroupAction.UploadBook)
+              onAddBook: can(model, GroupAction.UploadBook)
                 ? InvokedUserCommand({ id: "club.upload" })
                 : null,
               readerOnlyControl: narrow
@@ -2608,18 +2525,16 @@ const workspaceLayoutView = (
           ),
         ],
       ),
-      ...(narrow
-        ? []
-        : [
-            h.div(
-              [
-                h.Key("divider"),
-                h.Class("split-divider"),
-                h.OnPointerDown(() => Option.some(StartedSplitDrag())),
-              ],
-              [],
-            ),
-          ]),
+      narrow
+        ? null
+        : h.div(
+            [
+              h.Key("divider"),
+              h.Class("split-divider"),
+              h.OnPointerDown(() => Option.some(StartedSplitDrag())),
+            ],
+            [],
+          ),
       h.div(
         [
           h.Key("notes"),
@@ -2642,10 +2557,20 @@ const workspaceLayoutView = (
         track,
         // A transparent sheet over both panes for the length of the drag, so a
         // press that starts on the divider cannot be stolen by the book.
-        ...(model.splitDragging ? [h.div([h.Class("split-overlay")], [])] : []),
+        model.splitDragging ? h.div([h.Class("split-overlay")], []) : null,
       ],
     );
   }
+  const pageTab = (pane: "reader" | "notes", label: string): Html =>
+    buttonView(
+      h,
+      {
+        title: `Show ${pane}`,
+        onClick: SwitchedReaderPane({ pane }),
+        attributes: [h.AriaPressed(String(activeReader.pane === pane))],
+      },
+      [label],
+    );
   return h.div(
     [h.Class("workspace-layout pager")],
     [
@@ -2653,43 +2578,24 @@ const workspaceLayoutView = (
       h.div(
         [h.Class("pager-tabs")],
         activeReader.selection === null
-          ? [
-              h.button(
-                [
-                  h.Type("button"),
-                  h.AriaPressed(String(activeReader.pane === "reader")),
-                  h.OnClick(SwitchedReaderPane({ pane: "reader" })),
-                  h.Title("Show reader"),
-                ],
-                ["Reader"],
-              ),
-              h.button(
-                [
-                  h.Type("button"),
-                  h.AriaPressed(String(activeReader.pane === "notes")),
-                  h.OnClick(SwitchedReaderPane({ pane: "notes" })),
-                  h.Title("Show notes"),
-                ],
-                ["Notes"],
-              ),
-            ]
+          ? [pageTab("reader", "Reader"), pageTab("notes", "Notes")]
           : [
-              h.button(
-                [
-                  h.Type("button"),
-                  h.Class("pager-add-note"),
-                  h.OnClick(CommittedReaderSelection({ intent: "note" })),
-                  h.Title("Add a note on this selection"),
-                ],
+              buttonView(
+                h,
+                {
+                  className: "pager-add-note",
+                  title: "Add a note on this selection",
+                  onClick: CommittedReaderSelection({ intent: "note" }),
+                },
                 ["Add Note"],
               ),
-              h.button(
-                [
-                  h.Type("button"),
-                  h.Class("pager-add-note pager-highlight"),
-                  h.OnClick(CommittedReaderSelection({ intent: "highlight" })),
-                  h.Title("Highlight this selection"),
-                ],
+              buttonView(
+                h,
+                {
+                  className: "pager-add-note pager-highlight",
+                  title: "Highlight this selection",
+                  onClick: CommittedReaderSelection({ intent: "highlight" }),
+                },
                 ["Highlight"],
               ),
             ],
@@ -2726,7 +2632,7 @@ export const overlayView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
           model.settings,
           {
             book: model.currentGroup === null ? null : settingsBook(model, model.currentGroup),
-            signedIn: model.session._tag === "AuthenticatedSession",
+            signedIn: viewerOf(model) !== null,
             onClose: ClosedOverlay(),
             accountSection: accountSectionView(model, h),
           },
@@ -2751,17 +2657,15 @@ export const overlayView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
           {
             group,
             ...roster,
-            viewerId: model.session._tag === "AuthenticatedSession" ? model.session.user.id : "",
+            viewerId: viewerOf(model)?.id ?? "",
             onClose: ClosedOverlay(),
             inviteControls: inviteControlsView(
               model.invite,
-              model.reader === null
-                ? { group, children: [presencePeopleView(model.presence, roster, h)] }
-                : {
-                    group,
-                    sourceId: model.reader.sourceId,
-                    children: [presencePeopleView(model.presence, roster, h)],
-                  },
+              {
+                group,
+                ...(model.reader && { sourceId: model.reader.sourceId }),
+                children: [presencePeopleView(model.presence, roster, h)],
+              },
               h,
             ),
             backupControls: [backupControlsView(model.settings, group, h)],
@@ -2793,7 +2697,7 @@ export const overlayView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
 /** The club's own profile for the settings modal: who the reader is inside this
  *  club, which is a roster entry rather than the account. */
 const settingsBook = (model: Model, group: GroupSummary) => {
-  const viewerId = model.session._tag === "AuthenticatedSession" ? model.session.user.id : "";
+  const viewerId = viewerOf(model)?.id ?? "";
   const me = model.members.find((member) => member.id === viewerId);
   const profile =
     me?.avatarImageId === undefined
@@ -2805,7 +2709,7 @@ const settingsBook = (model: Model, group: GroupSummary) => {
 /** A double-click turns the text into a field that saves on blur or Enter and
  *  abandons on Escape. */
 const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): Html => {
-  if (!permits(model.membership?.role ?? "visitor", GroupAction.RenameClub)) {
+  if (!can(model, GroupAction.RenameClub)) {
     return h.h1([], [value]);
   }
   return model.renamingClub
@@ -2834,14 +2738,14 @@ const backToClubs = (className: string, h: HtmlBuilder<Message>): Html =>
   h.a([h.Class(className), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")], ["\u2039"]);
 
 const settingsButton = (className: string, h: HtmlBuilder<Message>): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.Class(`${className} icon-button`),
-      h.AriaLabel("settings"),
-      h.Title("Settings"),
-      h.OnClick(InvokedUserCommand({ id: "app.settings" })),
-    ],
+  buttonView(
+    h,
+    {
+      className: `${className} icon-button`,
+      ariaLabel: "settings",
+      title: "Settings",
+      onClick: InvokedUserCommand({ id: "app.settings" }),
+    },
     [settingsIconView(h)],
   );
 
@@ -2899,78 +2803,74 @@ const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("home-top-buttons")],
     [
-      ...(model.session._tag === "AuthenticatedSession"
-        ? [settingsButton("home-settings-button", h)]
-        : []),
+      viewerOf(model) === null ? null : settingsButton("home-settings-button", h),
       infoButton("home-info-button", h),
     ],
   );
 
 /** The card's top-right corner: who you are, or the way in. */
-const loginCorner = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
+const loginCorner = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const { session } = model;
+  return h.div(
     [h.Class("home-corner home-corner--login")],
-    model.session._tag === "LoadingSession"
-      ? [loadingView(h, "loading--inline")]
-      : model.session._tag === "AuthenticatedSession"
-        ? [
-            h.div(
+    [
+      session._tag === "LoadingSession"
+        ? loadingView(h, "loading--inline")
+        : session._tag === "AuthenticatedSession"
+          ? h.div(
               [h.Class("login login--authed")],
               [
-                h.span([h.Class("login-email")], [model.session.user.email]),
-                h.button(
-                  [
-                    h.Type("button"),
-                    h.Class("login-link plain-button"),
-                    h.Title("Sign out"),
-                    h.OnClick(InvokedUserCommand({ id: "app.sign-out" })),
-                  ],
+                h.span([h.Class("login-email")], [session.user.email]),
+                buttonView(
+                  h,
+                  {
+                    className: "login-link plain-button",
+                    title: "Sign out",
+                    onClick: InvokedUserCommand({ id: "app.sign-out" }),
+                  },
                   ["sign out"],
                 ),
               ],
-            ),
-          ]
-        : [
-            h.button(
-              [
-                h.Type("button"),
-                h.Class("login-signin"),
-                h.Title("Sign in"),
-                h.OnClick(InvokedUserCommand({ id: "app.sign-in" })),
-              ],
+            )
+          : buttonView(
+              h,
+              {
+                className: "login-signin",
+                title: "Sign in",
+                onClick: InvokedUserCommand({ id: "app.sign-in" }),
+              },
               ["sign in"],
             ),
-          ],
+    ],
   );
+};
 
-const clubList = (model: Model, h: HtmlBuilder<Message>): Html =>
-  model.session._tag === "LoadingSession"
-    ? loadingView(h, "loading--home-clubs")
-    : model.session._tag === "AuthenticatedSession"
-      ? model.groups.length === 0
-        ? model.groupsStatus === "loading"
-          ? loadingView(h, "loading--home-clubs")
-          : h.span(
-              [h.Class("home-existing-label")],
-              [
-                model.groupsStatus === "failed"
-                  ? "clubs unavailable \u2014 reconnect to try again"
-                  : "no clubs yet \u2014 create one above",
-              ],
-            )
-        : model.groupsStatus === "loading" || model.groupsStatus === "failed"
-          ? h.div(
-              [h.Class("home-club-results")],
-              [
-                clubListItems(model, h),
-                h.span(
-                  [h.Class("home-clubs-status"), h.Role("status")],
-                  [model.groupsStatus === "loading" ? "refreshing clubs…" : "showing saved clubs"],
-                ),
-              ],
-            )
-          : clubListItems(model, h)
-      : h.span([h.Class("home-existing-label")], ["sign in to see your clubs"]);
+const clubList = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const { session, groupsStatus } = model;
+  const note = (text: string): Html => h.span([h.Class("home-existing-label")], [text]);
+  if (session._tag === "AnonymousSession") return note("sign in to see your clubs");
+  const loading = groupsStatus === "loading";
+  if (session._tag === "LoadingSession" || (loading && model.groups.length === 0))
+    return loadingView(h, "loading--home-clubs");
+  if (model.groups.length === 0)
+    return note(
+      groupsStatus === "failed"
+        ? "clubs unavailable \u2014 reconnect to try again"
+        : "no clubs yet \u2014 create one above",
+    );
+  return loading || groupsStatus === "failed"
+    ? h.div(
+        [h.Class("home-club-results")],
+        [
+          clubListItems(model, h),
+          h.span(
+            [h.Class("home-clubs-status"), h.Role("status")],
+            [loading ? "refreshing clubs…" : "showing saved clubs"],
+          ),
+        ],
+      )
+    : clubListItems(model, h);
+};
 
 const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.ul(
@@ -2979,22 +2879,57 @@ const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
       h.li(
         [h.Key(group.groupId)],
         [
-          h.a([h.Href(hrefFor(Club({ groupRef: groupUrlName(group) })))], [group.displayName]),
-          h.button(
-            [
-              h.Type("button"),
-              h.Class("login-link plain-button"),
-              h.Title("Invite people"),
-              h.OnClick(
-                OpenedOverlay({ overlay: InviteOverlay({ groupRef: groupUrlName(group) }) }),
-              ),
-            ],
+          h.a([h.Href(clubHref(group))], [group.displayName]),
+          buttonView(
+            h,
+            {
+              className: "login-link plain-button",
+              title: "Invite people",
+              onClick: OpenedOverlay({ overlay: InviteOverlay({ groupRef: groupUrlName(group) }) }),
+            },
             ["invite"],
           ),
         ],
       ),
     ),
   );
+
+const createClubView = (model: Model, h: HtmlBuilder<Message>): Html =>
+  model.creatingClub
+    ? h.form(
+        [h.Class("home-create"), h.OnSubmit(SubmittedNewGroup())],
+        [
+          h.input([
+            h.Type("text"),
+            h.AriaLabel("Club name"),
+            h.Placeholder("club name"),
+            h.Value(model.newGroupName),
+            h.OnInput((name) => ChangedNewGroupName({ name })),
+            h.OnKeyDownPreventDefault((key) =>
+              key === "Escape" ? Option.some(CancelledCreatingClub()) : Option.none(),
+            ),
+          ]),
+          h.button(
+            [
+              h.Type("submit"),
+              h.Class("home-create-confirm"),
+              h.AriaLabel("create"),
+              h.Title("Create club"),
+              h.Disabled(model.newGroupName === "" || model.newGroupPending),
+            ],
+            ["+"],
+          ),
+        ],
+      )
+    : buttonView(
+        h,
+        {
+          className: "home-action",
+          title: "Create a new bookclub",
+          onClick: InvokedUserCommand({ id: "app.create-club" }),
+        },
+        ["create a new bookclub"],
+      );
 
 const homeView = (model: Model, h: HtmlBuilder<Message>): Html =>
   homeCard(h, [
@@ -3004,50 +2939,8 @@ const homeView = (model: Model, h: HtmlBuilder<Message>): Html =>
       [h.Class("home-main")],
       [
         h.h1([h.Class("home-title")], ["Bookclub"]),
-        ...(model.session._tag === "AuthenticatedSession"
-          ? model.creatingClub
-            ? [
-                h.form(
-                  [h.Class("home-create"), h.OnSubmit(SubmittedNewGroup())],
-                  [
-                    h.input([
-                      h.Type("text"),
-                      h.AriaLabel("Club name"),
-                      h.Placeholder("club name"),
-                      h.Value(model.newGroupName),
-                      h.OnInput((name) => ChangedNewGroupName({ name })),
-                      h.OnKeyDownPreventDefault((key) =>
-                        key === "Escape" ? Option.some(CancelledCreatingClub()) : Option.none(),
-                      ),
-                    ]),
-                    h.button(
-                      [
-                        h.Type("submit"),
-                        h.Class("home-create-confirm"),
-                        h.AriaLabel("create"),
-                        h.Title("Create club"),
-                        h.Disabled(model.newGroupName === "" || model.newGroupPending),
-                      ],
-                      ["+"],
-                    ),
-                  ],
-                ),
-              ]
-            : [
-                h.button(
-                  [
-                    h.Type("button"),
-                    h.Class("home-action"),
-                    h.Title("Create a new bookclub"),
-                    h.OnClick(InvokedUserCommand({ id: "app.create-club" })),
-                  ],
-                  ["create a new bookclub"],
-                ),
-              ]
-          : []),
-        ...(model.newGroupError === null
-          ? []
-          : [h.p([h.Class("login-error")], [model.newGroupError])]),
+        viewerOf(model) === null ? null : createClubView(model, h),
+        model.newGroupError === null ? null : h.p([h.Class("login-error")], [model.newGroupError]),
         h.div([h.Class("home-clubs")], [clubList(model, h)]),
       ],
     ),
@@ -3058,17 +2951,18 @@ const homeView = (model: Model, h: HtmlBuilder<Message>): Html =>
  *  its own. */
 export const loginModalView = (model: Model, h: HtmlBuilder<Message>): Html =>
   modalView({ title: "sign in", onClose: DismissedLogin() }, h, [
-    h.div([h.Class("modal-body")], loginBody(model, h)),
+    h.div(
+      [h.Class("modal-body")],
+      [
+        model.loginStep === "done"
+          ? h.p([h.Class("modal-success")], ["\u2713 Sign in successful"])
+          : model.loginStep === "email"
+            ? loginEmailForm(model, h)
+            : loginCodeForm(model, h),
+        model.loginError === null ? null : h.p([h.Class("login-error")], [model.loginError]),
+      ],
+    ),
   ]);
-
-const loginBody = (model: Model, h: HtmlBuilder<Message>): Html[] => [
-  ...(model.loginStep === "done"
-    ? [h.p([h.Class("modal-success")], ["\u2713 Sign in successful"])]
-    : model.loginStep === "email"
-      ? [loginEmailForm(model, h)]
-      : [loginCodeForm(model, h)]),
-  ...(model.loginError === null ? [] : [h.p([h.Class("login-error")], [model.loginError])]),
-];
 
 const loginEmailForm = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.form(
@@ -3102,20 +2996,18 @@ const loginEmailForm = (model: Model, h: HtmlBuilder<Message>): Html =>
         ],
         [model.loginPassword === "" ? "send code" : "sign in"],
       ),
-      ...(model.passkeysAvailable
-        ? [
-            h.button(
-              [
-                h.Type("button"),
-                h.Class("login-passkey plain-button"),
-                h.Title("Sign in with a passkey"),
-                h.Disabled(model.loginBusy || model.loginEmail === ""),
-                h.OnClick(RequestedPasskeyLogin()),
-              ],
-              ["use a passkey"],
-            ),
-          ]
-        : []),
+      model.passkeysAvailable
+        ? buttonView(
+            h,
+            {
+              className: "login-passkey plain-button",
+              title: "Sign in with a passkey",
+              disabled: model.loginBusy || model.loginEmail === "",
+              onClick: RequestedPasskeyLogin(),
+            },
+            ["use a passkey"],
+          )
+        : null,
     ],
   );
 
@@ -3145,6 +3037,77 @@ const loginCodeForm = (model: Model, h: HtmlBuilder<Message>): Html =>
     ],
   );
 
+const accountItemView = (
+  heading: string,
+  description: string | null,
+  controls: readonly Html[],
+  h: HtmlBuilder<Message>,
+): Html =>
+  h.section(
+    [h.Class("settings-item settings-item--stacked")],
+    [
+      h.div(
+        [h.Class("settings-item-text")],
+        [
+          h.h2([h.Class("settings-item-head")], [heading]),
+          description === null ? null : h.p([h.Class("settings-item-desc")], [description]),
+        ],
+      ),
+      ...controls,
+    ],
+  );
+
+const passkeyControls = (model: Model, h: HtmlBuilder<Message>): Html[] => [
+  ...(model.accountPasskeys.length === 0
+    ? []
+    : [
+        h.ul(
+          [h.Class("account-passkey-list")],
+          model.accountPasskeys.map(({ id, label }) =>
+            h.li(
+              [h.Key(id), h.Class("account-passkey")],
+              [
+                h.span([h.Class("account-passkey-label truncate")], [label]),
+                buttonView(
+                  h,
+                  {
+                    className: "login-link plain-button",
+                    title: "Remove this passkey",
+                    onClick: RequestedRemovePasskey({ id }),
+                  },
+                  ["remove"],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ]),
+  h.div(
+    [h.Class("account-passkey-add")],
+    [
+      h.input([
+        h.Type("text"),
+        h.AriaLabel("Passkey name"),
+        h.Placeholder("passkey name (optional)"),
+        h.Value(model.passkeyLabel),
+        h.OnInput((label) => ChangedPasskeyLabel({ label })),
+      ]),
+      buttonView(
+        h,
+        {
+          className: "settings-action",
+          title: "Add a passkey",
+          disabled: model.accountBusy,
+          onClick: RequestedPasskeyRegistration({
+            label: model.passkeyLabel.trim() === "" ? "Passkey" : model.passkeyLabel,
+          }),
+        },
+        ["add passkey"],
+      ),
+    ],
+  ),
+];
+
 /** Account settings are a page of the settings modal rather than a screen of
  *  their own. */
 export const accountSectionView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
@@ -3159,112 +3122,47 @@ export const accountSectionView = (model: Model, h: HtmlBuilder<Message>): Html[
       ),
     ];
   }
+  const { hasPassword } = model;
   return [
-    h.section(
-      [h.Class("settings-item settings-item--stacked")],
-      [
-        h.div(
-          [h.Class("settings-item-text")],
-          [
-            h.h2([h.Class("settings-item-head")], ["Passkeys"]),
-            h.p(
-              [h.Class("settings-item-desc")],
-              ["Sign in with Face ID, Touch ID, or a security key."],
-            ),
-          ],
-        ),
-        ...(model.passkeysAvailable
-          ? [
-              ...(model.accountPasskeys.length === 0
-                ? []
-                : [
-                    h.ul(
-                      [h.Class("account-passkey-list")],
-                      model.accountPasskeys.map((passkey) =>
-                        h.li(
-                          [h.Key(passkey.id), h.Class("account-passkey")],
-                          [
-                            h.span([h.Class("account-passkey-label truncate")], [passkey.label]),
-                            h.button(
-                              [
-                                h.Type("button"),
-                                h.Class("login-link plain-button"),
-                                h.Title("Remove this passkey"),
-                                h.OnClick(RequestedRemovePasskey({ id: passkey.id })),
-                              ],
-                              ["remove"],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ]),
-              h.div(
-                [h.Class("account-passkey-add")],
-                [
-                  h.input([
-                    h.Type("text"),
-                    h.AriaLabel("Passkey name"),
-                    h.Placeholder("passkey name (optional)"),
-                    h.Value(model.passkeyLabel),
-                    h.OnInput((label) => ChangedPasskeyLabel({ label })),
-                  ]),
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("settings-action"),
-                      h.Title("Add a passkey"),
-                      h.Disabled(model.accountBusy),
-                      h.OnClick(
-                        RequestedPasskeyRegistration({
-                          label: model.passkeyLabel.trim() === "" ? "Passkey" : model.passkeyLabel,
-                        }),
-                      ),
-                    ],
-                    ["add passkey"],
-                  ),
-                ],
-              ),
-            ]
-          : [h.p([h.Class("settings-item-desc")], ["This browser doesn't support passkeys."])]),
-      ],
+    accountItemView(
+      "Passkeys",
+      "Sign in with Face ID, Touch ID, or a security key.",
+      model.passkeysAvailable
+        ? passkeyControls(model, h)
+        : [h.p([h.Class("settings-item-desc")], ["This browser doesn't support passkeys."])],
+      h,
     ),
-    h.section(
-      [h.Class("settings-item settings-item--stacked")],
+    accountItemView(
+      "Password",
+      null,
       [
-        h.div(
-          [h.Class("settings-item-text")],
-          [h.h2([h.Class("settings-item-head")], ["Password"])],
-        ),
         h.form(
           [
             h.Class("account-password-form"),
             h.OnSubmit(
               RequestedSetPassword(
-                model.hasPassword
+                hasPassword
                   ? { password: model.newPassword, currentPassword: model.currentPassword }
                   : { password: model.newPassword },
               ),
             ),
           ],
           [
-            ...(model.hasPassword
-              ? [
-                  h.input([
-                    h.Type("password"),
-                    h.Autocomplete("current-password"),
-                    h.AriaLabel("Current password"),
-                    h.Placeholder("current password"),
-                    h.Value(model.currentPassword),
-                    h.OnInput((password) => ChangedCurrentPassword({ password })),
-                  ]),
-                ]
-              : []),
+            hasPassword
+              ? h.input([
+                  h.Type("password"),
+                  h.Autocomplete("current-password"),
+                  h.AriaLabel("Current password"),
+                  h.Placeholder("current password"),
+                  h.Value(model.currentPassword),
+                  h.OnInput((password) => ChangedCurrentPassword({ password })),
+                ])
+              : null,
             h.input([
               h.Type("password"),
               h.Autocomplete("new-password"),
               h.AriaLabel("New password"),
-              h.Placeholder(model.hasPassword ? "new password" : "password"),
+              h.Placeholder(hasPassword ? "new password" : "password"),
               h.Value(model.newPassword),
               h.OnInput((password) => ChangedNewPassword({ password })),
             ]),
@@ -3272,95 +3170,79 @@ export const accountSectionView = (model: Model, h: HtmlBuilder<Message>): Html[
               [
                 h.Type("submit"),
                 h.Class("settings-action"),
-                h.Title(model.hasPassword ? "Change password" : "Set password"),
+                h.Title(hasPassword ? "Change password" : "Set password"),
                 h.Disabled(
                   model.accountBusy ||
                     model.newPassword === "" ||
-                    (model.hasPassword && model.currentPassword === ""),
+                    (hasPassword && model.currentPassword === ""),
                 ),
               ],
-              [model.hasPassword ? "change" : "set password"],
+              [hasPassword ? "change" : "set password"],
             ),
-            ...(model.hasPassword
-              ? [
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("login-link plain-button"),
-                      h.Title("Remove password"),
-                      h.Disabled(model.accountBusy || model.currentPassword === ""),
-                      h.OnClick(
-                        RequestedRemovePassword({ currentPassword: model.currentPassword }),
-                      ),
-                    ],
-                    ["remove"],
-                  ),
-                ]
-              : []),
+            hasPassword
+              ? buttonView(
+                  h,
+                  {
+                    className: "login-link plain-button",
+                    title: "Remove password",
+                    disabled: model.accountBusy || model.currentPassword === "",
+                    onClick: RequestedRemovePassword({ currentPassword: model.currentPassword }),
+                  },
+                  ["remove"],
+                )
+              : null,
           ],
         ),
       ],
+      h,
     ),
   ];
 };
 
-/** A club that cannot be shown, on the same card the clubs list lives on. */
-const clubMessageView = (h: HtmlBuilder<Message>, title: string, body: string): Html =>
+/** A club with nothing to read in it yet, on the same card the clubs list lives on. */
+const clubCard = (h: HtmlBuilder<Message>, title: string, content: Html): Html =>
   homeCard(h, [
     backToClubs("home-back", h),
-    h.div([h.Class("home-main")], [h.h1([h.Class("home-title")], [title]), h.p([], [body])]),
+    h.div([h.Class("home-main")], [h.h1([h.Class("home-title")], [title]), content]),
   ]);
+
+const clubMessageView = (h: HtmlBuilder<Message>, title: string, body: string): Html =>
+  clubCard(h, title, h.p([], [body]));
 
 /** A club with no book yet: the one place a book gets added from. */
 const noBookView = (group: GroupSummary, h: HtmlBuilder<Message>): Html =>
-  homeCard(h, [
-    backToClubs("home-back", h),
-    h.div(
-      [h.Class("home-main")],
-      [
-        h.h1([h.Class("home-title")], [group.displayName]),
-        h.button(
-          [
-            h.Type("button"),
-            h.Class("home-upload-link plain-button"),
-            h.Title("Upload a book or PDF"),
-            h.OnClick(InvokedUserCommand({ id: "club.upload" })),
-          ],
-          ["upload the club's book or PDF"],
-        ),
-      ],
+  clubCard(
+    h,
+    group.displayName,
+    buttonView(
+      h,
+      {
+        className: "home-upload-link plain-button",
+        title: "Upload a book or PDF",
+        onClick: InvokedUserCommand({ id: "club.upload" }),
+      },
+      ["upload the club's book or PDF"],
     ),
-  ]);
+  );
 
 /** The chrome a club wears while it is still resolving, so the page does not
  *  jump when the book arrives. */
-const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
+const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const narrow = model.viewport === "narrow";
+  return h.div(
     [h.Class("app")],
     [
       workspaceHeaderView(model, model.currentGroup?.displayName ?? "Bookclub", h),
       h.div(
-        [
-          h.Class(
-            model.viewport === "narrow" ? "workspace-layout pager" : "workspace-layout split",
-          ),
-        ],
+        [h.Class(narrow ? "workspace-layout pager" : "workspace-layout split")],
         [
           h.div(
-            [
-              h.Class(
-                model.viewport === "narrow"
-                  ? "workspace-layout-track pager-track"
-                  : "workspace-layout-track",
-              ),
-            ],
+            [h.Class(narrow ? "workspace-layout-track pager-track" : "workspace-layout-track")],
             [
               h.div(
                 [
-                  h.Class(model.viewport === "narrow" ? "pager-page" : "split-pane"),
-                  ...(model.viewport === "narrow"
-                    ? []
-                    : [h.Style({ width: `${model.splitShare}%` })]),
+                  h.Class(narrow ? "pager-page" : "split-pane"),
+                  ...(narrow ? [] : [h.Style({ width: `${model.splitShare}%` })]),
                 ],
                 [
                   h.div(
@@ -3378,15 +3260,9 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html =>
                   ),
                 ],
               ),
-              ...(model.viewport === "narrow"
-                ? []
-                : [h.div([h.Class("split-divider"), h.AriaHidden(true)], [])]),
+              narrow ? null : h.div([h.Class("split-divider"), h.AriaHidden(true)], []),
               h.div(
-                [
-                  h.Class(
-                    model.viewport === "narrow" ? "pager-page" : "split-pane split-pane--grow",
-                  ),
-                ],
+                [h.Class(narrow ? "pager-page" : "split-pane split-pane--grow")],
                 [
                   h.aside(
                     [h.Class("note-panel")],
@@ -3400,6 +3276,7 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html =>
       ),
     ],
   );
+};
 
 /** A club, in whichever state it is in: still resolving, closed to you, empty,
  *  or open on its book. */
@@ -3438,53 +3315,39 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
     : workspaceView(model, model.reader, groupRef, h);
 };
 
-/** Loading and error pages retain the same shell so global commands stay accessible. */
-const pageView = (model: Model, h: HtmlBuilder<Message>): Html => {
-  switch (model.route._tag) {
-    case "Club":
-      return clubPageView(model, model.route.groupRef, h);
-    default:
-      return homeView(model, h);
-  }
-};
-
 /** Toasts, newest first, each dismissable, each carrying the dwell time the
  *  stylesheet animates against. */
-const toastViewportView = (model: Model, h: HtmlBuilder<Message>): Html[] =>
-  model.toasts.length === 0
-    ? []
-    : [
-        h.div(
-          [h.Class("toast-viewport"), h.AriaLive("polite"), h.AriaAtomic(false)],
-          model.toasts.map((toast) =>
-            h.div(
-              [
-                h.Key(toast.id),
-                h.Class(`toast toast--${toast.type}`),
-                h.Style({ "--toast-duration": `${toast.durationMs}ms` }),
-              ],
-              [
-                h.div(
-                  [h.Class("toast-head")],
-                  [
-                    h.strong([], [toast.title]),
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.AriaLabel("dismiss toast"),
-                        h.Title("Dismiss"),
-                        h.OnClick(DismissedToast({ id: toast.id })),
-                      ],
-                      ["x"],
-                    ),
-                  ],
-                ),
-                h.div([h.Class("toast-body")], [h.p([], [toast.message])]),
-              ],
-            ),
+const toastViewportView = (model: Model, h: HtmlBuilder<Message>): Html =>
+  h.div(
+    [h.Class("toast-viewport"), h.AriaLive("polite"), h.AriaAtomic(false)],
+    model.toasts.map((toast) =>
+      h.div(
+        [
+          h.Key(toast.id),
+          h.Class(`toast toast--${toast.type}`),
+          h.Style({ "--toast-duration": `${toast.durationMs}ms` }),
+        ],
+        [
+          h.div(
+            [h.Class("toast-head")],
+            [
+              h.strong([], [toast.title]),
+              buttonView(
+                h,
+                {
+                  ariaLabel: "dismiss toast",
+                  title: "Dismiss",
+                  onClick: DismissedToast({ id: toast.id }),
+                },
+                ["x"],
+              ),
+            ],
           ),
-        ),
-      ];
+          h.div([h.Class("toast-body")], [h.p([], [toast.message])]),
+        ],
+      ),
+    ),
+  );
 
 /** Reassurance that reading and note-taking keep working with no connection. */
 const offlineBannerView = (h: HtmlBuilder<Message>): Html =>
@@ -3502,14 +3365,17 @@ export const shellView = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("foldkit-root")],
     [
-      ...(model.online ? [] : [offlineBannerView(h)]),
-      pageView(model, h),
+      model.online ? null : offlineBannerView(h),
+      // Loading and error pages retain the same shell so global commands stay accessible.
+      model.route._tag === "Club"
+        ? clubPageView(model, model.route.groupRef, h)
+        : homeView(model, h),
       ...(model.session._tag === "AnonymousSession" &&
       model.route._tag === "Club" &&
       model.overlay._tag === "NoOverlay"
         ? [loginModalView(model, h)]
         : overlayView(model, h)),
-      ...toastViewportView(model, h),
+      model.toasts.length === 0 ? null : toastViewportView(model, h),
     ],
   );
 
