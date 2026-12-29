@@ -541,6 +541,17 @@ describe("PDF Foldkit Mount", () => {
     }, 10_000);
   });
 
+  it("draws a zoom that reaches the last page through a turn", async () => {
+    const { adapter, handle, received } = runReader(testEnvironment(), "source-a", { page: 468 });
+    await waitForSpreads(received, 1);
+    // The turn carries the zoom the Model accepted and can overtake its command.
+    await Effect.runPromise(adapter.turnPage("next", 150));
+    await Effect.runPromise(adapter.setZoom(150));
+
+    await vi.waitFor(() => expect(spreadsOf(received).at(-1)?.zoom).toBe(150));
+    handle.dispose();
+  }, 10_000);
+
   it("prefetches the page before the last one", async () => {
     stubCanvasContext();
     const { rasterized, rasterize } = recordingRasterizer();

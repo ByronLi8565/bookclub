@@ -1323,7 +1323,10 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
         // those stale bounds consume the page-turn intent.
         if (!adoptsPendingZoom && scrollWithinPage(session, direction)) return;
         const step = (session.spread ? 2 : 1) * (direction === "next" ? 1 : -1);
-        return showPage(session, session.page + step);
+        const from = session.page;
+        const turned = showPage(session, from + step);
+        // With no page left to turn to, the adopted zoom still has to be drawn.
+        return adoptsPendingZoom && session.page === from ? renderZoom() : turned;
       }),
     goTo: (anchor: HighlightAnchor) =>
       onLiveSession(async (session) => {
