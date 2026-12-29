@@ -323,6 +323,12 @@ describe("Foldkit settings stories", () => {
     expect(model).toMatchObject({ ...busy, ...settled });
   });
 
+  it("keeps showing the work still running when settings are opened over it", () => {
+    const busy = { savingName: true, uploadingAvatar: true, backupBusy: "restore" as const };
+    const [model] = updateSettings({ ...initialSettingsModel(), ...busy }, OpenedSettings());
+    expect(model).toEqual({ ...initialSettingsModel(), ...busy });
+  });
+
   it("answers a backup file the browser cannot read with a notice", async () => {
     const file = new File(["zip"], "notes.bookclub");
     file.arrayBuffer = () => Promise.reject(new DOMException("gone", "NotReadableError"));

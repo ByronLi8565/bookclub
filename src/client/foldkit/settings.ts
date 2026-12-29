@@ -586,7 +586,14 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
   switch (message._tag) {
     case "OpenedSettings":
       return [
-        { ...initialSettingsModel(model.prefs), prefsRevision: model.prefsRevision },
+        {
+          ...initialSettingsModel(model.prefs),
+          prefsRevision: model.prefsRevision,
+          // What is still running outlives the modal, and ends with its own answer.
+          savingName: model.savingName,
+          uploadingAvatar: model.uploadingAvatar,
+          backupBusy: model.backupBusy,
+        },
         [LoadUserPrefs({ revision: model.prefsRevision })],
       ];
     case "ChoseSettingsCategory":
