@@ -287,6 +287,64 @@ describe("reader bookmarks", () => {
     expect(opened.bookmarkMenuOpen).toBe(true);
   });
 
+  describe("on a two-page PDF spread", () => {
+    const at = (page: number) => ({
+      kind: "pdf" as const,
+      page,
+      scrollRatio: 0,
+      zoom: 100,
+      percentage: page / 10,
+    });
+    const onRight = { ...red, color: "blue" as const, position: at(3) };
+    const onLeft = { ...red, color: "green" as const, position: at(2) };
+    const spread = (bookmarks: ReaderWorkspace["bookmarks"]) =>
+      update(
+        { ...pdfReader, ...account, position: at(2), bookmarks, bookmarksStatus: "ready" },
+        PdfSpreadRendered({
+          sourceId: "source-1",
+          pages: [2, 3],
+          total: 10,
+          atStart: false,
+          atEnd: false,
+          percentage: 0.2,
+          zoom: 100,
+        }),
+      )[0];
+
+    it("recognizes a bookmark on the right-hand page", () => {
+      expect(update(spread([onRight]), PressedBookmarkButton())[0].bookmarkMenuOpen).toBe(true);
+    });
+
+    it("edits the left-hand bookmark when both pages have one", () => {
+      const [, [save]] = slice.update(spread([onRight, onLeft]), RemovedBookmark());
+      expect(save?.args).toMatchObject({ oldColor: "green", position: at(2) });
+    });
+
+    it("recolors and removes a right-hand bookmark where it was saved", () => {
+      for (const edit of [ChangedBookmarkColor({ color: "purple" }), RemovedBookmark()]) {
+        const [, [save]] = slice.update(spread([onRight]), edit);
+        expect(save?.args).toMatchObject({ oldColor: "blue", position: at(3) });
+      }
+    });
+  });
+
+  it("recolors and removes an EPUB bookmark where it was saved, not at the page's first line", () => {
+    const anchored = {
+      ...red,
+      position: { kind: "epub" as const, cfi: "epubcfi(/6/8!/4/6)", percentage: 0.21 },
+    };
+    const reading = {
+      ...placed,
+      position: { kind: "epub" as const, cfi: "epubcfi(/6/8!/4/2)", percentage: 0.21 },
+      epubPlace: { ...place("epubcfi(/6/8!/4/2)", 21), endCfi: "epubcfi(/6/8!/4/8)" },
+      bookmarks: [anchored],
+    };
+    for (const edit of [ChangedBookmarkColor({ color: "blue" }), RemovedBookmark()]) {
+      const [, [save]] = slice.update(reading, edit);
+      expect(save?.args).toMatchObject({ oldColor: "red", position: anchored.position });
+    }
+  });
+
   it("jumps to a bookmark by color", () => {
     const bookmarked = { ...placed, bookmarks: [red], bookmarkJumpMenuOpen: true };
     const [jumped, commands] = update(bookmarked, JumpedToBookmarkColor({ color: "red" }));

@@ -108,6 +108,8 @@ export const ReaderWorkspace = Schema.Struct({
   /** The measured page count, in the units the reader shows: EPUB presses or
    *  PDF pages. Zero total means "not measured yet". */
   page: Schema.Number,
+  /** The right-hand page beside `page` in a PDF spread. */
+  facingPage: Schema.NullOr(Schema.Number),
   totalPages: Schema.Number,
   percentage: Schema.Number,
   atStart: Schema.Boolean,
@@ -715,20 +717,26 @@ const searchResults = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Messag
 const liveBookmarks = (reader: ReaderWorkspace) =>
   reader.bookmarks.filter((bookmark) => bookmark.deletedAt === null);
 
-const bookmarkAtCurrentPlace = (reader: ReaderWorkspace) => {
+/** The bookmark the edit control acts on: with one on each page of a PDF
+ *  spread, the left-hand one. */
+const bookmarkAtCurrentPlace = (reader: ReaderWorkspace): StoredBookmark | null => {
+  const saved = liveBookmarks(reader);
+  if (reader.kind === "pdf") {
+    // The rendered page arrives before the position recorder on PDFs. Use
+    // what is visibly on screen so the edit control does not briefly (or,
+    // after a cancelled recorder, permanently) describe the previous page.
+    const onPage = (page: number | null) =>
+      saved.find(({ position }) => position.kind === "pdf" && position.page === page);
+    return onPage(reader.page) ?? onPage(reader.facingPage) ?? null;
+  }
+  const { position: current, epubPlace: visible } = reader;
+  if (current?.kind !== "epub") return null;
   return (
-    liveBookmarks(reader).find((bookmark) => {
-      const saved = bookmark.position;
-      const current = reader.position;
-      // The rendered page arrives before the position recorder on PDFs. Use
-      // what is visibly on screen so the edit control does not briefly (or,
-      // after a cancelled recorder, permanently) describe the previous page.
-      if (saved.kind === "pdf" && reader.kind === "pdf") return saved.page === reader.page;
-      if (saved.kind !== "epub" || current?.kind !== "epub") return false;
-      if (saved.cfi === current.cfi) return true;
-      const visible = reader.epubPlace;
+    saved.find(({ position }) => {
+      if (position.kind !== "epub") return false;
+      if (position.cfi === current.cfi) return true;
       return visible?.cfi !== null && visible?.endCfi !== undefined
-        ? cfiIsVisible(saved.cfi, visible.cfi, visible.endCfi)
+        ? cfiIsVisible(position.cfi, visible.cfi, visible.endCfi)
         : false;
     }) ?? null
   );
@@ -893,6 +901,7 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   bookmarksStatus: "idle",
   epubPlace: null,
   page: 0,
+  facingPage: null,
   totalPages: 0,
   percentage: 0,
   atStart: true,
@@ -1350,11 +1359,15 @@ export const makeReaderSlice = ({
       { ...reader, ...patch },
       commands,
     ];
-    const saveBookmark = (oldColor: BookmarkColor | null, newColor: BookmarkColor | null) => {
+    const saveBookmark = (
+      position: SourceReadingPosition | null,
+      oldColor: BookmarkColor | null,
+      newColor: BookmarkColor | null,
+    ) => {
       const scope = accountScopeOf(reader);
-      return scope === null || reader.position === null
+      return scope === null || position === null
         ? []
-        : [SaveReaderBookmark({ ...scope, position: reader.position, oldColor, newColor })];
+        : [SaveReaderBookmark({ ...scope, position, oldColor, newColor })];
     };
     /** Recording is local and cheap, so every reported place is written; the
      *  server only hears about it on the sync tick. */
@@ -1509,7 +1522,9 @@ export const makeReaderSlice = ({
           return set({ ...CLOSED_MENUS, bookmarkMenuOpen: !reader.bookmarkMenuOpen });
         const used = new Set(liveBookmarks(reader).map((bookmark) => bookmark.color));
         const color = BOOKMARK_COLORS.find((candidate) => !used.has(candidate));
-        return color === undefined ? unchanged : [reader, saveBookmark(null, color)];
+        return color === undefined
+          ? unchanged
+          : [reader, saveBookmark(reader.position, null, color)];
       }
       case "ChangedBookmarkColor":
       case "RemovedBookmark": {
@@ -1517,7 +1532,10 @@ export const makeReaderSlice = ({
         const newColor = message._tag === "RemovedBookmark" ? null : message.color;
         return current === null
           ? unchanged
-          : set({ bookmarkMenuOpen: false }, ...saveBookmark(current.color, newColor));
+          : set(
+              { bookmarkMenuOpen: false },
+              ...saveBookmark(current.position, current.color, newColor),
+            );
       }
       case "ToggledBookmarkJumpMenu":
         return set({ ...CLOSED_MENUS, bookmarkJumpMenuOpen: !reader.bookmarkJumpMenuOpen });
@@ -1587,6 +1605,7 @@ export const makeReaderSlice = ({
           {
             loading: false,
             page: message.pages[0] ?? 1,
+            facingPage: message.pages[1] ?? null,
             totalPages: message.total,
             percentage: message.percentage,
             zoomPercent: message.zoom,
