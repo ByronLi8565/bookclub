@@ -333,7 +333,11 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   ): Promise<GroupResult<{ roster: RosterEntry[] }>> {
     const guard = this.requireMember(callerId);
     if (!guard.ok) return guard;
-    const target = this.state.members[memberId];
+    // The id comes from the URL, so a name like "constructor" must not find an
+    // inherited property and be stored as a member.
+    const target = Object.hasOwn(this.state.members, memberId)
+      ? this.state.members[memberId]
+      : undefined;
     if (!target) return { ok: false, reason: GroupFailureReason.BadMember };
     if (target.role === GroupRole.Owner || role === GroupRole.Owner) {
       return { ok: false, reason: GroupFailureReason.Forbidden };

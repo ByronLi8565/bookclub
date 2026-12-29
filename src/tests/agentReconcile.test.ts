@@ -154,3 +154,18 @@ it("restores a member's missing avatar when they next open the club", async () =
   club.view(owner);
   await vi.waitFor(() => expect(club.memberProfile(owner.id)?.avatarImageId).toBe("portrait"));
 });
+
+it.each(["stranger", "constructor", "__proto__"])(
+  "refuses a role for %s, who is not a member",
+  async (memberId) => {
+    const { club, owner } = world();
+    await club.create("Club", "abc123", owner);
+    const { members } = club.exportState();
+
+    expect(await club.setMemberRole(owner.id, memberId, "member")).toEqual({
+      ok: false,
+      reason: "bad_member",
+    });
+    expect(club.exportState().members).toEqual(members);
+  },
+);
