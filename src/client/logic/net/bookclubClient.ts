@@ -23,3 +23,17 @@ export const bookclubClient = HttpApiClient.make(BookclubHttp, {
       Effect.sync(() => reportSessionExpiry(response.status, response.request.url)),
     ),
 }).pipe(Effect.provide(Http.layer));
+
+type BookclubClient = Effect.Success<typeof bookclubClient>;
+
+/** One contract call whose every ending is a Message, which is all a Command may answer with. */
+export const requestApi = <A, E, R, Succeeded, Failed>(
+  call: (client: BookclubClient) => Effect.Effect<A, E, R>,
+  onSuccess: (answer: A) => Succeeded,
+  onFailure: (error: unknown) => Failed,
+): Effect.Effect<Succeeded | Failed, never, R> =>
+  bookclubClient.pipe(
+    Effect.flatMap(call),
+    Effect.map(onSuccess),
+    Effect.catch((error) => Effect.succeed(onFailure(error))),
+  );

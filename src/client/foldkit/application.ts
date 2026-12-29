@@ -23,7 +23,7 @@ import { clubNameErrorMessage } from "../logic/groups/groupMessages.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
 import { SESSION_EXPIRED_EVENT, isNative, setSessionToken } from "../logic/net/api.ts";
 import { apiFailure } from "../logic/net/failure.ts";
-import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import {
   cachedGroupView,
   cachedGroups,
@@ -35,6 +35,7 @@ import {
   watchForSignOut,
 } from "./offlineCache.ts";
 import { readLocalText, removeLocal, writeLocalText } from "../logic/storage.ts";
+import { buttonView } from "./button.ts";
 import { loadingView } from "./loading.ts";
 import { escapeKeyStream, modalView, pressOutsideModalStream } from "./modal.ts";
 import { settingsIconView } from "./icons.ts";
@@ -653,14 +654,10 @@ export const RenameBook = Command.define("RenameBook", {
   args: { groupRef: Schema.String, sourceId: Schema.String, title: Schema.String },
   messages: [RenamedBook, FailedClientCommand],
   execute: ({ groupRef, sourceId, title }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
-        client.groups.renameBook({ params: { groupRef }, payload: { sourceId, title } }),
-      ),
-      Effect.map(({ group }) => RenamedBook({ group })),
-      Effect.catch(() =>
-        Effect.succeed(FailedClientCommand({ message: "Couldn't rename that book." })),
-      ),
+    requestApi(
+      (client) => client.groups.renameBook({ params: { groupRef }, payload: { sourceId, title } }),
+      ({ group }) => RenamedBook({ group }),
+      () => FailedClientCommand({ message: "Couldn't rename that book." }),
     ),
 });
 
@@ -2849,14 +2846,14 @@ const settingsButton = (className: string, h: HtmlBuilder<Message>): Html =>
   );
 
 const infoButton = (className: string, h: HtmlBuilder<Message>): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.Class(className),
-      h.AriaLabel("open info"),
-      h.Title("About & release log"),
-      h.OnClick(InvokedUserCommand({ id: "app.info" })),
-    ],
+  buttonView(
+    h,
+    {
+      className,
+      ariaLabel: "open info",
+      title: "About & release log",
+      onClick: InvokedUserCommand({ id: "app.info" }),
+    },
     ["i"],
   );
 
