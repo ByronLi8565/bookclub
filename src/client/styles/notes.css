@@ -293,6 +293,8 @@
 }
 
 .note-filter-entry input {
+  background: var(--color-background);
+  color: var(--color-text);
   min-width: 110px;
   padding: 4px 7px;
   border: var(--line-thin);

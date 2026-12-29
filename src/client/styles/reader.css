@@ -167,6 +167,7 @@
   border: var(--line-thin);
   padding: 1px 4px;
   background: var(--color-background);
+  color: var(--color-text);
 }
 
 .book-menu-arrow {

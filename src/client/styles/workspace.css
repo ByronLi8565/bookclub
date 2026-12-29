@@ -323,6 +323,7 @@
   border: var(--line);
   padding: 0 6px;
   background: var(--color-background);
+  color: var(--color-text);
 }
 
 .presence-indicator {

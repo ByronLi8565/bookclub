@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import {
   authenticateContext,
   books,
@@ -284,6 +284,27 @@ test("Commands · the palette follows the theme while reading an EPUB", async ({
   await runCommand(page, "text size", "Increase text size");
   await expect(page.locator(".font-size")).toContainText("18 pt");
   await assertHealthy();
+});
+
+test("Theme · every text field stays legible in the dark theme", async ({ page }) => {
+  await openClub(page);
+  await runCommand(page, "dark theme", "Use Dark theme");
+  const expectLegible = async (field: Locator) => {
+    await expect(field).toHaveCSS("color", "rgb(242, 242, 242)");
+    await expect(field).toHaveCSS("background-color", "rgb(36, 36, 36)");
+  };
+
+  await expectLegible(page.getByRole("textbox", { name: "Filter notes" }));
+  await page.getByTitle("Double-click to rename the club").dblclick();
+  await expectLegible(page.getByRole("textbox", { name: "club name" }));
+  await page.keyboard.press("Escape");
+  await page.locator(".reader-title").dblclick();
+  await expectLegible(page.getByRole("textbox", { name: "book title" }));
+  await page.keyboard.press("Escape");
+
+  await runCommand(page, "home", "Go to home");
+  await page.getByTitle("Create a new bookclub").click();
+  await expectLegible(page.getByRole("textbox", { name: "Club name" }));
 });
 
 test("Commands · signed-out visitors discover global actions without member-only upload or invite", async ({
