@@ -235,7 +235,7 @@ export const LoginStep = Schema.Literals(["email", "code", "done"]);
 /** "notfound" is the server's authoritative answer, "offline" means it never
  *  answered and this device has no copy of the club to open instead, and
  *  "signedout" means it is waiting to be told who is asking. */
-const ClubError = Schema.Literals(["notfound", "offline", "signedout"]);
+const ClubError = Schema.Literals(["notfound", "offline", "failed", "signedout"]);
 
 export const Model = Schema.Struct({
   route: AppRoute,
@@ -757,7 +757,7 @@ export const LoadGroup = Command.define("LoadGroup", {
         const user = cachedSessionUser();
         const view = user === null ? null : cachedGroupView(user.id, groupRef);
         return view === null
-          ? FailedGroup({ groupRef, reason: "offline" })
+          ? FailedGroup({ groupRef, reason: failure === "unreachable" ? "offline" : "failed" })
           : LoadedGroup({ groupRef, ...view });
       },
     ),
@@ -2033,7 +2033,9 @@ const updateSlices = (model: Model, message: Message): Next => {
         : withError(
             failed,
             "Couldn't load your clubs",
-            "You appear to be offline. Try again later.",
+            model.online
+              ? "The server had a problem. Try again later."
+              : "You appear to be offline. Try again later.",
           );
     }
     case "ChangedNewGroupName":
@@ -2856,7 +2858,7 @@ const clubList = (model: Model, h: HtmlBuilder<Message>): Html => {
   if (model.groups.length === 0)
     return note(
       groupsStatus === "failed"
-        ? "clubs unavailable \u2014 reconnect to try again"
+        ? `clubs unavailable \u2014 ${model.online ? "try again later" : "reconnect to try again"}`
         : "no clubs yet \u2014 create one above",
     );
   return loading || groupsStatus === "failed"
@@ -3301,6 +3303,13 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
       h,
       "You're offline",
       "Can't reach the server, and this club isn't cached on this device yet. Reconnect and try again.",
+    );
+  }
+  if (model.clubError === "failed") {
+    return clubMessageView(
+      h,
+      "Couldn't open this club",
+      "The server had a problem. Reload the page to try again.",
     );
   }
   const group = model.currentGroup;

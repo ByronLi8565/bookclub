@@ -175,10 +175,19 @@ describe("the club list without a connection", () => {
       Story.Command.resolve(DismissToastLater, DismissedToast({ id: "not-this-one" })),
       Story.model((model) => {
         expect(model.toasts[0]?.title).toBe("Couldn't load your clubs");
-        expect(model.toasts[0]?.message).toBe("You appear to be offline. Try again later.");
+        expect(model.toasts[0]?.message).toBe("The server had a problem. Try again later.");
         expect(model.toasts[0]?.type).toBe("error");
       }),
     );
+  });
+
+  it("blames the connection for a missing list only when there is none", () => {
+    const signedIn = {
+      ...initial,
+      session: { _tag: "AuthenticatedSession" as const, user: reader },
+    };
+    const [told] = update({ ...signedIn, online: false }, FailedGroups({ userId: reader.id }));
+    expect(told.toasts[0]?.message).toBe("You appear to be offline. Try again later.");
   });
 
   it("ignores a club list that belongs to an earlier reader", () => {
@@ -220,6 +229,11 @@ describe("opening a club without a connection", () => {
     expect(await run(LoadGroup({ groupRef }))).toEqual(
       FailedGroup({ groupRef, reason: "offline" }),
     );
+  });
+
+  it("does not call a server that failed being offline", async () => {
+    answers(500, "no");
+    expect(await run(LoadGroup({ groupRef }))).toEqual(FailedGroup({ groupRef, reason: "failed" }));
   });
 
   it("reports a club the server says is not there, even with a cache to fall back on", async () => {
