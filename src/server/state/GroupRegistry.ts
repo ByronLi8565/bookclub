@@ -21,7 +21,8 @@ export class GroupRegistry extends ServerOwnedAgent<Env, RegistryState> {
   }
 
   resolvePublicId(publicId: string): string | null {
-    return this.state.publicIds?.[publicId] ?? null;
+    const publicIds = this.state.publicIds ?? {};
+    return Object.hasOwn(publicIds, publicId) ? publicIds[publicId]! : null;
   }
 
   releaseGroup(groupId: string): void {

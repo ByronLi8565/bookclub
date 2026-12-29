@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Env } from "../server/env.ts";
 import { AuthAgent } from "../server/state/AuthAgent.ts";
 import { GroupAgent } from "../server/state/GroupAgent.ts";
+import { GroupRegistry } from "../server/state/GroupRegistry.ts";
 import { Agent } from "./fixtures/agents.ts";
 
 // Workerd-only Agent storage and scheduling are replaced with an in-memory boundary here.
@@ -52,7 +53,7 @@ function world() {
   const club: GroupAgent = new GroupAgent(context(CLUB), env);
   const user = account.devLogin(EMAIL);
   const owner = { id: user.id, email: user.email, name: user.displayName };
-  return { account, club, owner, down, deletedImages, clears: () => clears };
+  return { account, club, owner, env, down, deletedImages, clears: () => clears };
 }
 
 /** The in-memory schedule under an agent, which the module mock above put there. */
@@ -169,3 +170,13 @@ it.each(["stranger", "constructor", "__proto__"])(
     expect(club.exportState().members).toEqual(members);
   },
 );
+
+it.each(["constructor", "__proto__"])("treats %s as an unknown invite and club", async (name) => {
+  const { club, owner, env } = world();
+  await club.create("Club", "abc123", owner);
+  const stranger = { id: "stranger", email: "stranger@example.com", name: "Stranger" };
+  expect(await club.redeem(name, stranger)).toEqual({ ok: false, reason: "bad_invite" });
+
+  const registry = new GroupRegistry(Object.assign(Object.create(null), { name: "registry" }), env);
+  expect(registry.resolvePublicId(name)).toBeNull();
+});

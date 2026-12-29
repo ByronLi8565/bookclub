@@ -185,7 +185,8 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     }
 
     const invite = this.state.invites[t];
-    if (!invite) return refuse(GroupFailureReason.BadInvite);
+    if (!invite || !Object.hasOwn(this.state.invites, t))
+      return refuse(GroupFailureReason.BadInvite);
     if (invite.email !== canonicalEmail(user.email)) {
       return refuse(GroupFailureReason.WrongEmail);
     }
