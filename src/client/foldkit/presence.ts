@@ -96,7 +96,7 @@ export const ChangedMemberRole = m("ChangedMemberRole", {
   groupRef: Schema.String,
   members: Schema.Array(RosterEntry),
 });
-export const FailedRoleChange = m("FailedRoleChange");
+export const FailedRoleChange = m("FailedRoleChange", { groupRef: Schema.String });
 
 export const ToggledBookTools = m("ToggledBookTools", {
   sourceId: Schema.String,
@@ -105,10 +105,14 @@ export const ToggledBookTools = m("ToggledBookTools", {
 export const ChangedBookAuthor = m("ChangedBookAuthor", { author: Schema.String });
 export const SubmittedBookAuthor = m("SubmittedBookAuthor");
 export const SavedBookMetadata = m("SavedBookMetadata", {
+  groupRef: Schema.String,
   sourceId: Schema.String,
   group: GroupSummary,
 });
-export const FailedBookMetadata = m("FailedBookMetadata", { sourceId: Schema.String });
+export const FailedBookMetadata = m("FailedBookMetadata", {
+  groupRef: Schema.String,
+  sourceId: Schema.String,
+});
 export const RequestedBookDownload = m("RequestedBookDownload", { sourceId: Schema.String });
 export const CompletedBookDownload = m("CompletedBookDownload");
 export const FailedBookDownload = m("FailedBookDownload");
@@ -122,8 +126,8 @@ export const ConfirmedBookDeleteConfirm = m("ConfirmedBookDeleteConfirm", {
 export const ChangedBookDeleteTitle = m("ChangedBookDeleteTitle", { title: Schema.String });
 export const CancelledBookDelete = m("CancelledBookDelete");
 export const SubmittedBookDelete = m("SubmittedBookDelete");
-export const DeletedBook = m("DeletedBook", { group: GroupSummary });
-export const FailedBookDelete = m("FailedBookDelete");
+export const DeletedBook = m("DeletedBook", { groupRef: Schema.String, group: GroupSummary });
+export const FailedBookDelete = m("FailedBookDelete", { groupRef: Schema.String });
 
 export const LoadedGroupImages = m("LoadedGroupImages", {
   groupRef: Schema.String,
@@ -137,8 +141,11 @@ export const RequestedImageDelete = m("RequestedImageDelete", {
 });
 export const ConfirmedImageDelete = m("ConfirmedImageDelete", { imageId: Schema.String });
 export const DeclinedImageDelete = m("DeclinedImageDelete");
-export const DeletedGroupImage = m("DeletedGroupImage", { imageId: Schema.String });
-export const FailedGroupImageDelete = m("FailedGroupImageDelete");
+export const DeletedGroupImage = m("DeletedGroupImage", {
+  groupRef: Schema.String,
+  imageId: Schema.String,
+});
+export const FailedGroupImageDelete = m("FailedGroupImageDelete", { groupRef: Schema.String });
 
 export const PresenceMessage = Schema.Union([
   OpenedPresence,
@@ -187,7 +194,7 @@ export const SetMemberRole = Command.define("SetMemberRole", {
         client.groups.setMemberRole({ params: { groupRef, memberId }, payload: { role } }),
       ),
       Effect.map(({ members }) => ChangedMemberRole({ groupRef, members })),
-      Effect.orElseSucceed(() => FailedRoleChange()),
+      Effect.orElseSucceed(() => FailedRoleChange({ groupRef })),
     ),
 });
 
@@ -221,8 +228,8 @@ export const DeleteGroupImage = Command.define("DeleteGroupImage", {
   execute: ({ groupRef, imageId }) =>
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.deleteImage({ params: { groupRef, imageId } })),
-      Effect.as(DeletedGroupImage({ imageId })),
-      Effect.orElseSucceed(() => FailedGroupImageDelete()),
+      Effect.as(DeletedGroupImage({ groupRef, imageId })),
+      Effect.orElseSucceed(() => FailedGroupImageDelete({ groupRef })),
     ),
 });
 
@@ -232,8 +239,8 @@ export const DeleteGroupBook = Command.define("DeleteGroupBook", {
   execute: ({ groupRef, sourceId }) =>
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.deleteBook({ params: { groupRef, sourceId } })),
-      Effect.map(({ group }) => DeletedBook({ group })),
-      Effect.orElseSucceed(() => FailedBookDelete()),
+      Effect.map(({ group }) => DeletedBook({ groupRef, group })),
+      Effect.orElseSucceed(() => FailedBookDelete({ groupRef })),
     ),
 });
 
@@ -245,8 +252,8 @@ export const UpdateBookMetadata = Command.define("UpdateBookMetadata", {
       Effect.flatMap((client) =>
         client.groups.updateBookMetadata({ params: { groupRef, sourceId }, payload: { author } }),
       ),
-      Effect.map(({ group }) => SavedBookMetadata({ sourceId, group })),
-      Effect.orElseSucceed(() => FailedBookMetadata({ sourceId })),
+      Effect.map(({ group }) => SavedBookMetadata({ groupRef, sourceId, group })),
+      Effect.orElseSucceed(() => FailedBookMetadata({ groupRef, sourceId })),
     ),
 });
 
@@ -278,6 +285,15 @@ export const updatePresence = (
   model: PresenceModel,
   message: PresenceMessage,
 ): Update.Return<PresenceModel, PresenceMessage> => {
+  // Every other Message that names a club answers a Command, and an answer about
+  // the club the reader has left says nothing about this one.
+  if (
+    message._tag !== "OpenedPresence" &&
+    "groupRef" in message &&
+    message.groupRef !== model.groupRef
+  ) {
+    return [model, []];
+  }
   switch (message._tag) {
     case "OpenedPresence":
       // Nothing a reader was part way through on the last club survives into this one.
@@ -415,13 +431,9 @@ export const updatePresence = (
     case "FailedBookDelete":
       return [{ ...model, deletingId: null }, []];
     case "LoadedGroupImages":
-      return message.groupRef === model.groupRef
-        ? [{ ...model, images: message.images, imageError: null }, []]
-        : [model, []];
+      return [{ ...model, images: message.images, imageError: null }, []];
     case "FailedGroupImages":
-      return message.groupRef === model.groupRef
-        ? [{ ...model, imageError: "Could not load images." }, []]
-        : [model, []];
+      return [{ ...model, imageError: "Could not load images." }, []];
     case "ToggledImagePreview":
       return [
         {

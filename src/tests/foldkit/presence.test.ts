@@ -18,9 +18,12 @@ import {
   DeletedBook,
   DeletedGroupImage,
   DownloadBookCopy,
+  FailedBookDelete,
   FailedBookDownload,
   FailedBookMetadata,
+  FailedGroupImageDelete,
   FailedGroupImages,
+  FailedRoleChange,
   LoadGroupImages,
   LoadedGroupImages,
   OpenedPresence,
@@ -141,14 +144,32 @@ describe("Foldkit presence stories", () => {
     );
   });
 
-  it("ignores images returned for a club whose modal has already closed", () => {
-    const current = opened();
-    const [afterLateAnswer] = updatePresence(
-      current,
-      LoadedGroupImages({ groupRef: "other-club-def456", images: [] }),
-    );
+  const elsewhere = "other-club-def456";
+  it.each([
+    LoadedGroupImages({ groupRef: elsewhere, images: [] }),
+    FailedGroupImages({ groupRef: elsewhere }),
+    ChangedMemberRole({ groupRef: elsewhere, members: [] }),
+    FailedRoleChange({ groupRef: elsewhere }),
+    SavedBookMetadata({ groupRef: elsewhere, sourceId: "source-1", group }),
+    FailedBookMetadata({ groupRef: elsewhere, sourceId: "source-1" }),
+    DeletedBook({ groupRef: elsewhere, group }),
+    FailedBookDelete({ groupRef: elsewhere }),
+    DeletedGroupImage({ groupRef: elsewhere, imageId: "image-1" }),
+    FailedGroupImageDelete({ groupRef: elsewhere }),
+  ])("ignores $_tag from a club the reader has left", (late) => {
+    const working: PresenceModel = {
+      ...opened(),
+      images: [image],
+      savingRole: true,
+      pendingRoleMemberId: "reader-2",
+      pendingRole: GroupRole.Admin,
+      editingMetadataSourceId: "source-1",
+      savingAuthor: true,
+      pendingBookDelete: { sourceId: "source-1", title: "The Picture of Dorian Gray" },
+      deletingId: "source-1",
+    };
 
-    expect(afterLateAnswer).toBe(current);
+    expect(updatePresence(working, late)[0]).toBe(working);
   });
 
   it("takes the load error away once a retry brings the images", () => {
@@ -189,7 +210,10 @@ describe("Foldkit presence stories", () => {
       Story.Command.expectExact(AskToDeleteImage({ imageId: "image-1", index: 0 })),
       Story.Command.resolve(AskToDeleteImage, ConfirmedImageDelete({ imageId: "image-1" })),
       Story.Command.expectExact(DeleteGroupImage({ groupRef: GROUP_REF, imageId: "image-1" })),
-      Story.Command.resolve(DeleteGroupImage, DeletedGroupImage({ imageId: "image-1" })),
+      Story.Command.resolve(
+        DeleteGroupImage,
+        DeletedGroupImage({ groupRef: GROUP_REF, imageId: "image-1" }),
+      ),
       Story.model((model) => {
         expect(model.images).toEqual([]);
         expect(model.visibleImages).toEqual([]);
@@ -213,14 +237,14 @@ describe("Foldkit presence stories", () => {
       Story.message(SubmittedBookDelete()),
       Story.Command.expectExact(DeleteGroupBook({ groupRef: GROUP_REF, sourceId: "source-1" })),
       Story.model((model) => expect(model.deletingId).toBe("source-1")),
-      Story.Command.resolve(DeleteGroupBook, DeletedBook({ group })),
+      Story.Command.resolve(DeleteGroupBook, DeletedBook({ groupRef: GROUP_REF, group })),
       Story.model((model) => expect(model.pendingBookDelete).toBeNull()),
     );
   });
 
   it.each([
-    ["a save", SavedBookMetadata({ sourceId: "source-1", group })],
-    ["a failed save", FailedBookMetadata({ sourceId: "source-1" })],
+    ["a save", SavedBookMetadata({ groupRef: GROUP_REF, sourceId: "source-1", group })],
+    ["a failed save", FailedBookMetadata({ groupRef: GROUP_REF, sourceId: "source-1" })],
   ])("keeps the next book's author open when %s for the last one arrives late", (_, late) => {
     const editing = [
       ToggledBookTools({ sourceId: "source-1", author: null }),
@@ -230,7 +254,10 @@ describe("Foldkit presence stories", () => {
     ].reduce<PresenceModel>((model, message) => updatePresence(model, message)[0], opened());
 
     expect(updatePresence(editing, late)[0]).toEqual(editing);
-    const [saved] = updatePresence(editing, SavedBookMetadata({ sourceId: "source-2", group }));
+    const [saved] = updatePresence(
+      editing,
+      SavedBookMetadata({ groupRef: GROUP_REF, sourceId: "source-2", group }),
+    );
     expect(saved).toMatchObject({ savingAuthor: false, editingMetadataSourceId: null });
   });
 

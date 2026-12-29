@@ -536,9 +536,13 @@ describe("a jump held for a book", () => {
 
 describe("a club change that did not go through", () => {
   it.each([
-    ["a role change", FailedRoleChange(), "Role change failed"],
-    ["an author", FailedBookMetadata({ sourceId: "source-1" }), "Save failed"],
-    ["a book delete", FailedBookDelete(), "Delete failed"],
+    ["a role change", FailedRoleChange({ groupRef: "club-alpha" }), "Role change failed"],
+    [
+      "an author",
+      FailedBookMetadata({ groupRef: "club-alpha", sourceId: "source-1" }),
+      "Save failed",
+    ],
+    ["a book delete", FailedBookDelete({ groupRef: "club-alpha" }), "Delete failed"],
     ["a book download", FailedBookDownload(), "Download failed"],
   ])("tells the reader about %s", (_, failure, title) => {
     const [told, commands] = update(inClub(), failure);
@@ -651,8 +655,14 @@ describe("a reply about a club the reader has left", () => {
     ["a book rename", RenamedBook({ group: renamed })],
     ["a saved parsed title", SavedParsedBookTitle({ group: renamed })],
     ["a redeemed invite", JoinedGroup({ group: club })],
-    ["a deleted book", DeletedBook({ group: { ...club, sources: ["source-2"] } })],
-    ["saved book details", SavedBookMetadata({ sourceId: "source-1", group: renamed })],
+    [
+      "a deleted book",
+      DeletedBook({ groupRef: "club-alpha", group: { ...club, sources: ["source-2"] } }),
+    ],
+    [
+      "saved book details",
+      SavedBookMetadata({ groupRef: "club-alpha", sourceId: "source-1", group: renamed }),
+    ],
     ["a role change", ChangedMemberRole({ groupRef: "club-alpha", members: [] })],
     [
       "a finished upload",
