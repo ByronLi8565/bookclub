@@ -37,8 +37,7 @@
   }
 
   .home-main {
-    left: 0;
-    right: 0;
+    inset-inline: 0;
     width: auto;
     padding: 0 32px;
   }

@@ -8,11 +8,7 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity();
-    const member = await api.newIdentity();
-    const group = await api.createGroup(owner, "Doomed Club");
-    const ref = api.refFor(group);
-    await api.join(member, ref, await api.inviteLink(owner, ref));
+    const { owner, member, group, ref } = await api.clubWithMember("Doomed Club");
 
     const session = await notes.connect(group.groupId, member);
     ctx.onCleanup(() => session.close());
@@ -35,11 +31,7 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity();
-    const member = await api.newIdentity();
-    const group = await api.createGroup(owner, "Read Only Club");
-    const ref = api.refFor(group);
-    await api.join(member, ref, await api.inviteLink(owner, ref));
+    const { owner, member, group, ref } = await api.clubWithMember("Read Only Club");
 
     const session = await notes.connect(group.groupId, member);
     ctx.onCleanup(() => session.close());

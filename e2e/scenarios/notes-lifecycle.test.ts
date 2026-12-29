@@ -9,11 +9,7 @@ scenario(
     const api = ctx.need("api");
     const notes = ctx.need("notes");
 
-    const owner = await api.newIdentity();
-    const reader = await api.newIdentity();
-    const group = await api.createGroup(owner, "Note Lifecycle Club");
-    const ref = api.refFor(group);
-    await api.join(reader, ref, await api.inviteLink(owner, ref));
+    const { owner, member: reader, group } = await api.clubWithMember("Note Lifecycle Club");
 
     const ownerSession = await notes.connect(group.groupId, owner);
     ctx.onCleanup(() => ownerSession.close());
@@ -30,9 +26,7 @@ scenario(
     const { noteId: parentId } = await ownerSession.addNote("shared-book", "First draft", [
       highlight,
     ]);
-    await readerSession.waitForNotes((all) => all.some((note) => note.id === parentId), {
-      label: "the owner's note reaches the reader",
-    });
+    await readerSession.waitForNote(parentId, { label: "the owner's note reaches the reader" });
 
     const tagOp = {
       opId: ulid(),
@@ -42,14 +36,14 @@ scenario(
       remove: [],
     };
     await ownerSession.applyOperations([tagOp]);
-    const tagged = await readerSession.waitForNotes(
-      (all) => all.some((note) => note.id === parentId && note.tags?.includes("theme")),
-      { label: "the note tag reaches the reader" },
-    );
-    expect(
-      tagged.find((note) => note.id === parentId),
-      "tags and highlight anchors converge",
-    ).toMatchObject({ tags: ["theme"], highlights: [highlight] });
+    const tagged = await readerSession.waitForNote(parentId, {
+      label: "the note tag reaches the reader",
+      until: (note) => note.tags?.includes("theme") === true,
+    });
+    expect(tagged, "tags and highlight anchors converge").toMatchObject({
+      tags: ["theme"],
+      highlights: [highlight],
+    });
 
     const replyId = ulid();
     const replyOp = {
@@ -67,12 +61,11 @@ scenario(
       rejectedOps: [],
     });
 
-    const deliveredReply = await ownerSession.waitForNotes(
-      (all) => all.some((note) => note.id === replyId),
-      { label: "the reply reaches the owner" },
-    );
+    const deliveredReply = await ownerSession.waitForNote(replyId, {
+      label: "the reply reaches the owner",
+    });
     expect(
-      deliveredReply.find((note) => note.id === replyId),
+      deliveredReply,
       "the reply keeps its thread relationship and is stamped to the reader",
     ).toMatchObject({ parent: parentId, body: "Reader response", author: { id: reader.user.id } });
 
@@ -105,14 +98,11 @@ scenario(
       at: new Date(Date.now() + 2_000).toISOString(),
     };
     await ownerSession.applyOperations([ownerEdit]);
-    const edited = await readerSession.waitForNotes(
-      (all) => all.some((note) => note.id === parentId && note.body === "Owner revision"),
-      { label: "the owner's edit reaches the reader" },
-    );
-    expect(
-      edited.find((note) => note.id === parentId)?.version,
-      "the shared note advances to its next revision",
-    ).toBe(3);
+    const edited = await readerSession.waitForNote(parentId, {
+      label: "the owner's edit reaches the reader",
+      until: (note) => note.body === "Owner revision",
+    });
+    expect(edited.version, "the shared note advances to its next revision").toBe(3);
 
     const removeOp = {
       opId: ulid(),

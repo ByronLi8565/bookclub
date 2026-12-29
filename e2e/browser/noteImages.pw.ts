@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Locator } from "@playwright/test";
-import { beginNote, openWorkspace, seedWorkspace, test } from "./browserSupport.ts";
+import { beginNote, eventually, openClub, openWorkspace, test } from "./browserSupport.ts";
 
 const PICTURE = new URL("../../public/icon-192.png", import.meta.url);
 
@@ -24,8 +24,7 @@ function widthPercent(image: Locator): Promise<number> {
 test("Notes · a pasted image uploads, resizes, and publishes at the chosen width", async ({
   page,
 }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  const { ref } = await openClub(page);
   const { compose, editor } = await beginNote(page);
   await editor.pressSequentially("A note with a picture");
 
@@ -36,7 +35,7 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
     "naturalWidth",
     0,
   );
-  await expect(compose.getByRole("button", { name: "Publish" })).toBeEnabled({ timeout: 30_000 });
+  await eventually(compose.getByRole("button", { name: "Publish" })).toBeEnabled();
 
   const handle = image.getByRole("button", { name: "Resize image" });
   const box = await image.boundingBox();
@@ -65,13 +64,13 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
     .locator(".note-result")
     .filter({ hasText: "A note with a picture" })
     .locator("note-image");
-  await expect(published, "the image publishes with the note").toHaveCount(1, { timeout: 30_000 });
+  await eventually(published, "the image publishes with the note").toHaveCount(1);
   await expect
     .poll(() => widthPercent(published), { message: "at the width the author chose" })
     .toBe(chosen);
 
   await openWorkspace(page, ref);
-  await expect(published).toHaveCount(1, { timeout: 30_000 });
+  await eventually(published).toHaveCount(1);
   await expect
     .poll(() => widthPercent(published), { message: "the width survives a reload" })
     .toBe(chosen);
@@ -88,14 +87,13 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
 test("Notes · removing a pasted image takes it out of the note but keeps the text", async ({
   page,
 }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  await openClub(page);
   const { compose, editor } = await beginNote(page);
   await editor.pressSequentially("Words that stay");
 
   await pasteImage(editor);
   const image = compose.locator("note-image");
-  await expect(compose.getByRole("button", { name: "Publish" })).toBeEnabled({ timeout: 30_000 });
+  await eventually(compose.getByRole("button", { name: "Publish" })).toBeEnabled();
   await image.hover();
   await image.getByRole("button", { name: "Remove image" }).click();
   await expect(image, "the image leaves the draft").toHaveCount(0);
@@ -111,22 +109,21 @@ test("Notes · removing a pasted image takes it out of the note but keeps the te
 
   await compose.getByRole("button", { name: "Publish" }).click();
   const note = page.locator(".note-result").filter({ hasText: "Words that stay" });
-  await expect(note, "the text publishes on its own").toBeVisible({ timeout: 30_000 });
+  await eventually(note, "the text publishes on its own").toBeVisible();
   await expect(note.locator("note-image")).toHaveCount(0);
 });
 
 test("Notes · abandoning an edit leaves the posted note's image where it was", async ({ page }) => {
   // The club's owner may delete any image, so nothing but the composer's own
   // restraint protects the picture here.
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  const { ref } = await openClub(page);
   const { compose, editor } = await beginNote(page);
   await editor.pressSequentially("A picture worth keeping");
   await pasteImage(editor);
-  await expect(compose.getByRole("button", { name: "Publish" })).toBeEnabled({ timeout: 30_000 });
+  await eventually(compose.getByRole("button", { name: "Publish" })).toBeEnabled();
   await compose.getByRole("button", { name: "Publish" }).click();
   const note = page.locator(".note-result").filter({ hasText: "A picture worth keeping" });
-  await expect(note.locator("note-image")).toHaveCount(1, { timeout: 30_000 });
+  await eventually(note.locator("note-image")).toHaveCount(1);
 
   const editing = page.locator(".note.editing");
   await note.getByRole("button", { name: "edit", exact: true }).click();
@@ -142,9 +139,7 @@ test("Notes · abandoning an edit leaves the posted note's image where it was", 
   await expect(editing).toHaveCount(0);
 
   await openWorkspace(page, ref);
-  await expect(note.locator("note-image"), "the note still shows its image").toHaveCount(1, {
-    timeout: 30_000,
-  });
+  await eventually(note.locator("note-image"), "the note still shows its image").toHaveCount(1);
   await expect(note.locator("img"), "and the picture still loads").not.toHaveJSProperty(
     "naturalWidth",
     0,
@@ -152,13 +147,12 @@ test("Notes · abandoning an edit leaves the posted note's image where it was", 
 });
 
 test("Notes · following a reference brings the note it names into view", async ({ page }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  await openClub(page);
   const first = await beginNote(page);
   await first.editor.pressSequentially("The note being cited");
   await first.compose.getByRole("button", { name: "Publish" }).click();
   const cited = page.locator("#note-1");
-  await expect(cited).toBeVisible({ timeout: 30_000 });
+  await eventually(cited).toBeVisible();
 
   const second = await beginNote(page);
   for (let line = 0; line < 40; line += 1) {

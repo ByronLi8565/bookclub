@@ -1,30 +1,14 @@
-import { ulid } from "ulidx";
 import { expect } from "vitest";
 import { scenario } from "../src/scenario.ts";
-import type { NoteOp } from "../../src/shared/types/notes.ts";
+import { pdfNoteOp } from "../src/fixtures.ts";
 
 // About 800 bytes a note, like a real one carrying a highlight.
-const noteOp = (sourceId: string, index: number): NoteOp => ({
-  opId: ulid(),
-  kind: "add",
-  noteId: ulid(),
-  sourceId,
-  body: `Note ${index}: ${"a thought that runs on for a while, as notes in a reading club do. ".repeat(6)}`,
-  highlights: [
-    {
-      id: ulid(),
-      sourceId,
-      anchor: {
-        kind: "pdf-text",
-        page: 1 + (index % 300),
-        rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.02 }],
-      },
-      quote: { type: "TextQuoteSelector", exact: "Call me Ishmael", prefix: "", suffix: "" },
-      createdAt: new Date().toISOString(),
-    },
-  ],
-  createdAt: new Date().toISOString(),
-});
+const noteOp = (sourceId: string, index: number) =>
+  pdfNoteOp(
+    sourceId,
+    1 + (index % 300),
+    `Note ${index}: ${"a thought that runs on for a while, as notes in a reading club do. ".repeat(6)}`,
+  );
 
 const HISTORY = 3000;
 const BATCH = 250;
@@ -35,11 +19,7 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity();
-    const member = await api.newIdentity();
-    const group = await api.createGroup(owner, "Long History Club");
-    const ref = api.refFor(group);
-    await api.join(member, ref, await api.inviteLink(owner, ref));
+    const { owner, member, group } = await api.clubWithMember("Long History Club");
 
     const writer = await notes.connect(group.groupId, owner);
     ctx.onCleanup(() => writer.close());
@@ -61,9 +41,7 @@ scenario(
 
     const latest = noteOp("book", HISTORY);
     expect((await writer.applyOperations([latest])).appliedOpIds).toEqual([latest.opId]);
-    await reader.waitForNotes((all) => all.some((note) => note.id === latest.noteId), {
-      label: "the newest note",
-    });
+    await reader.waitForNote(latest.noteId, { label: "the newest note" });
     expect(
       reader
         .broadcasts()

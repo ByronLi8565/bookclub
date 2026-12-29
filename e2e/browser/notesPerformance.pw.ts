@@ -1,9 +1,7 @@
 import { expect, type Page } from "@playwright/test";
-import { ulid } from "ulidx";
 import type { NoteOp } from "../../src/shared/types/notes.ts";
-import { makeNotesSurface, type NoteSession } from "../src/surfaces/notes.ts";
-import { targetBaseUrl } from "../src/ports.ts";
-import { books, seedWorkspace, test } from "./browserSupport.ts";
+import { pdfNoteOp } from "../src/fixtures.ts";
+import { books, connectNotes, eventually, seedWorkspace, test } from "./browserSupport.ts";
 
 // A measurement loop, not a pass/fail gate: how the reader and the notes panel
 // hold up in a club with a large note history. Only the Performance project
@@ -20,24 +18,12 @@ function median(samples: readonly number[]): number {
 
 function seedOp(sourceId: string, index: number): NoteOp {
   const page = 1 + (index % 40);
-  return {
-    opId: ulid(),
-    noteId: ulid(),
-    kind: "add",
+  return pdfNoteOp(
     sourceId,
-    body: `Note ${index}: a thought about page ${page}, long enough to wrap onto a second line in the panel like a real note does.`,
-    highlights: [
-      {
-        id: ulid(),
-        sourceId,
-        anchor: { kind: "pdf-text", page, rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.02 }] },
-        quote: { type: "TextQuoteSelector", exact: "Call me Ishmael", prefix: "", suffix: "" },
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    createdAt: new Date().toISOString(),
-    tags: index % 3 === 0 ? ["question"] : [],
-  };
+    page,
+    `Note ${index}: a thought about page ${page}, long enough to wrap onto a second line in the panel like a real note does.`,
+    index % 3 === 0 ? ["question"] : [],
+  );
 }
 
 /** Time from an action in the page to the end of the frame that shows its
@@ -106,13 +92,7 @@ function paintedThreadCount(page: Page, threads: number): Promise<number> {
 test("Notes performance · a club with a long note history @perf", async ({ page }, testInfo) => {
   test.setTimeout(600_000);
   const { group, ref, sourceId } = await seedWorkspace(page.context(), books.pdf);
-  const cookies = await page.context().cookies();
-  const session = cookies.find((cookie) => cookie.name === "bc_session");
-  if (!session) throw new Error("The seeded context has no session cookie");
-  const notes: NoteSession = await makeNotesSurface(targetBaseUrl("browser")).connect(
-    group.groupId,
-    { user: { id: "", email: "", name: "" }, cookie: `bc_session=${session.value}` },
-  );
+  const notes = await connectNotes(page.context(), group.groupId);
 
   const seedAcks: number[] = [];
   for (let start = 0; start < noteCount; start += SEED_BATCH) {
@@ -132,7 +112,7 @@ test("Notes performance · a club with a long note history @perf", async ({ page
     await expect(threads).toHaveCount(noteCount, { timeout: 120_000 });
     coldOpen.push(performance.now() - started);
   }
-  await expect(page.locator(books.pdf.ready)).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(books.pdf.ready)).toBeVisible();
 
   // One more note from another device: the server's round trip, then the moment it shows.
   const serverAck: number[] = [];

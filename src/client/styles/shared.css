@@ -246,15 +246,14 @@
   display: contents;
 }
 
-.modal-head {
+.modal-head,
+.toast-head {
   display: flex;
   align-items: stretch;
   border-bottom: var(--line);
 
   & strong {
     flex: 1;
-    padding: 8px 12px;
-    font-size: 13px;
     text-transform: uppercase;
     letter-spacing: var(--letter-label);
   }
@@ -262,6 +261,16 @@
   & button {
     border: none;
     border-left: var(--line);
+  }
+}
+
+.modal-head {
+  & strong {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  & button {
     padding: 0 12px;
   }
 }
@@ -470,9 +479,7 @@
 
 .offline-banner {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
+  inset: 0 0 auto;
   z-index: 40;
   padding: 6px 12px;
   text-align: center;

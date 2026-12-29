@@ -29,6 +29,11 @@ export interface NoteSession {
   applyOperations(ops: NoteOp[]): Promise<ApplyOpsResult>;
   /** Resolve once the notes snapshot satisfies `predicate` (or reject on timeout). */
   waitForNotes(predicate: (notes: Note[]) => boolean, opts?: { label?: string }): Promise<Note[]>;
+  /** Resolve with one note once it is in the snapshot and satisfies `until`. */
+  waitForNote(
+    noteId: string,
+    opts?: { label?: string; until?: (note: Note) => boolean },
+  ): Promise<Note>;
   /** Resolve once presence satisfies `predicate` (or reject on timeout). */
   waitForPresence(
     predicate: (peers: OnlinePeer[]) => boolean,
@@ -180,6 +185,11 @@ function openSession(wsBase: string, groupId: string, who: Identity): Promise<No
 
     waitForNotes: (predicate, opts = {}) =>
       wait(() => state?.notes ?? [], predicate, opts.label ?? "notes"),
+
+    async waitForNote(noteId, { label, until = () => true } = {}) {
+      const isMatch = (note: Note) => note.id === noteId && until(note);
+      return (await session.waitForNotes((all) => all.some(isMatch), { label })).find(isMatch)!;
+    },
 
     waitForPresence: (predicate, opts = {}) =>
       wait(() => presence, predicate, opts.label ?? "presence"),

@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 import { ulid } from "ulidx";
-import { books, createClub, uploadBook, test } from "./browserSupport.ts";
+import { books, createClub, eventually, uploadBook, test } from "./browserSupport.ts";
 
 // The whole Foldkit entry against the real worker, which is the seam no slice
 // test and no harness crosses: session decoding, group references, and the
@@ -103,8 +103,8 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   // has to download it first.
   await expect(page.locator(".app > .topbar")).toBeVisible();
   await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
-  await expect(page.locator(".epub-container iframe").first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".page-count")).toContainText("/", { timeout: 30_000 });
+  await eventually(page.locator(".epub-container iframe").first()).toBeVisible();
+  await eventually(page.locator(".page-count")).toContainText("/");
   // The reader and the notes pane sit side by side rather than stacked.
   await expect(page.locator(".split-pane")).toHaveCount(2);
   await expect(page.locator(".split-divider")).toBeVisible();
@@ -136,7 +136,7 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await page.reload();
   await expect(page.locator(".app > .topbar")).toBeVisible();
   await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
-  await expect(page.locator(".epub-container iframe").first()).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(".epub-container iframe").first()).toBeVisible();
 
   await page.goBack();
   await expect(page.locator(".home-card")).toBeVisible();
@@ -166,7 +166,7 @@ test("Sign in · an invite link opened signed out lands the reader in the club @
   await dialog.getByRole("button", { name: "send code" }).click();
 
   await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
-  await expect(page.locator(books.epub.ready).first()).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(books.epub.ready).first()).toBeVisible();
   await expect(page, "the spent invite leaves the address bar").toHaveURL(
     new RegExp(`/clubs/${ref}$`, "u"),
   );

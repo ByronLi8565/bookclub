@@ -53,6 +53,8 @@ function pdfjsRuntime(command: "build" | "serve"): Plugin {
     worker: "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
   } as const;
   const entries = new Map<string, string>();
+  const lookup = (sources: Iterable<[string, string]>, url: (source: string) => string) =>
+    JSON.stringify(Object.fromEntries(Array.from(sources, ([key, source]) => [key, url(source)])));
   return {
     name: "bookclub:pdfjs-runtime",
     applyToEnvironment: (environment) => environment.name === "client",
@@ -60,13 +62,7 @@ function pdfjsRuntime(command: "build" | "serve"): Plugin {
       server.middlewares.use("/assets/pdf-runtime.json", (_request, response) => {
         response.setHeader("Content-Type", "application/json");
         response.setHeader("Cache-Control", "no-store");
-        response.end(
-          JSON.stringify(
-            Object.fromEntries(
-              Object.entries(modules).map(([key, id]) => [key, `/node_modules/${id}`]),
-            ),
-          ),
-        );
+        response.end(lookup(Object.entries(modules), (id) => `/node_modules/${id}`));
       });
     },
     buildStart() {
@@ -84,11 +80,7 @@ function pdfjsRuntime(command: "build" | "serve"): Plugin {
       this.emitFile({
         type: "asset",
         fileName: "assets/pdf-runtime.json",
-        source: JSON.stringify(
-          Object.fromEntries(
-            Array.from(entries, ([key, ref]) => [key, `/${this.getFileName(ref)}`]),
-          ),
-        ),
+        source: lookup(entries, (ref) => `/${this.getFileName(ref)}`),
       });
     },
   };

@@ -77,13 +77,10 @@ scenario(
       notes: 1,
       images: 0,
     });
-    const recovered = await session.waitForNotes((all) => all.some((note) => note.id === noteId), {
+    const recovered = await session.waitForNote(noteId, {
       label: "the restored note reaches the open socket",
     });
-    expect(
-      recovered.find((note) => note.id === noteId),
-      "the restore brings back the note deleted since the export",
-    ).toMatchObject({
+    expect(recovered, "the restore brings back the note deleted since the export").toMatchObject({
       body: "worth keeping",
       sourceId,
       author: { id: owner.user.id },

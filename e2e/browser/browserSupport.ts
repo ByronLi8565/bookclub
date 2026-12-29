@@ -10,6 +10,7 @@ import {
 import { ulid } from "ulidx";
 import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
 import { targetBaseUrl } from "../src/ports.ts";
+import { makeNotesSurface, type NoteSession } from "../src/surfaces/notes.ts";
 
 const BASE_URL = targetBaseUrl("browser");
 
@@ -22,8 +23,34 @@ const BASE_URL = targetBaseUrl("browser");
  */
 const STALE_CONNECTION_RETRIES = 1;
 
+/** `expect` for anything the worker, a book's renderer, or another browser has to produce first. */
+export const eventually = expect.configure({ timeout: 30_000 });
+
+interface Reader {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly identity: BrowserIdentity;
+}
+
+interface JourneyFixtures {
+  /** Signs another reader in to a browser of their own, closed when the journey ends.
+   * `joins` admits them to a club through an invite from the journey's own `page`. */
+  newReader(label: string, options?: { email?: string; joins?: string }): Promise<Reader>;
+}
+
 /** Every journey's `test`: its contexts, and any it opens, retry a stale socket. */
-export const test = base.extend({
+export const test = base.extend<JourneyFixtures>({
+  newReader: async ({ browser, page: ownerPage }, use) => {
+    const contexts: BrowserContext[] = [];
+    await use(async (label, { email, joins } = {}) => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      const identity = await authenticateContext(context, label, email);
+      if (joins) await joinGroup(ownerPage.context(), context, joins);
+      return { context, page: await context.newPage(), identity };
+    });
+    await Promise.all(contexts.map((context) => context.close()));
+  },
   browser: [
     async ({ browser }, use) => {
       const newContext = browser.newContext.bind(browser);
@@ -55,6 +82,8 @@ export const books = {
     ready: ".reader-surface .epub-container iframe",
   },
 } as const;
+
+export type Book = (typeof books)[keyof typeof books];
 
 export interface BrowserIdentity {
   id: string;
@@ -98,7 +127,7 @@ export async function createClub(
 
 export async function seedWorkspace(
   context: BrowserContext,
-  book: (typeof books)[keyof typeof books] = books.pdf,
+  book: Book = books.pdf,
 ): Promise<{ group: GroupSummary; ref: string; owner: BrowserIdentity; sourceId: string }> {
   const owner = await authenticateContext(context, "owner");
   const { group, ref } = await createClub(context, "Workspace Regression Club");
@@ -111,14 +140,16 @@ export function uploadPart(buffer: Buffer, mimeType: string, name: string) {
   return { [UPLOAD_FILE_FIELD]: { name, mimeType, buffer } };
 }
 
+/** Adds a book through the public endpoint, from a file or from bytes a journey made up. */
 export async function uploadBook(
   context: Pick<BrowserContext, "request">,
   ref: string,
-  book: (typeof books)[keyof typeof books],
+  { file, contentType, title }: { file: URL | Buffer; contentType: string; title: string },
 ): Promise<string> {
+  const bytes = Buffer.isBuffer(file) ? file : await readFile(file);
   const uploaded = await context.request.put(`/groups/${ref}/book`, {
-    multipart: uploadPart(await readFile(book.file), book.contentType, book.title),
-    headers: { "X-Source-Title": encodeURIComponent(book.title) },
+    multipart: uploadPart(bytes, contentType, title),
+    headers: { "X-Source-Title": encodeURIComponent(title) },
   });
   expect(uploaded.ok(), "the club has a real book to lay out").toBe(true);
   // SAFETY: the checked successful upload response contains its content hash.
@@ -126,7 +157,7 @@ export async function uploadBook(
   return hash;
 }
 
-export async function joinGroup(
+async function joinGroup(
   ownerContext: BrowserContext,
   memberContext: BrowserContext,
   ref: string,
@@ -145,13 +176,56 @@ export async function openWorkspace(
   ready: string = books.pdf.ready,
 ): Promise<void> {
   await page.goto(`/clubs/${ref}`);
-  await expect(page.locator(ready)).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(ready)).toBeVisible();
+  await eventually(page.getByRole("heading", { name: "Notes" })).toBeVisible();
   await expect(page.locator(".split-divider, .pager-tabs").first()).toBeVisible();
 }
 
+/** Seeds a club around one book and opens it, as its owner. */
+export async function openClub(page: Page, book: Book = books.pdf) {
+  const club = await seedWorkspace(page.context(), book);
+  await openWorkspace(page, club.ref, book.ready);
+  return club;
+}
+
+export async function switchBook(page: Page, book: Book): Promise<void> {
+  await page.getByTitle("Switch book").click();
+  await page.getByTitle(new RegExp(`Open ${book.title}`, "u")).click();
+  await eventually(page.locator(book.ready)).toBeVisible();
+}
+
+/** Picks a file in the open "Add a book" dialog, as far as its inspection. */
+export async function pickUpload(
+  page: Page,
+  file: Parameters<Locator["setInputFiles"]>[0],
+): Promise<Locator> {
+  const dialog = page.getByRole("dialog", { name: "add a book" });
+  await dialog.locator('input[type="file"]').setInputFiles(file);
+  return dialog;
+}
+
+/** Sends the inspected file, which closes the dialog and opens the book. */
+export async function finishUpload(dialog: Locator, book: Book): Promise<void> {
+  await dialog.getByTitle("Upload book").click();
+  await expect(dialog).toHaveCount(0);
+  await eventually(
+    dialog.page().locator(book.ready),
+    "the accepted book opens in the reader",
+  ).toBeVisible();
+}
+
+/** The club's note socket, opened as whoever `context` is signed in as. */
+export async function connectNotes(context: BrowserContext, groupId: string): Promise<NoteSession> {
+  const session = (await context.cookies()).find(({ name }) => name === "bc_session");
+  if (!session) throw new Error("The context has no session cookie");
+  return makeNotesSurface(BASE_URL).connect(groupId, {
+    user: { id: "", email: "", name: "" },
+    cookie: `bc_session=${session.value}`,
+  });
+}
+
 export async function selectPdfText(page: Page): Promise<void> {
-  await expect(page.locator(".textLayer span").first()).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(".textLayer span").first()).toBeVisible();
   await page
     .locator(".textLayer")
     .first()
@@ -196,7 +270,7 @@ export async function beginNote(page: Page): Promise<{ compose: Locator; editor:
  * offscreen rendition under <body>; only the one inside the reader surface is read. */
 export async function epubFrame(page: Page): Promise<FrameLocator> {
   const visibleFrame = page.locator(books.epub.ready).first();
-  await expect(visibleFrame).toBeVisible({ timeout: 30_000 });
+  await eventually(visibleFrame).toBeVisible();
   const frame = visibleFrame.contentFrame();
   await frame.locator("body").waitFor();
   return frame;
@@ -241,7 +315,7 @@ export function currentPage(page: Page): Promise<number | null> {
 export async function turnForward(page: Page): Promise<number | null> {
   const before = await currentPage(page);
   await page.getByTitle("Next page").click();
-  await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBe(before);
+  await eventually.poll(() => currentPage(page)).not.toBe(before);
   return currentPage(page);
 }
 

@@ -14,6 +14,7 @@
   justify-content: center;
 }
 
+.group-book-icon,
 .home-settings-button,
 .settings-button {
   width: 32px;
@@ -145,11 +146,6 @@
 }
 
 .account-passkey-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 6px;
 }
 
@@ -274,11 +270,6 @@
 }
 
 .theme-config-errors {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
   gap: 4px;
   font-size: var(--font-xs);
   color: var(--color-danger);

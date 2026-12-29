@@ -35,24 +35,12 @@
 }
 
 .toast-head {
-  display: flex;
-  align-items: stretch;
-  border-bottom: var(--line);
-
   & strong {
-    flex: 1;
     padding: 6px 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     font-size: var(--font-xs);
-    text-transform: uppercase;
-    letter-spacing: var(--letter-label);
   }
 
   & button {
-    border: none;
-    border-left: var(--line);
     padding: 0 8px;
     text-transform: uppercase;
   }

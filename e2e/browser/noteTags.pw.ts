@@ -1,8 +1,8 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
-  authenticateContext,
   beginNote,
-  joinGroup,
+  eventually,
+  openClub,
   openWorkspace,
   seedWorkspace,
   test,
@@ -23,9 +23,7 @@ async function publishNote(page: Page, text: string, expectedBody: string): Prom
   await editor.pressSequentially(text);
   await compose.getByRole("button", { name: "Publish" }).click();
   const note = noteWithBody(page, expectedBody);
-  await expect(note, `publishing creates the note body “${expectedBody}”`).toBeVisible({
-    timeout: 30_000,
-  });
+  await eventually(note, `publishing creates the note body “${expectedBody}”`).toBeVisible();
   return note;
 }
 
@@ -57,8 +55,7 @@ function activeFilter(page: Page, label: string): Locator {
 test("Note tags · capture, cursor placement, settings, editing, and persistence stay predictable", async ({
   page,
 }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  const { ref } = await openClub(page);
 
   const settings = await openGeneralSettings(page);
   await expect(
@@ -94,7 +91,7 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
   await compose.getByRole("button", { name: "Publish" }).click();
 
   const original = noteWithBody(page, "Before #ordinary after tail");
-  await expect(original).toBeVisible({ timeout: 30_000 });
+  await eventually(original).toBeVisible();
   await expect(tagLabels(original)).toHaveText(["question", "theme/identity"]);
   await expect(
     original.locator(".note-tag-remove"),
@@ -131,7 +128,7 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
   await expect(tagLabels(editing)).toHaveText(["edited", "theme/identity"]);
   await editing.getByRole("button", { name: "Save" }).click();
   const edited = noteWithBody(page, "Before #ordinary after tail");
-  await expect(edited).toBeVisible({ timeout: 30_000 });
+  await eventually(edited).toBeVisible();
   await expect(
     tagLabels(edited),
     "one save applies tag additions and removals together",
@@ -171,8 +168,7 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
 test("Note tags · filtering supports all, any, exclusion, empty results, and reply context", async ({
   page,
 }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  await openClub(page);
 
   const alpha = await publishNote(page, "Alpha only ##question ", "Alpha only");
   await publishNote(page, "Beta only ##joke ", "Beta only");
@@ -247,7 +243,7 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await reply.locator(".note-editor-input").pressSequentially("Tagged child ##answer ");
   await reply.getByRole("button", { name: "Reply" }).click();
   const child = noteWithBody(page, "Tagged child");
-  await expect(child).toBeVisible({ timeout: 30_000 });
+  await eventually(child).toBeVisible();
   await tagLabels(child).getByText("answer", { exact: true }).click();
   await expect(child, "the matching reply remains visible").toBeVisible();
   await expect(parent, "a matching reply retains its parent as thread context").toBeVisible();
@@ -272,48 +268,39 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
 });
 
 test("Note tags · additions and removals converge live while another member is filtering", async ({
-  browser,
+  newReader,
   page,
 }) => {
   const { ref } = await seedWorkspace(page.context());
-  const readerContext = await browser.newContext();
-  try {
-    await authenticateContext(readerContext, "tag-reader");
-    await joinGroup(page.context(), readerContext, ref);
-    const readerPage = await readerContext.newPage();
-    await Promise.all([openWorkspace(page, ref), openWorkspace(readerPage, ref)]);
+  const { page: readerPage } = await newReader("tag-reader", { joins: ref });
+  await Promise.all([openWorkspace(page, ref), openWorkspace(readerPage, ref)]);
 
-    const ownerNote = await publishNote(page, "Live note ##shared ", "Live note");
-    const readerNote = noteWithBody(readerPage, "Live note");
-    await expect(readerNote, "the other member receives the tagged note live").toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(tagLabels(readerNote)).toHaveText(["shared"]);
+  const ownerNote = await publishNote(page, "Live note ##shared ", "Live note");
+  const readerNote = noteWithBody(readerPage, "Live note");
+  await eventually(readerNote, "the other member receives the tagged note live").toBeVisible();
+  await expect(tagLabels(readerNote)).toHaveText(["shared"]);
 
-    await tagLabels(readerNote).getByText("shared", { exact: true }).click();
-    await expect(activeFilter(readerPage, "shared")).toBeVisible();
-    await expect(readerNote).toBeVisible();
+  await tagLabels(readerNote).getByText("shared", { exact: true }).click();
+  await expect(activeFilter(readerPage, "shared")).toBeVisible();
+  await expect(readerNote).toBeVisible();
 
-    await ownerNote.getByRole("button", { name: "edit", exact: true }).click();
-    const editing = page.locator(".note.editing");
-    await editing.getByLabel("Remove #shared").click();
-    const editor = editing.locator(".note-editor-input");
-    await editor.press("End");
-    await editor.pressSequentially(" ##revised ");
-    await editing.getByRole("button", { name: "Save" }).click();
+  await ownerNote.getByRole("button", { name: "edit", exact: true }).click();
+  const editing = page.locator(".note.editing");
+  await editing.getByLabel("Remove #shared").click();
+  const editor = editing.locator(".note-editor-input");
+  await editor.press("End");
+  await editor.pressSequentially(" ##revised ");
+  await editing.getByRole("button", { name: "Save" }).click();
 
-    await expect(
-      readerPage.getByText("No notes match these filters."),
-      "removing the tag live removes the note from another member's active filter",
-    ).toBeVisible({ timeout: 30_000 });
-    await readerPage.getByRole("button", { name: "Clear" }).click();
-    const revised = noteWithBody(readerPage, "Live note");
-    await expect(revised).toBeVisible();
-    await expect(
-      tagLabels(revised),
-      "the replacement tag arrives through the same live edit",
-    ).toHaveText(["revised"]);
-  } finally {
-    await readerContext.close();
-  }
+  await eventually(
+    readerPage.getByText("No notes match these filters."),
+    "removing the tag live removes the note from another member's active filter",
+  ).toBeVisible();
+  await readerPage.getByRole("button", { name: "Clear" }).click();
+  const revised = noteWithBody(readerPage, "Live note");
+  await expect(revised).toBeVisible();
+  await expect(
+    tagLabels(revised),
+    "the replacement tag arrives through the same live edit",
+  ).toHaveText(["revised"]);
 });

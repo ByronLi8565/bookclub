@@ -116,7 +116,8 @@ button:disabled:hover {
   color: var(--color-text);
 }
 
-.icon-button {
+.icon-button,
+.group-book-icon {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
@@ -130,9 +131,43 @@ button:disabled:hover {
 
 .truncate {
   min-width: 0;
+}
+
+.truncate,
+.book-menu .reader-title,
+.book-menu-item,
+.group-book-name,
+.group-book-author,
+.group-book-stats,
+.group-image-info span,
+.toast-head strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Lists shown as plain columns; each sets its own gap. */
+.account-passkey-list,
+.home-club-list,
+.invite-people-list,
+.note-panel ul,
+.theme-config-errors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The stacked text of a row, which takes the width its neighbours leave. */
+.group-book-info,
+.group-image-info,
+.invite-person-text,
+.note-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .label {
@@ -152,8 +187,7 @@ button:disabled:hover {
 .reader--chrome-hidden .reader-bar {
   min-height: 0;
   max-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
+  padding-block: 0;
   border-bottom-width: 0;
   opacity: 0;
   overflow: hidden;

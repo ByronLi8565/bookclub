@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { test } from "./browserSupport.ts";
+import { eventually, test } from "./browserSupport.ts";
 
 // Older releases installed a caching service worker at /sw.js. The current
 // build still serves a worker there, but one whose only job is to retire itself
@@ -20,11 +20,8 @@ test("Deployment · a returning browser's old service worker retires itself", as
 
   // Only the registration matters to a reader: nothing in the app reads Cache
   // Storage, so a shell cache the retiring worker fails to delete is inert.
-  await expect
-    .poll(() => registrations(page), {
-      message: "the deployed /sw.js unregisters itself",
-      timeout: 30_000,
-    })
+  await eventually
+    .poll(() => registrations(page), { message: "the deployed /sw.js unregisters itself" })
     .toBe(0);
 
   await page.reload();

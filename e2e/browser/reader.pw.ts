@@ -1,11 +1,12 @@
 import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test";
 import {
+  type Book,
   books,
   currentPage,
   epubFrame,
-  openWorkspace,
+  eventually,
+  openClub,
   paintedHighlights,
-  seedWorkspace,
   selectEpubText,
   selectPdfText,
   turnForward,
@@ -16,12 +17,9 @@ import {
 // neither, so painted highlights, search matches, spreads, pagination, and the
 // reader's keyboard all have to be checked here.
 
-type Book = (typeof books)[keyof typeof books];
-
 async function openBook(page: Page, book: Book): Promise<void> {
-  const { ref } = await seedWorkspace(page.context(), book);
-  await openWorkspace(page, ref, book.ready);
-  await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBeNull();
+  await openClub(page, book);
+  await eventually.poll(() => currentPage(page)).not.toBeNull();
 }
 
 /** How much of the visible book one page fills. epub.js lays a whole chapter out
@@ -102,7 +100,7 @@ for (const book of [books.pdf, books.epub]) {
     await turnForward(page);
     await expect(page.getByTitle("Previous page")).toBeVisible();
     await page.getByTitle("Previous page").click();
-    await expect.poll(() => currentPage(page), { timeout: 30_000 }).toBe(first);
+    await eventually.poll(() => currentPage(page)).toBe(first);
 
     await page.keyboard.press("Meta+f");
     const find = page.getByLabel("Find in book");
@@ -118,10 +116,9 @@ for (const book of [books.pdf, books.epub]) {
     await results.nth(1).click();
     await expect(results.nth(1)).toHaveAttribute("aria-selected", "true");
     if (book === books.pdf) {
-      await expect
+      await eventually
         .poll(() => searchHighlightsOnText(page, "the"), {
           message: "the chosen match is painted over its words on the page",
-          timeout: 30_000,
         })
         .toBe(true);
     }
@@ -183,43 +180,37 @@ for (const book of [books.pdf, books.epub]) {
 
     const popup = page.locator(".selection-actions");
     await selectText(page, book, 0);
-    await expect(popup).toBeVisible({ timeout: 30_000 });
+    await eventually(popup).toBeVisible();
     await page.locator(".reader-bar").click({ position: { x: 2, y: 2 } });
     await expect(popup, "a press outside the popup lets the selection go").toBeHidden();
 
     if (book === books.epub) {
       await selectText(page, book, 1);
-      await expect(popup).toBeVisible({ timeout: 30_000 });
+      await eventually(popup).toBeVisible();
       await (await epubFrame(page)).locator("body").click({ force: true });
       await expect(popup, "a press inside the book dismisses the reader's popup").toBeHidden();
     }
 
     await selectText(page, book, 2);
-    await expect(popup).toBeVisible({ timeout: 30_000 });
+    await eventually(popup).toBeVisible();
     await expect(popup.getByTitle("Add a note on this selection")).toBeVisible();
     await popup.getByTitle("Highlight this selection").click();
     await expect(popup, "committing the highlight closes the popup").toBeHidden();
-    await expect.poll(() => paintedHighlights(page), { timeout: 30_000 }).toBeGreaterThan(0);
+    await eventually.poll(() => paintedHighlights(page)).toBeGreaterThan(0);
 
     await page.keyboard.press("d");
     if (book === books.pdf) {
-      await expect(page.locator(".pdf-pane"), "d shows two pages side by side").toHaveCount(2, {
-        timeout: 30_000,
-      });
+      await eventually(page.locator(".pdf-pane"), "d shows two pages side by side").toHaveCount(2);
     } else {
       // The old paint would satisfy the check below, so wait for the new layout.
       const frame = await epubFrame(page);
-      await expect
-        .poll(() => epubPageWidthShare(frame), {
-          message: "d shows two pages side by side",
-          timeout: 30_000,
-        })
+      await eventually
+        .poll(() => epubPageWidthShare(frame), { message: "d shows two pages side by side" })
         .toBeLessThan(0.75);
     }
-    await expect
+    await eventually
       .poll(() => paintedHighlights(page), {
         message: "the highlight is repainted in the new spread",
-        timeout: 30_000,
       })
       .toBeGreaterThan(0);
   });
@@ -260,7 +251,7 @@ test("Reader · an EPUB answers reader keys from inside the book and steps text 
 
   const before = await currentPage(page);
   await body.press("ArrowRight");
-  await expect.poll(() => currentPage(page), { timeout: 30_000 }).not.toBe(before);
+  await eventually.poll(() => currentPage(page)).not.toBe(before);
 
   await expect
     .poll(pageWidthShare, { message: "a book opens on the default one-page layout" })
@@ -268,11 +259,11 @@ test("Reader · an EPUB answers reader keys from inside the book and steps text 
   // A spread change replaces the content document, so the keyboard has to
   // follow each replacement rather than the one the rendition first opened.
   await body.press("d");
-  await expect
-    .poll(pageWidthShare, { message: "d shows two pages side by side", timeout: 30_000 })
+  await eventually
+    .poll(pageWidthShare, { message: "d shows two pages side by side" })
     .toBeLessThan(0.75);
   await body.press("d");
-  await expect.poll(pageWidthShare, { timeout: 30_000 }).toBeGreaterThan(0.75);
+  await eventually.poll(pageWidthShare).toBeGreaterThan(0.75);
 
   const paragraphSize = () =>
     frame
@@ -430,9 +421,7 @@ test("Reader · closing an EPUB search keeps the match it jumped to on screen as
     const previous = index === 0 ? null : await mark.getAttribute("data-epubcfi");
     await results.nth(index).click();
     await expect(results.nth(index)).toHaveAttribute("aria-selected", "true");
-    await expect
-      .poll(() => mark.getAttribute("data-epubcfi"), { timeout: 30_000 })
-      .not.toBe(previous);
+    await eventually.poll(() => mark.getAttribute("data-epubcfi")).not.toBe(previous);
     // A match on a title page epub.js lays out off the page is no candidate.
     const found = await paintedSearchMatch(page, query);
     if (found && found.depth > (deepest?.depth ?? -1)) deepest = { index, ...found };
@@ -445,10 +434,9 @@ test("Reader · closing an EPUB search keeps the match it jumped to on screen as
   const pagesWithSearchOpen = await totalPages(page);
   await page.keyboard.press("Escape");
   await expect(find).toBeHidden();
-  await expect
+  await eventually
     .poll(() => totalPages(page), {
       message: "the reader grows into the space search gave up and lays its text out again",
-      timeout: 30_000,
     })
     .toBeLessThan(pagesWithSearchOpen ?? 0);
   await expect
@@ -470,39 +458,29 @@ test("Reader · an EPUB highlight and page count follow the text through text-si
     .locator("body")
     .evaluate(() => window.getSelection()?.toString().trim() ?? "");
   await page.locator(".selection-actions").getByTitle("Highlight this selection").click();
-  await expect
-    .poll(() => highlightDrift(page, passage), { timeout: 30_000 })
-    .toBeLessThanOrEqual(4);
+  await eventually.poll(() => highlightDrift(page, passage)).toBeLessThanOrEqual(4);
 
   const atSixteen = await totalPages(page);
   await page.getByTitle("Increase text size").click();
   await page.getByTitle("Increase text size").click();
   await expect(page.locator(".font-size")).toHaveText("20 pt");
-  await expect
-    .poll(() => totalPages(page), {
-      message: "larger text is counted again at the new size",
-      timeout: 30_000,
-    })
+  await eventually
+    .poll(() => totalPages(page), { message: "larger text is counted again at the new size" })
     .toBeGreaterThan(atSixteen ?? 0);
-  await expect
+  await eventually
     .poll(() => highlightDrift(page, passage), {
       message: "the highlight is redrawn on its words after the text reflows",
-      timeout: 30_000,
     })
     .toBeLessThanOrEqual(4);
 
   const atFullWidth = await totalPages(page);
   await page.setViewportSize({ width: 900, height: 900 });
-  await expect
-    .poll(() => totalPages(page), {
-      message: "a narrower reader is counted again",
-      timeout: 30_000,
-    })
+  await eventually
+    .poll(() => totalPages(page), { message: "a narrower reader is counted again" })
     .toBeGreaterThan(atFullWidth ?? 0);
-  await expect
+  await eventually
     .poll(() => highlightDrift(page, passage), {
       message: "the highlight follows its words through a resize",
-      timeout: 30_000,
     })
     .toBeLessThanOrEqual(4);
 });
@@ -529,10 +507,9 @@ test("Reader · an EPUB stays inside the reader as the window narrows, in one- a
   ]) {
     await page.setViewportSize({ width, height: 900 });
     for (const layout of ["single page", whenTwoPage]) {
-      await expect
+      await eventually
         .poll(async () => ((await epubPageWidthShare(frame)) < 0.75 ? "spread" : "single page"), {
           message: `the ${width}px reader shows a ${layout}`,
-          timeout: 30_000,
         })
         .toBe(layout);
       await expect
@@ -565,22 +542,21 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
       return element.scrollTop;
     });
 
-  await expect(page.locator(".textLayer span").first()).toBeVisible({ timeout: 30_000 });
-  await expect
-    .poll(distanceFromTextTop, { message: "a newly opened PDF starts fitted", timeout: 30_000 })
+  await eventually(page.locator(".textLayer span").first()).toBeVisible();
+  await eventually
+    .poll(distanceFromTextTop, { message: "a newly opened PDF starts fitted" })
     .toBeLessThanOrEqual(10);
   const displaced = await scrollToBottom();
   expect(displaced, "the fitted page is taller than the viewport").toBeGreaterThan(0);
   await page.keyboard.press("f");
-  await expect
-    .poll(() => scroller.evaluate((element) => element.scrollTop), { timeout: 30_000 })
+  await eventually
+    .poll(() => scroller.evaluate((element) => element.scrollTop))
     .toBeLessThan(displaced);
 
   await turnForward(page);
-  await expect
+  await eventually
     .poll(distanceFromTextTop, {
       message: "fit is a mode: the next page lands at its own text top",
-      timeout: 30_000,
     })
     .toBeLessThanOrEqual(10);
 
@@ -590,10 +566,9 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
     await expect(zoom, "zooming in leaves fit mode").not.toHaveText(previous);
   }
   const manualZoom = await zoom.textContent();
-  await expect
+  await eventually
     .poll(() => scroller.evaluate((element) => element.scrollWidth - element.clientWidth), {
       message: "the zoomed page is wider than the reader",
-      timeout: 30_000,
     })
     .toBeGreaterThan(100);
   await scroller.evaluate((element) => {
@@ -677,12 +652,12 @@ test("Reader · PDF zoom takes small steps beyond the old limits and keeps the r
 test("Reader · reopening a PDF shows the last rendered page while the book downloads", async ({
   page,
 }) => {
-  const { ref } = await seedWorkspace(page.context(), books.pdf);
-  await openWorkspace(page, ref);
+  const { ref } = await openClub(page);
   await turnForward(page);
-  await expect(page.locator(".pdf-scroller")).toHaveAttribute("data-snapshot-status", "persisted", {
-    timeout: 30_000,
-  });
+  await eventually(page.locator(".pdf-scroller")).toHaveAttribute(
+    "data-snapshot-status",
+    "persisted",
+  );
 
   const { promise: bookHeld, resolve: releaseBook } = Promise.withResolvers<void>();
   await page.route(
@@ -693,12 +668,12 @@ test("Reader · reopening a PDF shows the last rendered page while the book down
     },
   );
   await page.reload();
-  await expect(
+  await eventually(
     page.locator(".reader-snapshot img"),
     "the remembered page is on screen before the book's bytes arrive",
-  ).toBeVisible({ timeout: 30_000 });
+  ).toBeVisible();
   releaseBook();
-  await expect(page.locator(books.pdf.ready)).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(books.pdf.ready)).toBeVisible();
   await expect(page.locator(".reader-snapshot img")).toHaveCount(0);
 });
 
@@ -757,10 +732,8 @@ test("Reader · on a phone, swipes step the chrome and switch panes, but a zoome
 
   const scroller = page.locator(".pdf-scroller");
   for (let step = 0; step < 20; step++) await stepPdfZoom(page, "in");
-  await expect
-    .poll(() => scroller.evaluate((element) => element.scrollWidth - element.clientWidth), {
-      timeout: 30_000,
-    })
+  await eventually
+    .poll(() => scroller.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeGreaterThan(1);
   await swipe(scroller, "left");
   await expect(

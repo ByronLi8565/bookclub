@@ -22,18 +22,21 @@
   padding-top: 12px;
 }
 
-.invite-people-head {
-  margin: 0 0 8px;
+.invite-people-head,
+.invite-person-role,
+.group-books-summary,
+.group-book-author,
+.group-book-stats,
+.group-image-info span {
   font-size: var(--font-xxs);
   opacity: var(--muted-opacity);
 }
 
+.invite-people-head {
+  margin: 0 0 8px;
+}
+
 .invite-people-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 8px;
 
   & li {
@@ -68,21 +71,9 @@
   background: var(--color-muted);
 }
 
-.invite-person-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
 .invite-person-email {
   font-size: var(--font-xxs);
   opacity: 0.55;
-}
-
-.invite-person-role {
-  font-size: var(--font-xxs);
-  opacity: var(--muted-opacity);
 }
 
 .invite-person-role-control {
@@ -122,8 +113,6 @@
 
 .group-books-summary {
   margin: 0 0 12px;
-  font-size: var(--font-xxs);
-  opacity: var(--muted-opacity);
 }
 
 .group-backup-controls {
@@ -203,36 +192,19 @@
   gap: 12px;
 }
 
-.group-book-info {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.group-book-name,
-.group-book-author,
-.group-book-stats {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .group-book-name {
   font-size: var(--font-sm);
 }
 
-.group-book-author,
-.group-book-stats {
-  font-size: var(--font-xxs);
-  opacity: var(--muted-opacity);
-}
-
-.group-book-actions {
+.group-book-actions,
+.group-image-actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
+}
+
+.group-book-actions {
   transform: translateX(-2px);
 }
 
@@ -284,24 +256,9 @@
   }
 }
 
-.group-book-icon {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 auto;
-  padding: 0;
-  place-items: center;
-
-  & svg {
-    display: block;
-    width: 16px;
-    height: 16px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.5;
-  }
+.group-book-icon:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .group-images-error {
@@ -310,26 +267,7 @@
 }
 
 .group-image-info {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
   font-size: var(--font-sm);
-
-  & span {
-    overflow: hidden;
-    font-size: var(--font-xxs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    opacity: var(--muted-opacity);
-  }
-}
-
-.group-image-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
 }
 
 .group-image-view {

@@ -1,18 +1,18 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import {
   authenticateContext,
+  type Book,
   books,
+  type BrowserIdentity,
+  eventually,
   seedWorkspace,
   uploadBook,
-  type BrowserIdentity,
   test,
 } from "./browserSupport.ts";
 
 // A measurement loop, not a pass/fail gate: it reports how long a reader waits
 // for the moments that matter against the production bundle. Only the
 // Performance project runs it (READER_PERF=1, `bun run test:perf`).
-
-type Book = (typeof books)[keyof typeof books];
 
 interface SampleSummary {
   readonly samplesMs: readonly number[];
@@ -43,8 +43,8 @@ async function measure(run: () => Promise<void>): Promise<number> {
 }
 
 async function waitForReader(page: Page, book: Book): Promise<void> {
-  await expect(page.locator(book.ready).first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".loading--reader")).toHaveCount(0, { timeout: 30_000 });
+  await eventually(page.locator(book.ready).first()).toBeVisible();
+  await eventually(page.locator(".loading--reader")).toHaveCount(0);
 }
 
 /** An EPUB can be read before it is paginated; the page count arrives when it is.
@@ -64,7 +64,7 @@ async function switchTo(page: Page, book: Book): Promise<void> {
 async function turnPage(page: Page): Promise<void> {
   const before = (await page.locator(".page-count").textContent()) ?? "";
   await page.getByTitle("Next page").click();
-  await expect(page.locator(".page-count")).not.toHaveText(before, { timeout: 30_000 });
+  await eventually(page.locator(".page-count")).not.toHaveText(before);
 }
 
 async function coldOpens(
@@ -83,7 +83,7 @@ async function coldOpens(
       // The club reopens its most recent book; select this one first so the
       // cold open measures it.
       await page.goto(`/clubs/${ref}`);
-      await expect(page.getByTitle("Switch book")).toBeVisible({ timeout: 30_000 });
+      await eventually(page.getByTitle("Switch book")).toBeVisible();
       await switchTo(page, book);
       await page.close();
       const fresh = await context.newPage();
@@ -113,7 +113,7 @@ test("Reader performance · cold opens, refreshes, page turns, and book switches
   const epubCold = await coldOpens(browser, owner, ref, books.epub);
 
   await page.goto(`/clubs/${ref}`);
-  await expect(page.getByTitle("Switch book")).toBeVisible({ timeout: 30_000 });
+  await eventually(page.getByTitle("Switch book")).toBeVisible();
   await switchTo(page, books.pdf);
 
   const pdfRefresh: number[] = [];

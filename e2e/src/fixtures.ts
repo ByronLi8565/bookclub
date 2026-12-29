@@ -1,3 +1,5 @@
+import { ulid } from "ulidx";
+import type { NoteOp } from "../../src/shared/types/notes.ts";
 import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
 
 export const ONE_PIXEL_PNG = Uint8Array.from([
@@ -16,4 +18,27 @@ export function uploadForm(bytes: Uint8Array<ArrayBuffer>, type: string, name: s
   const form = new FormData();
   form.append(UPLOAD_FILE_FIELD, new Blob([bytes], { type }), name);
   return form;
+}
+
+/** A note as a reader leaves one on a PDF: a body, and the highlight it hangs from. */
+export function pdfNoteOp(sourceId: string, page: number, body: string, tags?: string[]): NoteOp {
+  const createdAt = new Date().toISOString();
+  return {
+    opId: ulid(),
+    kind: "add",
+    noteId: ulid(),
+    sourceId,
+    body,
+    highlights: [
+      {
+        id: ulid(),
+        sourceId,
+        anchor: { kind: "pdf-text", page, rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.02 }] },
+        quote: { type: "TextQuoteSelector", exact: "Call me Ishmael", prefix: "", suffix: "" },
+        createdAt,
+      },
+    ],
+    createdAt,
+    tags,
+  };
 }

@@ -1,17 +1,17 @@
 import { expect } from "@playwright/test";
 import {
-  authenticateContext,
   beginNote,
   books,
-  joinGroup,
+  eventually,
   openWorkspace,
   seedWorkspace,
+  switchBook,
   uploadBook,
   test,
 } from "./browserSupport.ts";
 
 test("Collaboration · an invited reader joins and receives the owner's note live", async ({
-  browser,
+  newReader,
   page,
 }) => {
   test.setTimeout(60_000);
@@ -19,9 +19,7 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
   await uploadBook(page.context(), ref, books.epub);
   await openWorkspace(page, ref);
   await page.reload();
-  await page.getByTitle("Switch book").click();
-  await page.getByTitle(/Open The Picture of Dorian Gray/u).click();
-  await expect(page.locator(books.epub.ready)).toBeVisible({ timeout: 30_000 });
+  await switchBook(page, books.epub);
 
   await page.getByTitle("Show group").click();
   const groupDialog = page.getByRole("dialog", { name: "group" });
@@ -37,105 +35,79 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
   ).not.toBe(null);
   await groupDialog.getByLabel("close").click();
 
-  await page.getByTitle("Switch book").click();
-  await page.getByTitle(/Open Moby Dick/u).click();
-  await expect(page.locator(books.pdf.ready)).toBeVisible({ timeout: 30_000 });
+  await switchBook(page, books.pdf);
   await page.goto(`${inviteLink.pathname}${inviteLink.search}`);
-  await expect(
+  await eventually(
     page.locator(books.epub.ready),
     "an existing member's link reopens the book it names",
-  ).toBeVisible({ timeout: 30_000 });
+  ).toBeVisible();
 
-  const readerContext = await browser.newContext();
-  try {
-    await authenticateContext(readerContext, "reader");
-    const readerPage = await readerContext.newPage();
-    await readerPage.goto(`${inviteLink.pathname}${inviteLink.search}`);
-    await expect(
-      readerPage.locator(books.epub.ready),
-      "joining through the invite opens the linked book first",
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(readerPage.getByRole("heading", { name: "Notes" })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(
-      page.getByLabel("2 people online — show group"),
-      "both members join the live group room",
-    ).toBeVisible({ timeout: 30_000 });
+  const { page: readerPage } = await newReader("reader");
+  await readerPage.goto(`${inviteLink.pathname}${inviteLink.search}`);
+  await eventually(
+    readerPage.locator(books.epub.ready),
+    "joining through the invite opens the linked book first",
+  ).toBeVisible();
+  await eventually(readerPage.getByRole("heading", { name: "Notes" })).toBeVisible();
+  await eventually(
+    page.getByLabel("2 people online — show group"),
+    "both members join the live group room",
+  ).toBeVisible();
 
-    await page.getByTitle("Switch book").click();
-    await page.getByTitle(/Open Moby Dick/u).click();
-    await expect(page.locator(books.pdf.ready)).toBeVisible({ timeout: 30_000 });
-    await readerPage.getByTitle("Switch book").click();
-    await readerPage.getByTitle(/Open Moby Dick/u).click();
-    await expect(readerPage.locator(books.pdf.ready)).toBeVisible({ timeout: 30_000 });
-    const { compose, editor } = await beginNote(page);
-    await editor.fill("The owner noticed this passage.");
-    await compose.getByRole("button", { name: "Publish" }).click();
+  await switchBook(page, books.pdf);
+  await switchBook(readerPage, books.pdf);
+  const { compose, editor } = await beginNote(page);
+  await editor.fill("The owner noticed this passage.");
+  await compose.getByRole("button", { name: "Publish" }).click();
 
-    await expect(
-      readerPage.getByText("The owner noticed this passage.", { exact: true }),
-      "the invited reader receives the note without refreshing",
-    ).toBeVisible({ timeout: 30_000 });
-  } finally {
-    await readerContext.close();
-  }
+  await eventually(
+    readerPage.getByText("The owner noticed this passage.", { exact: true }),
+    "the invited reader receives the note without refreshing",
+  ).toBeVisible();
 });
 
 test("Collaboration · reply, edit, and delete converge across two open browsers", async ({
-  browser,
+  newReader,
   page,
 }) => {
   const { ref } = await seedWorkspace(page.context());
-  const readerContext = await browser.newContext();
-  try {
-    await authenticateContext(readerContext, "reader");
-    await joinGroup(page.context(), readerContext, ref);
-    const readerPage = await readerContext.newPage();
-    await Promise.all([openWorkspace(page, ref), openWorkspace(readerPage, ref)]);
+  const { page: readerPage } = await newReader("reader", { joins: ref });
+  await Promise.all([openWorkspace(page, ref), openWorkspace(readerPage, ref)]);
 
-    const { compose, editor } = await beginNote(page);
-    await editor.fill("Original owner note");
-    await compose.getByRole("button", { name: "Publish" }).click();
-    await expect(readerPage.getByText("Original owner note", { exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
+  const { compose, editor } = await beginNote(page);
+  await editor.fill("Original owner note");
+  await compose.getByRole("button", { name: "Publish" }).click();
+  await eventually(readerPage.getByText("Original owner note", { exact: true })).toBeVisible();
 
-    const readerRoot = readerPage
-      .locator(".note")
-      .filter({ hasText: "Original owner note" })
-      .first();
-    await readerRoot.getByRole("button", { name: "reply" }).click();
-    const reply = readerPage.locator(".reply-compose");
-    await reply.locator(".note-editor-input").fill("Reader reply");
-    await reply.getByRole("button", { name: "Reply" }).click();
-    await expect(
-      page.getByText("Reader reply", { exact: true }),
-      "the reply reaches the owner live",
-    ).toBeVisible({ timeout: 30_000 });
+  const readerRoot = readerPage.locator(".note").filter({ hasText: "Original owner note" }).first();
+  await readerRoot.getByRole("button", { name: "reply" }).click();
+  const reply = readerPage.locator(".reply-compose");
+  await reply.locator(".note-editor-input").fill("Reader reply");
+  await reply.getByRole("button", { name: "Reply" }).click();
+  await eventually(
+    page.getByText("Reader reply", { exact: true }),
+    "the reply reaches the owner live",
+  ).toBeVisible();
 
-    const ownerRoot = page.locator(".note").filter({ hasText: "Original owner note" }).first();
-    await ownerRoot.getByRole("button", { name: "edit" }).click();
-    const editing = page.locator(".note.editing");
-    await editing.locator(".note-editor-input").fill("Edited owner note");
-    await editing.getByRole("button", { name: "Save" }).click();
-    await expect(
-      readerPage.getByText("Edited owner note", { exact: true }),
-      "the owner's edit replaces the reader's live copy",
-    ).toBeVisible({ timeout: 30_000 });
+  const ownerRoot = page.locator(".note").filter({ hasText: "Original owner note" }).first();
+  await ownerRoot.getByRole("button", { name: "edit" }).click();
+  const editing = page.locator(".note.editing");
+  await editing.locator(".note-editor-input").fill("Edited owner note");
+  await editing.getByRole("button", { name: "Save" }).click();
+  await eventually(
+    readerPage.getByText("Edited owner note", { exact: true }),
+    "the owner's edit replaces the reader's live copy",
+  ).toBeVisible();
 
-    const editedRoot = page.locator(".note").filter({ hasText: "Edited owner note" }).first();
-    await editedRoot.getByRole("button", { name: "delete" }).click();
-    await editedRoot.getByRole("button", { name: "confirm delete" }).click();
-    await expect(
-      readerPage.getByText(/This note was deleted on/u),
-      "the deleted parent becomes a tombstone in the other browser",
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      readerPage.getByText("Reader reply", { exact: true }),
-      "deleting a parent preserves its reply",
-    ).toBeVisible();
-  } finally {
-    await readerContext.close();
-  }
+  const editedRoot = page.locator(".note").filter({ hasText: "Edited owner note" }).first();
+  await editedRoot.getByRole("button", { name: "delete" }).click();
+  await editedRoot.getByRole("button", { name: "confirm delete" }).click();
+  await eventually(
+    readerPage.getByText(/This note was deleted on/u),
+    "the deleted parent becomes a tombstone in the other browser",
+  ).toBeVisible();
+  await expect(
+    readerPage.getByText("Reader reply", { exact: true }),
+    "deleting a parent preserves its reply",
+  ).toBeVisible();
 });

@@ -24,8 +24,7 @@
   &::before {
     content: "";
     position: absolute;
-    top: 0;
-    bottom: 0;
+    inset-block: 0;
     left: 50%;
     border-left: var(--line);
     transform: translateX(-50%);
@@ -182,11 +181,6 @@
 }
 
 .home-club-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 6px;
 
   & li {

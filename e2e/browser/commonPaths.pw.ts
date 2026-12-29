@@ -5,6 +5,9 @@ import {
   beginNote,
   books,
   createClub,
+  eventually,
+  finishUpload,
+  pickUpload,
   selectEpubText,
   selectPdfText,
   turnForward,
@@ -23,14 +26,9 @@ async function uploadThroughUi(
     await page.getByTitle("switch book").click();
     await page.getByTitle("Add a book").click();
   }
-  const dialog = page.getByRole("dialog", { name: "add a book" });
-  await dialog.locator('input[type="file"]').setInputFiles(fileURLToPath(books[kind].file));
-  await expect(dialog.getByRole("heading", { name: "upload info" })).toBeVisible({
-    timeout: 30_000,
-  });
-  await dialog.getByTitle("Upload book").click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator(books[kind].ready).first()).toBeVisible({ timeout: 30_000 });
+  const dialog = await pickUpload(page, fileURLToPath(books[kind].file));
+  await eventually(dialog.getByRole("heading", { name: "upload info" })).toBeVisible();
+  await finishUpload(dialog, books[kind]);
 }
 
 test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors", async ({
@@ -68,9 +66,7 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
   const { compose, editor } = await beginNote(page);
   await editor.fill("A smoke-tested reading note.");
   await compose.getByRole("button", { name: "Publish" }).click();
-  await expect(page.getByText("A smoke-tested reading note.", { exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await eventually(page.getByText("A smoke-tested reading note.", { exact: true })).toBeVisible();
 
   await uploadThroughUi(page, "epub", false);
   await expect(page.locator(".epub-container iframe")).toHaveCount(1);
@@ -81,7 +77,7 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
   await turnForward(page);
 
   await selectEpubText(page);
-  await expect(page.locator(".selection-actions")).toBeVisible({ timeout: 30_000 });
+  await eventually(page.locator(".selection-actions")).toBeVisible();
   await page.locator(".reader-bar").click({ position: { x: 2, y: 2 } });
   await expect(page.locator(".selection-actions")).toBeHidden();
 

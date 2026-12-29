@@ -4,13 +4,8 @@ import { ONE_PIXEL_PNG, uploadForm } from "../src/fixtures.ts";
 
 scenario("Notes · an uploaded image is private to club members", {}, async (ctx) => {
   const api = ctx.need("api");
-  const owner = await api.newIdentity();
-  const reader = await api.newIdentity();
+  const { owner, member: reader, ref } = await api.clubWithMember("Image Notes Club");
   const outsider = await api.newIdentity();
-  const group = await api.createGroup(owner, "Image Notes Club");
-  const ref = api.refFor(group);
-  const token = await api.inviteLink(owner, ref);
-  await api.join(reader, ref, token);
 
   const upload = await api.request(owner, `/groups/${ref}/images`, {
     method: "POST",

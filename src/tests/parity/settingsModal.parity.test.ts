@@ -24,68 +24,51 @@ const book = {
   profile: { id: "reader-1", displayName: "Reader One" },
 };
 
+const renderSettings = (context: { book: typeof book | null; signedIn: boolean }) =>
+  renderFoldkit<SettingsModel, typeof Close | SettingsMessage>({
+    Model: SettingsModel,
+    model: initialSettingsModel(),
+    view: (model, h) => settingsView(model, { ...context, onClose: Close }, h),
+  });
+
+/** The account page is the shell's to pass in rather than the settings module's
+ *  to own, so this is the host's composition under test. */
+const renderAccount = (overrides: Partial<AppModel>) => {
+  const [initial] = appInit();
+  return renderFoldkit<AppModel, AppMessage>({
+    Model: AppModel,
+    model: { ...initial, ...overrides },
+    view: (model, h) =>
+      settingsView(
+        model.settings,
+        {
+          book: null,
+          signedIn: true,
+          // SAFETY: the modal only ever hands this value back to the runtime
+          // as the close Message, and this render's update ignores every message.
+          onClose: Close as never,
+          accountSection: accountSectionView(model, h),
+        },
+        h,
+      ),
+  });
+};
+
 describe("settings modal parity", () => {
   it("renders the user page", async () => {
-    const foldkit = await renderFoldkit<SettingsModel, typeof Close | SettingsMessage>({
-      Model: SettingsModel,
-      model: initialSettingsModel(),
-      view: (model, h) => settingsView(model, { book, signedIn: true, onClose: Close }, h),
-    });
-    expectRecordedParity("settings-user", foldkit);
+    expectRecordedParity("settings-user", await renderSettings({ book, signedIn: true }));
   });
 
   it("renders the reader page", async () => {
-    const foldkit = await renderFoldkit<SettingsModel, typeof Close | SettingsMessage>({
-      Model: SettingsModel,
-      model: initialSettingsModel(),
-      view: (model, h) => settingsView(model, { book: null, signedIn: false, onClose: Close }, h),
-    });
-    expectRecordedParity("settings-reader", foldkit);
+    expectRecordedParity("settings-reader", await renderSettings({ book: null, signedIn: false }));
   });
 
   it("renders the account page", async () => {
-    // The account page is the shell's to pass in rather than the settings
-    // module's to own, so this is the host's composition under test.
-    const [initial] = appInit();
-    const foldkit = await renderFoldkit<AppModel, AppMessage>({
-      Model: AppModel,
-      model: { ...initial, passkeysAvailable: true },
-      view: (model, h) =>
-        settingsView(
-          model.settings,
-          {
-            book: null,
-            signedIn: true,
-            // SAFETY: the modal only ever hands this value back to the runtime
-            // as the close Message, and this render's update ignores every message.
-            onClose: Close as never,
-            accountSection: accountSectionView(model, h),
-          },
-          h,
-        ),
-    });
-    expectRecordedParity("settings-account", foldkit);
+    expectRecordedParity("settings-account", await renderAccount({ passkeysAvailable: true }));
   });
 
   it("shows account security loading instead of empty sign-in methods", async () => {
-    const [initial] = appInit();
-    const foldkit = await renderFoldkit<AppModel, AppMessage>({
-      Model: AppModel,
-      model: { ...initial, accountSecurityStatus: "loading" },
-      view: (model, h) =>
-        settingsView(
-          model.settings,
-          {
-            book: null,
-            signedIn: true,
-            // SAFETY: this render never dispatches its close message.
-            onClose: Close as never,
-            accountSection: accountSectionView(model, h),
-          },
-          h,
-        ),
-    });
-
+    const foldkit = await renderAccount({ accountSecurityStatus: "loading" });
     expect(foldkit.querySelector(".loading--settings-detail")).not.toBeNull();
     expect(foldkit.querySelector(".account-password-form")).toBeNull();
   });

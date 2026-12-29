@@ -53,12 +53,12 @@ scenario(
 
 - **`api`** (`src/surfaces/api.ts`): `newIdentity()` mints a fresh logged-in user
   via the e2e worker's explicit `DEV_AUTH=true`; plus
-  `createGroup` / `inviteLink` / `join` / `refFor` and a raw `request()` escape
-  hatch. NOTE: `/groups/:ref/*` routes take the URL ref (`slug-publicId`, via
+  `createGroup` / `inviteLink` / `join` / `refFor`, `clubWithMember(name)` for the
+  usual owner-plus-invited-member club, and a raw `request()` escape hatch. NOTE: `/groups/:ref/*` routes take the URL ref (`slug-publicId`, via
   `refFor`), while the NoteAgent websocket takes the internal `group.groupId`.
 - **`notes`** (`src/surfaces/notes.ts`): `connect(groupId, identity)` opens an
   authenticated NoteAgent socket and returns a session with `addNote`,
-  `applyOperations`, `notes()`, and `waitForNotes` /
+  `applyOperations`, `notes()`, and `waitForNote(id, { until })` / `waitForNotes` /
   `waitForPresence` (condition waiters — no sleeps).
 
 ## The worker under test
@@ -95,6 +95,13 @@ own identities and club through the public API (`browser/browserSupport.ts`),
 so journeys run fully parallel. The same rules apply as above: product-guarantee
 names, user-visible assertions, condition waits (`expect`, `expect.poll`), never
 `waitForTimeout`.
+
+`browserSupport.ts` holds what journeys share. `openClub(page, book?)` seeds a club
+and opens it; the `newReader(label, { joins? })` fixture signs in a second person in
+their own browser and closes it afterwards. Use `eventually` instead of `expect` for
+anything the worker, a book's renderer, or another browser has to produce first: it
+is `expect` with a 30 s wait. Everything else keeps the default, so a slow interface
+still fails.
 
 Projects are chosen by a tag in the test name:
 

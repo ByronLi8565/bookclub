@@ -3,6 +3,7 @@ import {
   authenticateContext,
   books,
   createClub,
+  openClub,
   openWorkspace,
   seedWorkspace,
   uploadBook,
@@ -127,8 +128,7 @@ test("Commands · cached books remain available while the catalog refreshes and 
 test("Commands · keyboard navigation, empty search, dismissal, and focus preserve the workspace", async ({
   page,
 }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  await openClub(page);
   const assertHealthy = watchForUnexpectedBrowserFailures(page);
   const previousControl = page.getByRole("button", { name: "settings", exact: true });
   await previousControl.focus();
@@ -266,8 +266,7 @@ test("Commands · discover clubs and books and execute the same reader, settings
 });
 
 test("Commands · the palette follows the theme while reading an EPUB", async ({ page }) => {
-  const { ref } = await seedWorkspace(page.context(), books.epub);
-  await openWorkspace(page, ref, books.epub.ready);
+  await openClub(page, books.epub);
   const assertHealthy = watchForUnexpectedBrowserFailures(page);
   await runCommand(page, "dark theme", "Use Dark theme");
   const body = page.locator(books.epub.ready).first().contentFrame().locator("body");
@@ -306,8 +305,7 @@ test("Commands · signed-out visitors discover global actions without member-onl
 // WebKit blocks parent-installed keyboard listeners inside script-disabled frames
 // (https://bugs.webkit.org/show_bug.cgi?id=218086). Keep books script-disabled.
 test("Commands · Command+K opens from focused EPUB content @chromium", async ({ page }) => {
-  const { ref } = await seedWorkspace(page.context(), books.epub);
-  await openWorkspace(page, ref, books.epub.ready);
+  await openClub(page, books.epub);
   const body = page.locator(books.epub.ready).first().contentFrame().locator("body");
   await body.click();
   await body.press("Meta+k");

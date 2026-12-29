@@ -155,9 +155,6 @@
     flex: 0 1 auto;
     max-width: none;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     cursor: text;
   }
 }
@@ -215,9 +212,6 @@
   border: none;
   background: none;
   color: inherit;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 
   &:hover,
   &:focus {
@@ -349,8 +343,7 @@
 
 .reader-page-turn {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset-block: 0;
   z-index: 6;
   width: var(--reader-page-turn-hit-width);
   border: none;

@@ -24,10 +24,7 @@ scenario(
     const session = await notes.connect(group.groupId, author);
     ctx.onCleanup(() => session.close());
     const { noteId } = await session.addNote("portrait-book", "The opening chapter grabbed me.");
-    const delivered = await session.waitForNotes((all) => all.some((n) => n.id === noteId), {
-      label: "authored note is broadcast",
-    });
-    const note = delivered.find((n) => n.id === noteId)!;
+    const note = await session.waitForNote(noteId, { label: "authored note is broadcast" });
     expect(note.author.id, "the note is server-stamped to its author").toBe(author.user.id);
 
     const view = await api.request(author, `/groups/${ref}`);

@@ -13,6 +13,10 @@ export interface ApiSurface {
   newIdentity(): Promise<Identity>;
   /** Create a group owned by `who`; returns its summary (incl. internal groupId). */
   createGroup(who: Identity, displayName: string): Promise<GroupSummary>;
+  /** Create a group with a second identity already in it, joined through its invite. */
+  clubWithMember(
+    displayName: string,
+  ): Promise<{ owner: Identity; member: Identity; group: GroupSummary; ref: string }>;
   /** Get (or create) the group's open invite token. `ref` is the URL ref. */
   inviteLink(who: Identity, ref: string): Promise<string>;
   /** Redeem an invite token as `who`; returns the group summary. */
@@ -55,7 +59,7 @@ export function makeApiSurface(baseUrl: string): ApiSurface {
     return fetch(`${baseUrl}${path}`, { ...init, headers });
   };
 
-  return {
+  const api: ApiSurface = {
     request,
 
     async newIdentity() {
@@ -74,6 +78,15 @@ export function makeApiSurface(baseUrl: string): ApiSurface {
       });
       const { group } = await readJson<{ group: GroupSummary }>(res, "createGroup");
       return group;
+    },
+
+    async clubWithMember(displayName) {
+      const owner = await api.newIdentity();
+      const member = await api.newIdentity();
+      const group = await api.createGroup(owner, displayName);
+      const ref = api.refFor(group);
+      await api.join(member, ref, await api.inviteLink(owner, ref));
+      return { owner, member, group, ref };
     },
 
     async inviteLink(who, ref) {
@@ -95,4 +108,5 @@ export function makeApiSurface(baseUrl: string): ApiSurface {
       return groupUrlName(group);
     },
   };
+  return api;
 }

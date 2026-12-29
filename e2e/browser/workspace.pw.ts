@@ -1,9 +1,8 @@
 import { expect } from "@playwright/test";
-import { books, currentPage, openWorkspace, seedWorkspace, test } from "./browserSupport.ts";
+import { books, currentPage, openClub, test } from "./browserSupport.ts";
 
 test("Workspace · a global toast is rendered exactly once", async ({ page }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  const { ref } = await openClub(page);
   await page.route(`**/groups/${ref}/title`, (route) =>
     route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"failed"}' }),
   );
@@ -17,8 +16,7 @@ test("Workspace · a global toast is rendered exactly once", async ({ page }) =>
 });
 
 test("Workspace · resize and pane-removal controls preserve a usable layout", async ({ page }) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+  await openClub(page);
 
   const split = page.locator(".split");
   const readerPane = split.locator(".split-pane").first();
@@ -82,74 +80,43 @@ test("Workspace · resize and pane-removal controls preserve a usable layout", a
   await expect(notesPane).toHaveAttribute("aria-hidden", "false");
 });
 
-test("Workspace · crossing the mobile breakpoint preserves the reader and pane controls", async ({
-  page,
-}) => {
-  const { ref } = await seedWorkspace(page.context());
-  await openWorkspace(page, ref);
+// An EPUB repaginates to its new width, so the same place may land one page number away.
+for (const { kind, book, drift } of [
+  { kind: "a PDF", book: books.pdf, drift: 0 },
+  { kind: "an EPUB", book: books.epub, drift: 1 },
+]) {
+  test(`Workspace · ${kind} stays open at the reader's page while crossing the mobile breakpoint`, async ({
+    page,
+  }) => {
+    await openClub(page, book);
+    const rendition = page.locator(book.ready);
 
-  await page.getByTitle("Next page").click();
-  await expect.poll(() => currentPage(page)).toBeGreaterThan(1);
-  const readingPage = await currentPage(page);
+    await page.getByTitle("Next page").click();
+    await expect.poll(() => currentPage(page)).toBeGreaterThan(1);
+    const readingPage = await currentPage(page);
+    const expectSamePlace = async (message: string) => {
+      const shown = await currentPage(page);
+      expect(shown, "the layout still reports a reading page").not.toBeNull();
+      expect(Math.abs(shown! - readingPage!), message).toBeLessThanOrEqual(drift);
+    };
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".split"), "the desktop shell is removed on a phone").toHaveCount(0);
-  await expect(page.locator(".pager"), "the mobile pager replaces it").toBeVisible();
-  await expect(page.getByTitle("Show reader")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".pdf-page canvas"), "the open book remains rendered").toBeVisible();
-  expect(await currentPage(page), "the current reading page survives the layout change").toBe(
-    readingPage,
-  );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator(".split"), "the desktop shell is removed on a phone").toHaveCount(0);
+    await expect(page.locator(".pager"), "the mobile pager replaces it").toBeVisible();
+    await expect(page.getByTitle("Show reader")).toHaveAttribute("aria-pressed", "true");
+    await expect(rendition, "the open book remains rendered").toBeVisible();
+    await expectSamePlace("the reading page survives the layout change");
 
-  await page.getByTitle("Show notes").click();
-  await expect(page.getByTitle("Show notes")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
-  await page.getByTitle("Show reader").click();
-  await expect(page.locator(".pdf-page canvas")).toBeVisible();
+    await page.getByTitle("Show notes").click();
+    await expect(page.getByTitle("Show notes")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
+    await page.getByTitle("Show reader").click();
+    await expect(rendition).toBeVisible();
 
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await expect(page.locator(".split"), "returning to desktop restores both panes").toBeVisible();
-  await expect(page.locator(".split-pane")).toHaveCount(2);
-  expect(await currentPage(page), "desktop restoration keeps the same reading page").toBe(
-    readingPage,
-  );
-});
-
-test("Workspace · an EPUB remains mounted while crossing the mobile breakpoint", async ({
-  page,
-}) => {
-  const { ref } = await seedWorkspace(page.context(), books.epub);
-  await openWorkspace(page, ref, books.epub.ready);
-
-  await page.getByTitle("Next page").click();
-  await expect.poll(() => currentPage(page)).toBeGreaterThan(1);
-  const readingPage = await currentPage(page);
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".pager")).toBeVisible();
-  await expect(page.locator(books.epub.ready), "the EPUB rendition remains attached").toBeVisible();
-  const mobilePage = await currentPage(page);
-  expect(mobilePage, "the mobile layout still reports a reading page").not.toBeNull();
-  expect(
-    Math.abs(mobilePage! - readingPage!),
-    "responsive repagination stays at the same EPUB reading location",
-  ).toBeLessThanOrEqual(1);
-
-  await page.getByTitle("Show notes").click();
-  await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
-  await page.getByTitle("Show reader").click();
-  await expect(page.locator(books.epub.ready)).toBeVisible();
-
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await expect(page.locator(".split")).toBeVisible();
-  await expect(
-    page.locator(books.epub.ready),
-    "the EPUB rendition survives desktop restore",
-  ).toBeVisible();
-  const restoredPage = await currentPage(page);
-  expect(restoredPage, "the desktop layout still reports a reading page").not.toBeNull();
-  expect(
-    Math.abs(restoredPage! - readingPage!),
-    "responsive repagination stays at the same EPUB reading location",
-  ).toBeLessThanOrEqual(1);
-});
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(page.locator(".split"), "returning to desktop restores both panes").toBeVisible();
+    await expect(page.locator(".split-pane")).toHaveCount(2);
+    await expect(rendition, "the open book survives desktop restore").toBeVisible();
+    await expectSamePlace("desktop restoration keeps the same reading page");
+  });
+}

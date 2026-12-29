@@ -60,11 +60,7 @@ scenario(
   async (ctx) => {
     const api = ctx.need("api");
     const notes = ctx.need("notes");
-    const owner = await api.newIdentity();
-    const member = await api.newIdentity();
-    const group = await api.createGroup(owner, "Guarded Notes Club");
-    const ref = api.refFor(group);
-    await api.join(member, ref, await api.inviteLink(owner, ref));
+    const { owner, member, group } = await api.clubWithMember("Guarded Notes Club");
 
     // A club's first reader makes the room import any notes its agent state
     // holds, so the push has to land before anyone has opened the notes.

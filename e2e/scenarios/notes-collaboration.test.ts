@@ -5,12 +5,7 @@ scenario("Notes · a member's note reaches another member live, server-stamped",
   const api = ctx.need("api");
   const notes = ctx.need("notes");
 
-  const owner = await api.newIdentity();
-  const reader = await api.newIdentity();
-  const group = await api.createGroup(owner, "Moby-Dick Club");
-  const ref = api.refFor(group);
-  const token = await api.inviteLink(owner, ref);
-  await api.join(reader, ref, token);
+  const { owner, member: reader, group } = await api.clubWithMember("Moby-Dick Club");
 
   const readerSession = await notes.connect(group.groupId, reader);
   ctx.onCleanup(() => readerSession.close());
@@ -27,10 +22,9 @@ scenario("Notes · a member's note reaches another member live, server-stamped",
 
   const { noteId } = await ownerSession.addNote("moby-dick", "Call me Ishmael.");
 
-  const delivered = await readerSession.waitForNotes((all) => all.some((n) => n.id === noteId), {
+  const note = await readerSession.waitForNote(noteId, {
     label: "owner's note delivered to the reader",
   });
-  const note = delivered.find((n) => n.id === noteId)!;
   expect(note.body).toBe("Call me Ishmael.");
   expect(note.author.id, "author is stamped server-side to the owner").toBe(owner.user.id);
   expect(note.sourceId, "the note is tagged with its book").toBe("moby-dick");
