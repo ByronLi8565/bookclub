@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from "vitest";
-import { PdfRasterCache } from "../client/logic/reader/renderCache.ts";
+import { makePdfRasterCache } from "../client/logic/reader/renderCache.ts";
 
 const raster = (width: number, height: number): HTMLCanvasElement => {
   const canvas = document.createElement("canvas");
@@ -12,7 +12,7 @@ const raster = (width: number, height: number): HTMLCanvasElement => {
 
 describe("PDF raster cache", () => {
   it("keeps recently used pixels and releases least-recently-used backing stores", () => {
-    const cache = new PdfRasterCache();
+    const cache = makePdfRasterCache();
     const first = raster(4096, 4096);
     const second = raster(4096, 4096);
     const third = raster(4096, 4096);
@@ -29,7 +29,7 @@ describe("PDF raster cache", () => {
   });
 
   it("releases every backing store when rendering parameters invalidate the cache", () => {
-    const cache = new PdfRasterCache();
+    const cache = makePdfRasterCache();
     const canvas = raster(100, 120);
     cache.put("page", canvas);
 

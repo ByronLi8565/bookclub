@@ -18,7 +18,7 @@ export interface SourceInspectionResult {
 }
 
 export type SourceInspection =
-  | { ok: true; health: SourceHealth; metadata: SourceMetadata }
+  | ({ ok: true } & SourceInspectionResult)
   | { ok: false; message: string };
 
 export async function inspectSource(
@@ -30,11 +30,11 @@ export async function inspectSource(
     return { ok: false, message: "Unsupported file — choose an EPUB or PDF." };
   }
   try {
-    const { health, metadata } =
+    const inspected =
       kind === "epub"
         ? await (await import("./epub.ts")).inspectEpub(file, onProgress)
         : await inspectPdf(file, onProgress);
-    return { ok: true, health, metadata };
+    return { ok: true, ...inspected };
   } catch (error) {
     const detail = inspectionErrorDetail(error);
     return {

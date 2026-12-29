@@ -5,57 +5,45 @@ import {
   sameBookmark,
   StoredBookmark,
   type BookmarkColor,
-  type StoredBookmark as StoredBookmarkType,
 } from "../../../shared/types/bookmarks.ts";
 import type { SourceReadingPosition } from "../../../shared/types/readingPositions.ts";
+import { bookclubClient } from "../net/bookclubClient.ts";
 import { readLocal, writeLocal } from "../storage.ts";
+import { readerKey, type ReaderRef } from "./readingPositions.ts";
 
 const syncingKeys = new Set<string>();
 const STORAGE_KEY = "bookclub.bookmarks:v1";
 const BookmarkCache = Schema.Record(Schema.String, Schema.mutable(Schema.Array(StoredBookmark)));
 
-const keyFor = (userId: string, groupId: string, sourceId: string): string =>
-  `${userId}:${groupId}:${sourceId}`;
-
-const loadAll = (): Record<string, StoredBookmarkType[]> =>
+const loadAll = (): Record<string, StoredBookmark[]> =>
   decode(BookmarkCache, readLocal(STORAGE_KEY)) ?? {};
 
-export function getLocalBookmarks(
-  userId: string,
-  groupId: string,
-  sourceId: string,
-): StoredBookmarkType[] {
-  return loadAll()[keyFor(userId, groupId, sourceId)] ?? [];
-}
+export const getLocalBookmarks = (ref: ReaderRef): StoredBookmark[] =>
+  loadAll()[readerKey(ref)] ?? [];
 
-function newer(a: StoredBookmarkType, b: StoredBookmarkType): StoredBookmarkType {
-  return Date.parse(a.updatedAt) >= Date.parse(b.updatedAt) ? a : b;
-}
+const newer = (a: StoredBookmark, b: StoredBookmark): StoredBookmark =>
+  Date.parse(a.updatedAt) >= Date.parse(b.updatedAt) ? a : b;
 
 export function mergeBookmarks(
-  userId: string,
-  groupId: string,
-  sourceId: string,
-  incoming: readonly StoredBookmarkType[],
-): StoredBookmarkType[] {
-  const byColor = new Map<BookmarkColor, StoredBookmarkType>();
-  for (const bookmark of [...getLocalBookmarks(userId, groupId, sourceId), ...incoming]) {
+  ref: ReaderRef,
+  incoming: readonly StoredBookmark[],
+): StoredBookmark[] {
+  const byColor = new Map<BookmarkColor, StoredBookmark>();
+  for (const bookmark of [...getLocalBookmarks(ref), ...incoming]) {
     const current = byColor.get(bookmark.color);
     byColor.set(bookmark.color, current === undefined ? bookmark : newer(bookmark, current));
   }
   const merged = [...byColor.values()];
-  writeLocal(STORAGE_KEY, { ...loadAll(), [keyFor(userId, groupId, sourceId)]: merged });
+  writeLocal(STORAGE_KEY, { ...loadAll(), [readerKey(ref)]: merged });
   return merged;
 }
 
 function mergeRemoteBookmarks(
-  userId: string,
-  groupId: string,
-  sourceId: string,
-  incoming: readonly StoredBookmarkType[],
-  acknowledged?: StoredBookmarkType,
-): StoredBookmarkType[] {
-  const local = getLocalBookmarks(userId, groupId, sourceId);
+  ref: ReaderRef,
+  incoming: readonly StoredBookmark[],
+  acknowledged?: StoredBookmark,
+): StoredBookmark[] {
+  const local = getLocalBookmarks(ref);
   const accepted = incoming.filter((saved) => {
     const cached = local.find(({ color }) => color === saved.color);
     if (!cached) return true;
@@ -68,76 +56,84 @@ function mergeRemoteBookmarks(
       (savedAt === cachedAt && acknowledged !== undefined && sameBookmark(cached, acknowledged))
     );
   });
-  return accepted.length === 0 ? local : mergeBookmarks(userId, groupId, sourceId, accepted);
+  return accepted.length === 0 ? local : mergeBookmarks(ref, accepted);
 }
 
-export function setLocalBookmark(input: {
-  userId: string;
-  groupId: string;
-  sourceId: string;
+type BookmarkEdit = ReaderRef & {
   color: BookmarkColor;
   position: SourceReadingPosition;
   deleted: boolean;
-}): StoredBookmarkType {
-  const now = new Date().toISOString();
-  const bookmark: StoredBookmarkType = {
-    groupId: input.groupId,
-    sourceId: input.sourceId,
-    color: input.color,
-    position: input.position,
-    updatedAt: now,
-    deletedAt: input.deleted ? now : null,
-  };
-  mergeBookmarks(input.userId, input.groupId, input.sourceId, [bookmark]);
+};
+
+export function setLocalBookmark({ deleted, userId, ...saved }: BookmarkEdit): StoredBookmark {
+  const updatedAt = new Date().toISOString();
+  const bookmark = { ...saved, updatedAt, deletedAt: deleted ? updatedAt : null };
+  mergeBookmarks({ userId, groupId: saved.groupId, sourceId: saved.sourceId }, [bookmark]);
   return bookmark;
 }
 
 export interface BookmarkTransport<E> {
-  fetch: (groupId: string, sourceId: string) => Effect.Effect<StoredBookmarkType[], E>;
-  push: (bookmark: StoredBookmarkType) => Effect.Effect<StoredBookmarkType[], E>;
+  fetch: (groupId: string, sourceId: string) => Effect.Effect<StoredBookmark[], E>;
+  push: (bookmark: StoredBookmark) => Effect.Effect<StoredBookmark[], E>;
 }
-
-export const restoreBookmarksWith = Effect.fn("Bookmarks.restoreWith")(function* <E>(
-  transport: BookmarkTransport<E>,
-  userId: string,
-  groupId: string,
-  sourceId: string,
-): Effect.fn.Return<StoredBookmarkType[], never> {
-  return yield* transport.fetch(groupId, sourceId).pipe(
-    Effect.map((remote) => mergeRemoteBookmarks(userId, groupId, sourceId, remote)),
-    Effect.orElseSucceed(() => getLocalBookmarks(userId, groupId, sourceId)),
-  );
-});
 
 export const syncBookmarksWith = Effect.fn("Bookmarks.syncWith")(function* <E>(
   transport: BookmarkTransport<E>,
-  userId: string,
-  groupId: string,
-  sourceId: string,
-): Effect.fn.Return<StoredBookmarkType[], never> {
-  const key = keyFor(userId, groupId, sourceId);
-  const local = getLocalBookmarks(userId, groupId, sourceId);
+  ref: ReaderRef,
+): Effect.fn.Return<StoredBookmark[], never> {
+  const key = readerKey(ref);
+  const local = getLocalBookmarks(ref);
   if (local.length === 0 || syncingKeys.has(key)) return local;
   syncingKeys.add(key);
   return yield* Effect.gen(function* () {
-    const remote = yield* transport.fetch(groupId, sourceId).pipe(Effect.orElseSucceed(() => []));
-    const current = mergeRemoteBookmarks(userId, groupId, sourceId, remote);
-    const pending = current.filter((bookmark) => {
+    const remote = yield* transport
+      .fetch(ref.groupId, ref.sourceId)
+      .pipe(Effect.orElseSucceed(() => []));
+    const pending = mergeRemoteBookmarks(ref, remote).filter((bookmark) => {
       const saved = remote.find(({ color }) => color === bookmark.color);
       return !saved || (newer(bookmark, saved) === bookmark && !sameBookmark(bookmark, saved));
     });
-    if (pending.length === 0) return current;
-    yield* Effect.forEach(
-      pending,
-      (bookmark) =>
-        transport.push(bookmark).pipe(
-          Effect.tap((saved) =>
-            Effect.sync(() => mergeRemoteBookmarks(userId, groupId, sourceId, saved, bookmark)),
-          ),
-          Effect.orElseSucceed(() => []),
-        ),
-      { discard: true },
-    );
-    return getLocalBookmarks(userId, groupId, sourceId);
+    for (const bookmark of pending) {
+      yield* transport.push(bookmark).pipe(
+        Effect.map((saved) => mergeRemoteBookmarks(ref, saved, bookmark)),
+        Effect.ignore,
+      );
+    }
+    return getLocalBookmarks(ref);
   }).pipe(Effect.ensuring(Effect.sync(() => syncingKeys.delete(key))));
 });
+
+export interface ReaderBookmarks {
+  restore: (input: ReaderRef) => Effect.Effect<StoredBookmark[]>;
+  set: (input: BookmarkEdit) => Effect.Effect<StoredBookmark[]>;
+  sync: (input: ReaderRef) => Effect.Effect<StoredBookmark[]>;
+}
+
+const accountTransport: BookmarkTransport<unknown> = {
+  fetch: (groupId, sourceId) =>
+    bookclubClient.pipe(
+      Effect.flatMap((client) => client.accounts.bookmarks({ query: { groupId, sourceId } })),
+      Effect.map(({ bookmarks }) => bookmarks),
+    ),
+  push: (bookmark) =>
+    bookclubClient.pipe(
+      Effect.flatMap((client) => client.accounts.setBookmark({ payload: { bookmark } })),
+      Effect.map(({ bookmarks }) => bookmarks),
+    ),
+};
+
+export const browserReaderBookmarks: ReaderBookmarks = {
+  restore: (ref) =>
+    accountTransport.fetch(ref.groupId, ref.sourceId).pipe(
+      Effect.map((remote) => mergeRemoteBookmarks(ref, remote)),
+      Effect.orElseSucceed(() => getLocalBookmarks(ref)),
+    ),
+  // Mutations complete from the local cache; the reader's existing sync beat
+  // carries them to the account without making a toolbar click wait on radio.
+  set: (input) =>
+    Effect.sync(() => {
+      setLocalBookmark(input);
+      return getLocalBookmarks(input);
+    }),
+  sync: (ref) => syncBookmarksWith(accountTransport, ref),
+};

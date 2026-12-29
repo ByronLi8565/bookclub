@@ -30,6 +30,16 @@ function textPage(
   } as PDFPageProxy;
 }
 
+/** Selects from `start` in the first match to `end` in the last one. */
+const selectText = (html: string, selector: string, start: number, end: number): Range => {
+  const { document } = new JSDOM(`<body><div>${html}</div></body>`).window;
+  const nodes = [...document.querySelectorAll(selector)].map((element) => element.firstChild!);
+  const range = document.createRange();
+  range.setStart(nodes[0]!, start);
+  range.setEnd(nodes.at(-1)!, end);
+  return range;
+};
+
 describe("PDF text extraction", () => {
   it("keeps geometry offsets aligned with inserted boundary spaces", async () => {
     const geometry = await pageGeometry(textPage([{ str: "civilised" }, { str: "form" }]));
@@ -44,31 +54,21 @@ describe("PDF text extraction", () => {
     expect(text).toBe("one two");
   });
 
-  it("inserts spaces between selected PDF text layer spans", () => {
-    const dom = new JSDOM(
-      `<body><div><span>What is</span><span>the chief element</span></div></body>`,
-    );
-    const range = dom.window.document.createRange();
-    const first = dom.window.document.querySelectorAll("span")[0]!.firstChild!;
-    const second = dom.window.document.querySelectorAll("span")[1]!.firstChild!;
-    range.setStart(first, 0);
-    range.setEnd(second, "the chief element".length);
-
-    const quote = quoteForRange(range, "pdf-text");
-
-    expect(quote.exact).toBe("What is the chief element");
+  it.each([
+    [
+      "inserts spaces between selected PDF text layer spans",
+      "pdf-text",
+      "What is the chief element",
+    ],
+    ["keeps EPUB quote extraction unchanged", "epub-cfi", "What isthe chief element"],
+  ] as const)("%s", (_behavior, kind, exact) => {
+    const range = selectText("<span>What is</span><span>the chief element</span>", "span", 0, 17);
+    expect(quoteForRange(range, kind).exact).toBe(exact);
   });
 
   it("preserves ordinary same-node selections", () => {
-    const dom = new JSDOM(`<body><p>What is the chief element</p></body>`);
-    const range = dom.window.document.createRange();
-    const text = dom.window.document.querySelector("p")!.firstChild!;
-    range.setStart(text, 5);
-    range.setEnd(text, 17);
-
-    const quote = quoteForRange(range, "pdf-text");
-
-    expect(quote.exact).toBe("is the chief");
+    const range = selectText("<p>What is the chief element</p>", "p", 5, 17);
+    expect(quoteForRange(range, "pdf-text").exact).toBe("is the chief");
   });
 
   it("positions page geometry relative to a non-zero PDF page origin", async () => {
@@ -77,20 +77,5 @@ describe("PDF text extraction", () => {
     );
 
     expect(geometry.runs[0]).toMatchObject({ x: 0.1, y: 0.89, width: 0.08, height: 0.01 });
-  });
-
-  it("keeps EPUB quote extraction unchanged", () => {
-    const dom = new JSDOM(
-      `<body><div><span>What is</span><span>the chief element</span></div></body>`,
-    );
-    const range = dom.window.document.createRange();
-    const first = dom.window.document.querySelectorAll("span")[0]!.firstChild!;
-    const second = dom.window.document.querySelectorAll("span")[1]!.firstChild!;
-    range.setStart(first, 0);
-    range.setEnd(second, "the chief element".length);
-
-    const quote = quoteForRange(range, "epub-cfi");
-
-    expect(quote.exact).toBe("What isthe chief element");
   });
 });

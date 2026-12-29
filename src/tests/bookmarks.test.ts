@@ -7,11 +7,15 @@ import {
   setLocalBookmark,
   syncBookmarksWith,
 } from "../client/logic/settings/bookmarks.ts";
+import type { BookmarkColor } from "../shared/types/bookmarks.ts";
 
-const USER_ID = "reader-1";
-const GROUP_ID = "group-1";
-const SOURCE_ID = "source-1";
+const ref = { userId: "reader-1", groupId: "group-1", sourceId: "source-1" };
 const position = { kind: "epub" as const, cfi: "epubcfi(/6/8)", percentage: 0.21 };
+
+const save = (color: BookmarkColor) =>
+  setLocalBookmark({ ...ref, color, position, deleted: false });
+const remove = (color: BookmarkColor) =>
+  setLocalBookmark({ ...ref, color, position, deleted: true });
 
 describe("bookmark storage", () => {
   beforeEach(() => {
@@ -23,55 +27,27 @@ describe("bookmark storage", () => {
   afterEach(() => vi.useRealTimers());
 
   it("keeps one latest record per color, including deletion tombstones", () => {
-    setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "red",
-      position,
-      deleted: false,
-    });
+    save("red");
     vi.setSystemTime(new Date("2026-08-22T12:00:01.000Z"));
-    const removed = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "red",
-      position,
-      deleted: true,
-    });
+    const removed = remove("red");
 
-    expect(getLocalBookmarks(USER_ID, GROUP_ID, SOURCE_ID)).toEqual([removed]);
+    expect(getLocalBookmarks(ref)).toEqual([removed]);
     expect(removed.deletedAt).toBe("2026-08-22T12:00:01.000Z");
   });
 
   it("prefers the newest color record when merging another device", () => {
-    const local = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "blue",
-      position,
-      deleted: false,
-    });
+    const local = save("blue");
     const remote = {
       ...local,
       position: { ...position, cfi: "epubcfi(/6/10)" },
       updatedAt: "2026-08-22T12:00:02.000Z",
     };
 
-    expect(mergeBookmarks(USER_ID, GROUP_ID, SOURCE_ID, [remote])).toEqual([remote]);
+    expect(mergeBookmarks(ref, [remote])).toEqual([remote]);
   });
 
   it("pushes a changed slot once and skips it when the server already has it", async () => {
-    const bookmark = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "orange",
-      position,
-      deleted: false,
-    });
+    const bookmark = save("orange");
     const pushed: string[] = [];
     let saved: (typeof bookmark)[] = [];
     const transport = {
@@ -84,19 +60,13 @@ describe("bookmark storage", () => {
         }),
     };
 
-    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
-    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
+    await Effect.runPromise(syncBookmarksWith(transport, ref));
+    await Effect.runPromise(syncBookmarksWith(transport, ref));
     expect(pushed).toEqual(["orange"]);
   });
+
   it("retries an unsent deletion when the server read fails", async () => {
-    const deleted = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "red",
-      position,
-      deleted: true,
-    });
+    const deleted = remove("red");
     let sent: typeof deleted | undefined;
     const transport = {
       fetch: () => Effect.fail("offline"),
@@ -107,47 +77,25 @@ describe("bookmark storage", () => {
         }),
     };
 
-    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
+    await Effect.runPromise(syncBookmarksWith(transport, ref));
     expect(sent).toEqual(deleted);
   });
 
   it("accepts a newer remote deletion without pushing the old bookmark", async () => {
-    const local = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "red",
-      position,
-      deleted: false,
-    });
+    const local = save("red");
     const updatedAt = new Date(Date.parse(local.updatedAt) + 1_000).toISOString();
     const deleted = { ...local, updatedAt, deletedAt: updatedAt };
     const transport = {
       fetch: () => Effect.succeed([deleted]),
       push: () => Effect.die("an older bookmark should not be pushed"),
     };
-    const result = await Effect.runPromise(
-      syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID),
-    );
+    const result = await Effect.runPromise(syncBookmarksWith(transport, ref));
     expect(result).toEqual([deleted]);
   });
+
   it("retries a tied deletion after another color's response and a failed write", async () => {
-    const red = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "red",
-      position,
-      deleted: false,
-    });
-    const removed = setLocalBookmark({
-      userId: USER_ID,
-      groupId: GROUP_ID,
-      sourceId: SOURCE_ID,
-      color: "blue",
-      position,
-      deleted: true,
-    });
+    const red = save("red");
+    const removed = remove("blue");
     let remote: (typeof removed)[] = [{ ...removed, deletedAt: null }];
     let failDeletion = true;
     const transport = {
@@ -161,11 +109,11 @@ describe("bookmark storage", () => {
       },
     };
 
-    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
-    expect(getLocalBookmarks(USER_ID, GROUP_ID, SOURCE_ID)).toEqual([red, removed]);
+    await Effect.runPromise(syncBookmarksWith(transport, ref));
+    expect(getLocalBookmarks(ref)).toEqual([red, removed]);
 
     failDeletion = false;
-    await Effect.runPromise(syncBookmarksWith(transport, USER_ID, GROUP_ID, SOURCE_ID));
+    await Effect.runPromise(syncBookmarksWith(transport, ref));
     expect(remote).toEqual([red, removed]);
   });
 });

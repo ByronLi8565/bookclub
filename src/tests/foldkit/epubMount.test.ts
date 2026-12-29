@@ -231,10 +231,17 @@ function startReader(adapter: ReturnType<typeof makeEpubMount>) {
   );
 }
 
-const openFake = (loadSource = () => Promise.resolve(dorianBytes())) => {
-  const fake = makeFakeEngine();
-  const adapter = makeEpubMount({ loadSource, engine: fake.engine });
-  return { fake, adapter, handle: startReader(adapter) };
+const mountReader = (
+  engine?: EpubEngine,
+  loadSource: () => Promise<ArrayBuffer> = () => Promise.resolve(dorianBytes()),
+) => {
+  const adapter = makeEpubMount({ loadSource, engine });
+  return { adapter, handle: startReader(adapter) };
+};
+
+const openFake = (loadSource?: () => Promise<ArrayBuffer>, options?: FakeEngineOptions) => {
+  const fake = makeFakeEngine(options);
+  return { fake, ...mountReader(fake.engine, loadSource) };
 };
 
 const openRealSession = (onHighlightClick: (id: string) => void = () => {}) => {
@@ -250,7 +257,23 @@ const openRealSession = (onHighlightClick: (id: string) => void = () => {}) => {
   });
 };
 
+/** Drives a real session while collecting the rejections nothing handled. */
+const observeRealSession = async <Result>(use: (session: EpubSession) => Promise<Result>) => {
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown): void => void rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  const session = await openRealSession();
+  const result = await use(session);
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  process.off("unhandledRejection", onRejection);
+  return { session, result, rejections };
+};
+
 const log = () => document.querySelector("pre")?.textContent ?? "";
+const logged = (text: string) =>
+  vi.waitFor(() => expect(log()).toContain(text), { timeout: 5_000 });
 const clickButton = (label: string) => {
   const button = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
   if (!button) throw new Error(`no ${label} button`);
@@ -300,13 +323,13 @@ describe("EPUB Foldkit Mount", () => {
 
   it("reports the pages counted after a relayout without claiming the reader moved", async () => {
     const { fake, adapter, handle } = openFake();
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a"));
+    await logged("OpenedEpub:a");
 
     await Effect.runPromise(adapter.setFontSize(18));
     expect(fake.lifecycle, "the zoom reaches the open book").toContain("fontSize:18");
     fake.latest().relaidOut({ ...A_PLACE, count: { ...A_PLACE.count, total: 412 } });
 
-    await vi.waitFor(() => expect(log()).toContain("RelaidOutEpub:a:412"));
+    await logged("RelaidOutEpub:a:412");
     expect(log(), "the reader's place did not change").not.toContain("MovedEpub");
 
     handle.dispose();
@@ -314,7 +337,7 @@ describe("EPUB Foldkit Mount", () => {
 
   it("publishes selection transitions polled from the live documents", async () => {
     const { fake, handle } = openFake();
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a"));
+    await logged("OpenedEpub:a");
 
     fake
       .latest()
@@ -323,20 +346,20 @@ describe("EPUB Foldkit Mount", () => {
         quote: { type: "TextQuoteSelector", exact: "yellow", prefix: "", suffix: "" },
         point: { x: 4, y: 8 },
       });
-    await vi.waitFor(() => expect(log()).toContain("SelectedEpubText:a:yellow"), { timeout: 3000 });
+    await logged("SelectedEpubText:a:yellow");
 
     fake.latest().select(null);
-    await vi.waitFor(() => expect(log()).toContain("ClearedEpubSelection:a"), { timeout: 3000 });
+    await logged("ClearedEpubSelection:a");
 
     handle.dispose();
   });
 
   it("releases the previous session when the selected source changes", async () => {
     const { fake, adapter, handle } = openFake();
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a"));
+    await logged("OpenedEpub:a");
 
     clickButton("b");
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:b"));
+    await logged("OpenedEpub:b");
     await vi.waitFor(() => expect(fake.lifecycle).toContain("destroyed"));
     expect(fake.sessions).toHaveLength(2);
     expect(fake.lifecycle.filter((entry) => entry === "destroyed")).toHaveLength(1);
@@ -364,7 +387,7 @@ describe("EPUB Foldkit Mount", () => {
     // be driven past its interval on demand below.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { fake, adapter, handle } = openFake();
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a:Fake Book:epubcfi("));
+    await logged("OpenedEpub:a:Fake Book:epubcfi(");
     const session = fake.latest();
 
     clickButton("none");
@@ -398,7 +421,7 @@ describe("EPUB Foldkit Mount", () => {
   it("publishes a load failure and still releases the acquired session", async () => {
     const { fake, handle } = openFake(() => Promise.reject(new Error("source download failed")));
 
-    await vi.waitFor(() => expect(log()).toContain("FailedEpubLoad:a:source download failed"));
+    await logged("FailedEpubLoad:a:source download failed");
     expect(log()).not.toContain("OpenedEpub");
     expect(fake.lifecycle).toEqual(["created:auto", "listening"]);
 
@@ -410,16 +433,11 @@ describe("EPUB Foldkit Mount", () => {
   });
 
   it("publishes a parse failure raised while opening the book", async () => {
-    const fake = makeFakeEngine({
+    const { fake, handle } = openFake(undefined, {
       load: () => Promise.reject(new Error("no displayable section")),
     });
-    const adapter = makeEpubMount({
-      loadSource: () => Promise.resolve(dorianBytes()),
-      engine: fake.engine,
-    });
-    const handle = startReader(adapter);
 
-    await vi.waitFor(() => expect(log()).toContain("FailedEpubLoad:a:no displayable section"));
+    await logged("FailedEpubLoad:a:no displayable section");
 
     handle.dispose();
     await vi.waitFor(() => expect(fake.lifecycle).toContain("destroyed"));
@@ -428,15 +446,11 @@ describe("EPUB Foldkit Mount", () => {
   it("publishes a failure when the renderer itself cannot be loaded", async () => {
     // The browser engine imports epub.js on demand; offline, or after a deploy
     // replaced the chunk, that import rejects before any session exists.
-    const adapter = makeEpubMount({
-      loadSource: () => Promise.resolve(dorianBytes()),
-      engine: () => Promise.reject(new TypeError("Failed to fetch dynamically imported module")),
-    });
-    const handle = startReader(adapter);
-
-    await vi.waitFor(() =>
-      expect(log()).toContain("FailedEpubLoad:a:Failed to fetch dynamically imported module"),
+    const { adapter, handle } = mountReader(() =>
+      Promise.reject(new TypeError("Failed to fetch dynamically imported module")),
     );
+
+    await logged("FailedEpubLoad:a:Failed to fetch dynamically imported module");
     expect(log()).not.toContain("OpenedEpub");
     await expect(Effect.runPromise(adapter.turnPage("next"))).resolves.toBeUndefined();
 
@@ -444,20 +458,16 @@ describe("EPUB Foldkit Mount", () => {
   });
 
   it("rejects only the caller when a real session fails to open", async () => {
-    const rejections: unknown[] = [];
-    const onRejection = (reason: unknown): void => void rejections.push(reason);
-    process.on("unhandledRejection", onRejection);
-
-    const session = await openRealSession();
-
-    const failure = await session.load(new TextEncoder().encode("not an epub").buffer, null).then(
-      () => null,
-      (error: unknown) => error,
+    const {
+      session,
+      result: failure,
+      rejections,
+    } = await observeRealSession((opening) =>
+      opening.load(new TextEncoder().encode("not an epub").buffer, null).then(
+        () => null,
+        (error: unknown) => error,
+      ),
     );
-    await new Promise((resolve) => {
-      setImmediate(resolve);
-    });
-    process.off("unhandledRejection", onRejection);
 
     expect(failure).not.toBeNull();
     expect(rejections).not.toContain(failure);
@@ -479,20 +489,16 @@ describe("EPUB Foldkit Mount", () => {
         destroy: () => book.destroy(),
       };
     };
-    const adapter = makeEpubMount({
-      loadSource: () => Promise.resolve(dorianBytes()),
-      engine: parseOnlyEngine,
-    });
-    const handle = startReader(adapter);
+    const { adapter, handle } = mountReader(parseOnlyEngine);
 
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a"), { timeout: 5_000 });
-    expect(await Effect.runPromise(adapter.reader.search("forehead"))).toHaveLength(12);
+    await logged("OpenedEpub:a");
+    expect(await Effect.runPromise(adapter.search("forehead"))).toHaveLength(12);
 
     handle.dispose();
     // The reader is renderer-independent but book-bound: with no live session it
     // reports nothing rather than holding the released book alive.
     await vi.waitFor(async () =>
-      expect(await Effect.runPromise(adapter.reader.search("forehead"))).toEqual([]),
+      expect(await Effect.runPromise(adapter.search("forehead"))).toEqual([]),
     );
   }, 10_000);
 
@@ -502,23 +508,14 @@ describe("EPUB Foldkit Mount", () => {
     // it throws where no caller can catch it — the failure a reader sees as a
     // blank page. Opening a book that has been read before does exactly this,
     // because the restored place remounts the element.
-    const rejections: unknown[] = [];
-    const onRejection = (reason: unknown): void => void rejections.push(reason);
-    process.on("unhandledRejection", onRejection);
-
-    const session = await openRealSession();
-
-    // Not awaited: the teardown has to land while the open is still in flight.
-    void session.load(dorianBytes(), null).catch(() => {});
-    session.destroy();
-
-    // The epub.js teardown waits for the open to settle; once the book is
-    // destroyed, a macrotask boundary lets any stranded rejection surface.
-    await vi.waitFor(() => expect(session.book.spine).toBeUndefined(), { timeout: 5_000 });
-    await new Promise((resolve) => {
-      setImmediate(resolve);
+    const { rejections } = await observeRealSession(async (session) => {
+      // Not awaited: the teardown has to land while the open is still in flight.
+      void session.load(dorianBytes(), null).catch(() => {});
+      session.destroy();
+      // The epub.js teardown waits for the open to settle; once the book is
+      // destroyed, a macrotask boundary lets any stranded rejection surface.
+      await vi.waitFor(() => expect(session.book.spine).toBeUndefined(), { timeout: 5_000 });
     });
-    process.off("unhandledRejection", onRejection);
 
     // Not "no rejections at all": jsdom cannot finish an epub.js render, so its
     // own teardown raises noise no amount of correctness here removes. The
@@ -530,41 +527,26 @@ describe("EPUB Foldkit Mount", () => {
     expect(strandedReads).toEqual([]);
   }, 10_000);
 
-  it("opens the next section when the one it aimed for is missing from the archive", async () => {
-    const adapter = makeEpubMount({
-      loadSource: () =>
-        Promise.resolve(dorianRenaming("epub/text/chapter-1.xhtml", "epub/text/chapter-X.xhtml")),
-    });
-    const handle = startReader(adapter);
+  it.each([
+    ["the section it aimed for", "epub/text/chapter-1.xhtml", "epub/text/chapter-X.xhtml"],
+    ["its contents file", "epub/toc.xhtml", "epub/gone.html"],
+  ])(
+    "opens a book whose archive is missing %s",
+    async (_missing, from, to) => {
+      const { handle } = mountReader(undefined, () => Promise.resolve(dorianRenaming(from, to)));
 
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a:The Picture of Dorian Gray"), {
-      timeout: 5_000,
-    });
-    handle.dispose();
-  }, 10_000);
-
-  it("opens a book whose contents file is missing from the archive", async () => {
-    const adapter = makeEpubMount({
-      loadSource: () => Promise.resolve(dorianRenaming("epub/toc.xhtml", "epub/gone.html")),
-    });
-    const handle = startReader(adapter);
-
-    await vi.waitFor(() => expect(log()).toContain("OpenedEpub:a:The Picture of Dorian Gray"), {
-      timeout: 5_000,
-    });
-    handle.dispose();
-  }, 10_000);
+      await logged("OpenedEpub:a:The Picture of Dorian Gray");
+      handle.dispose();
+    },
+    10_000,
+  );
 
   it("reports a book whose every section is missing from the archive", async () => {
-    const adapter = makeEpubMount({
-      loadSource: () => Promise.resolve(dorianRenaming("epub/text/", "epub/gone/")),
-    });
-    const handle = startReader(adapter);
-
-    await vi.waitFor(
-      () => expect(log()).toContain("FailedEpubLoad:a:No displayable section found in epub"),
-      { timeout: 5_000 },
+    const { handle } = mountReader(undefined, () =>
+      Promise.resolve(dorianRenaming("epub/text/", "epub/gone/")),
     );
+
+    await logged("FailedEpubLoad:a:No displayable section found in epub");
     expect(log()).not.toContain("OpenedEpub");
     handle.dispose();
   }, 10_000);

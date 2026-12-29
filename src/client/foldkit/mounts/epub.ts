@@ -4,11 +4,17 @@ import EpubCFI from "epubjs/src/epubcfi.js";
 import type Section from "epubjs/types/section";
 import { Mount } from "foldkit";
 import { m } from "foldkit/message";
-import { expandToWordBoundaries, popupPoint, quoteForRange } from "../../logic/notes/highlights.ts";
+import {
+  expandToWordBoundaries,
+  popupPoint,
+  quoteForRange,
+  type SearchMatch,
+} from "../../logic/notes/highlights.ts";
 import { QuoteSelector, type HighlightAnchor } from "../../../shared/types/notes.ts";
 import {
   epubPageCount,
   measureEpubPagination,
+  type EpubLayout,
   type EpubPagination,
 } from "../../logic/reader/epubPagination.ts";
 import { makeEpubFontSize } from "../../logic/reader/epubFontSize.ts";
@@ -95,14 +101,16 @@ export const FailedEpubLoad = m("FailedEpubLoad", {
   message: Schema.String,
 });
 
-export type EpubMountMessage =
-  | typeof OpenedEpub.Type
-  | typeof MovedEpub.Type
-  | typeof RelaidOutEpub.Type
-  | typeof SelectedEpubText.Type
-  | typeof ClearedEpubSelection.Type
-  | typeof ClickedEpubHighlight.Type
-  | typeof FailedEpubLoad.Type;
+export const EpubMountMessage = Schema.Union([
+  OpenedEpub,
+  MovedEpub,
+  RelaidOutEpub,
+  SelectedEpubText,
+  ClearedEpubSelection,
+  ClickedEpubHighlight,
+  FailedEpubLoad,
+]);
+export type EpubMountMessage = typeof EpubMountMessage.Type;
 
 export interface EpubSelectionReading {
   cfi: string;
@@ -167,14 +175,6 @@ export interface EpubSessionOptions {
 // The Mount awaits either form before opening bytes and owns teardown from then on.
 export type EpubEngine = (options: EpubSessionOptions) => EpubSession | Promise<EpubSession>;
 
-/** Everything that decides where text falls on the page. */
-interface EpubLayout {
-  readonly spread: EpubSpread;
-  readonly fontSize: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 const sameLayout = (a: EpubLayout, b: EpubLayout): boolean =>
   a.spread === b.spread &&
   a.fontSize === b.fontSize &&
@@ -224,11 +224,14 @@ function readPlace(rendition: Rendition, pagination: EpubPagination | null): Epu
   return location?.end?.cfi === undefined ? place : { ...place, endCfi: location.end.cfi };
 }
 
-function readSelection(rendition: Rendition): EpubSelectionReading | null {
-  const renditionContents: unknown = rendition.getContents();
+function displayedContents(rendition: Rendition): Contents[] {
+  const contents: unknown = rendition.getContents();
   // SAFETY: epub.js getContents returns its Contents instances despite the incomplete declaration.
-  const contents = renditionContents as Contents[];
-  for (const content of contents) {
+  return contents as Contents[];
+}
+
+function readSelection(rendition: Rendition): EpubSelectionReading | null {
+  for (const content of displayedContents(rendition)) {
     const selection = content.window.getSelection();
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) continue;
     const range = expandToWordBoundaries(selection.getRangeAt(0));
@@ -242,14 +245,6 @@ function readSelection(rendition: Rendition): EpubSelectionReading | null {
     };
   }
   return null;
-}
-
-function clearContentSelections(rendition: Rendition): void {
-  const renditionContents: unknown = rendition.getContents();
-  // SAFETY: epub.js getContents returns its Contents instances despite the incomplete declaration.
-  for (const content of renditionContents as Contents[]) {
-    content.window.getSelection()?.removeAllRanges();
-  }
 }
 
 const HIGHLIGHT_CLASS = "bc-highlight";
@@ -423,15 +418,7 @@ export const epubJsEngine = async ({
   const countPages = async (layout: EpubLayout, superseded: () => boolean) => {
     const key = `${sourceId}:${Math.round(layout.width)}x${Math.round(layout.height)}:${layout.fontSize}:${layout.spread}`;
     const counted =
-      getCachedEpubPagination(key) ??
-      (await measureEpubPagination(
-        book,
-        layout.width,
-        layout.height,
-        layout.fontSize,
-        layout.spread,
-        superseded,
-      ));
+      getCachedEpubPagination(key) ?? (await measureEpubPagination(book, layout, superseded));
     if (counted === null || superseded()) return;
     pagination = counted;
     putCachedEpubPagination(key, counted);
@@ -453,7 +440,7 @@ export const epubJsEngine = async ({
     const pane = element.closest(".split-pane");
     if (pane) await Promise.allSettled(pane.getAnimations().map((animation) => animation.finished));
     if (!(await ready) || destroyed || !renditionState.manager) return;
-    const next: EpubLayout = {
+    const next = {
       spread: wantedSpread,
       fontSize: wantedFontSize,
       width: element.clientWidth,
@@ -586,7 +573,11 @@ export const epubJsEngine = async ({
     setColors(next) {
       applyEpubTheme(rendition, next);
     },
-    clearSelection: () => clearContentSelections(rendition),
+    clearSelection() {
+      for (const content of displayedContents(rendition)) {
+        content.window.getSelection()?.removeAllRanges();
+      }
+    },
     syncHighlights,
     setSearchHighlight,
     setSpread(next) {
@@ -674,13 +665,7 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
       fontSizePoints: Schema.Number,
       colors: EpubColors,
     },
-    OpenedEpub,
-    MovedEpub,
-    RelaidOutEpub,
-    SelectedEpubText,
-    ClearedEpubSelection,
-    ClickedEpubHighlight,
-    FailedEpubLoad,
+    ...EpubMountMessage.members,
   )(
     ({ sourceId, groupRef, initialCfi, spread, fontSizePoints, colors }) =>
       (element) =>
@@ -775,11 +760,16 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
         ),
   );
 
-  const reader = makeEpubReader(() => live.get()?.book ?? null);
+  const { search } = makeEpubReader(() => live.get()?.book ?? null);
+  const withLiveSession = (use: (session: EpubSession) => void) =>
+    Effect.sync(() => {
+      const session = live.get();
+      if (session !== null) use(session);
+    });
 
   return {
     Mount: EpubSource,
-    reader,
+    search,
     turnPage: (direction: "next" | "previous") =>
       onLiveSession((session) => session.turnPage(direction)),
     goTo: (anchor: HighlightAnchor) =>
@@ -787,21 +777,20 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
         ? onLiveSession((session) => session.goTo(anchor.value))
         : Effect.void,
     setFontSize: (points: number) => onLiveSession((session) => session.setFontSize(points)),
-    setColors: (colors: EpubColors) =>
-      Effect.sync(() => {
-        live.get()?.setColors(colors);
-      }),
-    dismissSelection: Effect.sync(() => {
-      live.get()?.clearSelection();
-    }),
-    syncHighlights: (highlights: readonly PaintedHighlight[]) =>
-      Effect.sync(() => {
-        live.get()?.syncHighlights(highlights);
-      }),
-    setSearchHighlight: (anchor: HighlightAnchor | null) =>
-      Effect.sync(() => {
-        live.get()?.setSearchHighlight(anchor?.kind === "epub-cfi" ? anchor.value : null);
-      }),
     setSpread: (spread: EpubSpread) => onLiveSession((session) => session.setSpread(spread)),
+    setColors: (colors: EpubColors) => withLiveSession((session) => session.setColors(colors)),
+    dismissSelection: withLiveSession((session) => session.clearSelection()),
+    syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>
+      withLiveSession((session) =>
+        session.syncHighlights(
+          highlights.flatMap(({ id, anchor }) =>
+            anchor.kind === "epub-cfi" ? [{ id, cfi: anchor.value }] : [],
+          ),
+        ),
+      ),
+    setSearchHighlight: (match: SearchMatch | null) =>
+      withLiveSession((session) =>
+        session.setSearchHighlight(match?.anchor.kind === "epub-cfi" ? match.anchor.value : null),
+      ),
   };
 }

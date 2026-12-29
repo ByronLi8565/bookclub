@@ -1,13 +1,8 @@
 import ePub from "epubjs";
-import {
-  healthError,
-  healthOk,
-  type SourceCapabilities,
-} from "../../../shared/types/sourceHealth.ts";
+import { healthOk, type SourceCapabilities } from "../../../shared/types/sourceHealth.ts";
 import { blobToDataUrl } from "../files/blobData.ts";
 import type { InspectionProgress, SourceInspectionResult, SourceMetadata } from "./checkHealth.ts";
-
-const EMPTY_METADATA: SourceMetadata = { title: null, author: null, wordCount: null, cover: null };
+import { unreadable } from "./inspectionError.ts";
 
 const EPUB_CAPABILITIES: SourceCapabilities = {
   selectableText: true,
@@ -67,14 +62,7 @@ export async function inspectEpub(
     const bookSpine: unknown = book.spine;
     // SAFETY: epub.js populates spineItems after loaded.spine resolves, but its declaration omits it.
     const items = (bookSpine as { spineItems?: SpineSection[] }).spineItems ?? [];
-    if (items.length === 0) {
-      return {
-        health: healthError([
-          { code: "parse_failed", message: "The EPUB has no readable sections." },
-        ]),
-        metadata: EMPTY_METADATA,
-      };
-    }
+    if (items.length === 0) return unreadable("parse_failed", "The EPUB has no readable sections.");
     const [meta, wordCount, cover] = await Promise.all([
       book.loaded.metadata.catch(() => null),
       countWords(book, items, onProgress).catch(() => null),
@@ -88,10 +76,7 @@ export async function inspectEpub(
     };
     return { health: healthOk(EPUB_CAPABILITIES), metadata };
   } catch {
-    return {
-      health: healthError([{ code: "parse_failed", message: "This EPUB could not be opened." }]),
-      metadata: EMPTY_METADATA,
-    };
+    return unreadable("parse_failed", "This EPUB could not be opened.");
   } finally {
     book.destroy();
   }

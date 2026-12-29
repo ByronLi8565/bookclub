@@ -8,12 +8,8 @@ import {
 } from "../client/logic/notes/highlights.ts";
 
 describe("scanText", () => {
-  it("returns no matches for an empty query", () => {
-    expect(scanText("the quick brown fox", "")).toEqual([]);
-  });
-
-  it("returns no matches when the query is absent", () => {
-    expect(scanText("the quick brown fox", "cat")).toEqual([]);
+  it.each(["", "cat"])("returns no matches for %j, which the text does not hold", (query) => {
+    expect(scanText("the quick brown fox", query)).toEqual([]);
   });
 
   it("finds a single match with its start offset", () => {
@@ -30,11 +26,7 @@ describe("scanText", () => {
   });
 
   it("finds every non-overlapping occurrence in reading order", () => {
-    const matches = scanText("ababab", "ab");
-    expect(matches.map((m) => m.start)).toEqual([0, 2, 4]);
-  });
-
-  it("does not report overlapping matches", () => {
+    expect(scanText("ababab", "ab").map((m) => m.start)).toEqual([0, 2, 4]);
     expect(scanText("aaa", "aa").map((m) => m.start)).toEqual([0]);
   });
 

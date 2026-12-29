@@ -74,15 +74,28 @@ const mobyDickBytes = (): Promise<ArrayBuffer> =>
 
 const settledTask = (): PdfRenderTask => ({ promise: Promise.resolve(), cancel: () => {} });
 
+function deferred<Value = void>() {
+  let resolve!: (value: Value) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<Value>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Every microtask already scheduled has run once this resolves. */
+const macrotask = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
 interface PendingTask extends PdfRenderTask {
   cancelled: number;
 }
 // Never settles on its own; cancelling rejects it, as pdf.js does.
 const pendingTask = (): PendingTask => {
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((_, rejectPromise) => {
-    reject = rejectPromise;
-  });
+  const { promise, reject } = deferred();
   const task: PendingTask = {
     cancelled: 0,
     promise,
@@ -108,14 +121,12 @@ const exclusiveRasterizer = () => {
       return { promise: Promise.reject(new Error("Cannot use the same canvas")), cancel: () => {} };
     }
     inUse.add(canvas);
-    let finish!: () => void;
-    let fail!: (error: Error) => void;
-    const promise = new Promise<void>((resolve, reject) => {
-      finish = resolve;
-      fail = reject;
-    }).finally(() => inUse.delete(canvas));
-    renders.push({ page: page.pageNumber, finish });
-    return { promise, cancel: () => fail(new Error("Rendering cancelled")) };
+    const drawing = deferred();
+    renders.push({ page: page.pageNumber, finish: drawing.resolve });
+    return {
+      promise: drawing.promise.finally(() => inUse.delete(canvas)),
+      cancel: () => drawing.reject(new Error("Rendering cancelled")),
+    };
   };
   return { rasterize, renders };
 };
@@ -131,6 +142,33 @@ const stubCanvasContext = (): void => {
   const context = { drawImage: () => {} } as unknown as CanvasRenderingContext2D;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
 };
+
+/** Records every rasterized page, drawing real pixels so a raster can be cached. */
+const recordingRasterizer = (draw: (page: number) => PdfRenderTask = settledTask) => {
+  const rasterized: number[] = [];
+  const rasterize: PdfMountEnvironment["rasterize"] = ({ page, canvas }) => {
+    canvas.width = 100;
+    canvas.height = 120;
+    rasterized.push(page.pageNumber);
+    return draw(page.pageNumber);
+  };
+  return { rasterized, rasterize };
+};
+
+/** The real document, with its page reads passed through `read`. */
+const loadIntercepted =
+  (
+    read: (
+      page: number,
+      getPage: PDFDocumentProxy["getPage"],
+    ) => ReturnType<PDFDocumentProxy["getPage"]>,
+  ) =>
+  async (bytes: ArrayBuffer): Promise<PDFDocumentProxy> => {
+    const doc = await loadRealDocument(bytes);
+    const getPage = doc.getPage.bind(doc);
+    doc.getPage = (page) => read(page, getPage);
+    return doc;
+  };
 
 const testEnvironment = (overrides: Partial<PdfMountEnvironment> = {}): PdfMountEnvironment => ({
   loadSource: mobyDickBytes,
@@ -213,6 +251,9 @@ const messagesOf = (received: readonly Message[], tag: Message["_tag"]) =>
 const spreadsOf = (received: readonly Message[]) =>
   received.filter((message) => message._tag === "PdfSpreadRendered");
 
+const waitForSpreads = (received: readonly Message[], count: number) =>
+  vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(count), { timeout: 5_000 });
+
 const switchSource = () => document.querySelector("button")?.click();
 
 describe("PDF Foldkit Mount", () => {
@@ -231,9 +272,7 @@ describe("PDF Foldkit Mount", () => {
   it("acquires the real document and publishes ready and rendered events", async () => {
     const { handle, received } = runReader(testEnvironment());
 
-    await vi.waitFor(() => expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(1), {
-      timeout: 5_000,
-    });
+    await waitForSpreads(received, 1);
     const [ready] = messagesOf(received, "PdfDocumentReady");
     const [rendered] = messagesOf(received, "PdfSpreadRendered");
     expect(Schema.is(PdfDocumentReady)(ready) && ready.totalPages).toBe(468);
@@ -250,18 +289,9 @@ describe("PDF Foldkit Mount", () => {
   }, 10_000);
 
   it("rerenders the current page when a backgrounded tab becomes visible", async () => {
-    const rasterized: number[] = [];
-    const { handle, received } = runReader(
-      testEnvironment({
-        rasterize: ({ page }) => {
-          rasterized.push(page.pageNumber);
-          return settledTask();
-        },
-      }),
-    );
-    await vi.waitFor(() => expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(1), {
-      timeout: 5_000,
-    });
+    const { rasterized, rasterize } = recordingRasterizer();
+    const { handle, received } = runReader(testEnvironment({ rasterize }));
+    await waitForSpreads(received, 1);
 
     document.dispatchEvent(new Event("visibilitychange"));
 
@@ -272,23 +302,15 @@ describe("PDF Foldkit Mount", () => {
 
   it("turns to a prefetched page without rasterizing it again", async () => {
     stubCanvasContext();
-    const rasterized: number[] = [];
+    const { rasterized, rasterize } = recordingRasterizer();
     const { adapter, handle, received } = runReader(
-      testEnvironment({
-        prefetchAdjacentPages: true,
-        rasterize: ({ page, canvas }) => {
-          canvas.width = 100;
-          canvas.height = 120;
-          rasterized.push(page.pageNumber);
-          return settledTask();
-        },
-      }),
+      testEnvironment({ prefetchAdjacentPages: true, rasterize }),
     );
 
     await vi.waitFor(() => expect(rasterized).toContain(2), { timeout: 5_000 });
     expect(rasterized.filter((page) => page === 2)).toHaveLength(1);
     await Effect.runPromise(adapter.turnPage("next"));
-    await vi.waitFor(() => expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(2));
+    await waitForSpreads(received, 2);
     expect(rasterized.filter((page) => page === 2)).toHaveLength(1);
 
     handle.dispose();
@@ -296,36 +318,21 @@ describe("PDF Foldkit Mount", () => {
 
   it("adopts an in-flight prefetch when its page is requested", async () => {
     stubCanvasContext();
-    let finishPrefetch!: () => void;
-    const rasterized: number[] = [];
+    const prefetch = deferred();
+    const { rasterized, rasterize } = recordingRasterizer((page) =>
+      page === 2 ? { promise: prefetch.promise, cancel: () => {} } : settledTask(),
+    );
     const { adapter, handle, received } = runReader(
-      testEnvironment({
-        prefetchAdjacentPages: true,
-        rasterize: ({ page, canvas }) => {
-          canvas.width = 100;
-          canvas.height = 120;
-          rasterized.push(page.pageNumber);
-          return page.pageNumber === 2
-            ? {
-                promise: new Promise<void>((resolve) => {
-                  finishPrefetch = resolve;
-                }),
-                cancel: () => {},
-              }
-            : settledTask();
-        },
-      }),
+      testEnvironment({ prefetchAdjacentPages: true, rasterize }),
     );
 
-    await vi.waitFor(() => expect(finishPrefetch).toBeDefined(), { timeout: 5_000 });
+    await vi.waitFor(() => expect(rasterized).toContain(2), { timeout: 5_000 });
     const turned = Effect.runPromise(adapter.turnPage("next"));
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await macrotask();
     expect(rasterized.filter((page) => page === 2)).toHaveLength(1);
-    finishPrefetch();
+    prefetch.resolve();
     await turned;
-    await vi.waitFor(() => expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(2));
+    await waitForSpreads(received, 2);
     expect(rasterized.filter((page) => page === 2)).toHaveLength(1);
 
     handle.dispose();
@@ -333,37 +340,26 @@ describe("PDF Foldkit Mount", () => {
 
   it("renders a page itself when the prefetch it was waiting on fails", async () => {
     stubCanvasContext();
-    let failPrefetch!: (error: Error) => void;
-    const rasterized: number[] = [];
+    const prefetch = deferred();
+    let drawsOfPageTwo = 0;
+    const { rasterized, rasterize } = recordingRasterizer((page) =>
+      page === 2 && drawsOfPageTwo++ === 0
+        ? { promise: prefetch.promise, cancel: () => {} }
+        : settledTask(),
+    );
     const { adapter, handle, received } = runReader(
-      testEnvironment({
-        prefetchAdjacentPages: true,
-        rasterize: ({ page }) => {
-          rasterized.push(page.pageNumber);
-          const prefetch = page.pageNumber === 2 && failPrefetch === undefined;
-          return prefetch
-            ? {
-                promise: new Promise<void>((_resolve, reject) => {
-                  failPrefetch = reject;
-                }),
-                cancel: () => {},
-              }
-            : settledTask();
-        },
-      }),
+      testEnvironment({ prefetchAdjacentPages: true, rasterize }),
     );
 
-    await vi.waitFor(() => expect(failPrefetch).toBeDefined(), { timeout: 5_000 });
+    await vi.waitFor(() => expect(rasterized).toContain(2), { timeout: 5_000 });
     const turned = Effect.runPromise(adapter.turnPage("next"));
     // The same handoff the adoption test uses: the turn reaches the pending
     // prefetch before it fails.
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
-    failPrefetch(new Error("prefetch failed"));
+    await macrotask();
+    prefetch.reject(new Error("prefetch failed"));
     await turned;
 
-    await vi.waitFor(() => expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(2));
+    await waitForSpreads(received, 2);
     expect(rasterized.filter((page) => page === 2)).toHaveLength(2);
     // The reader's colors are themed, so the spread stays hidden until revealed.
     const canvas = document.querySelector<HTMLCanvasElement>(".pdf-pane canvas");
@@ -407,7 +403,7 @@ describe("PDF Foldkit Mount", () => {
             : settledTask(),
       }),
     );
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+    await waitForSpreads(received, 1);
 
     await Effect.runPromise(adapter.turnPage("next"));
     expect(errors).toHaveBeenCalledWith("PDF reader command failed", damaged);
@@ -436,14 +432,14 @@ describe("PDF Foldkit Mount", () => {
     await vi.waitFor(() => expect(shown()?.pages).toEqual([200, 201]), { timeout: 5_000 });
     const opened = shown()?.zoom;
     await Effect.runPromise(adapter.fitToText);
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(2));
+    await waitForSpreads(received, 2);
     expect(opened).toBe(shown()?.zoom);
 
     await Effect.runPromise(adapter.goTo(pdfAnchor(303, [])));
     await vi.waitFor(() => expect(shown()?.pages).toEqual([302, 303]));
     const jumped = shown()?.zoom;
     await Effect.runPromise(adapter.fitToText);
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(4));
+    await waitForSpreads(received, 4);
     expect(jumped).toBe(shown()?.zoom);
     handle.dispose();
   }, 10_000);
@@ -451,40 +447,32 @@ describe("PDF Foldkit Mount", () => {
   it("keeps its zoom when a hidden pane leaves it nothing to fit", async () => {
     sizePane(1200, 800);
     const { adapter, handle, received } = runReader(testEnvironment());
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+    await waitForSpreads(received, 1);
     const shown = spreadsOf(received)[0]?.zoom;
     sizePane(0, 800);
     await Effect.runPromise(adapter.fitToText);
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(2));
+    await waitForSpreads(received, 2);
     expect(spreadsOf(received)[1]?.zoom).toBe(shown);
     handle.dispose();
   }, 10_000);
 
   it("keeps the newest page's fit when an earlier page is measured last", async () => {
     sizePane(1200, 800);
-    let releaseSlowPage = () => {};
-    const slowPage = new Promise<void>((resolve) => {
-      releaseSlowPage = resolve;
-    });
+    const slowPage = deferred();
     const { adapter, handle, received } = runReader(
       testEnvironment({
-        loadDocument: async (bytes) => {
-          const doc = await loadRealDocument(bytes);
-          const getPage = doc.getPage.bind(doc);
-          doc.getPage = async (page) => {
-            if (page === 2) await slowPage;
-            return getPage(page);
-          };
-          return doc;
-        },
+        loadDocument: loadIntercepted(async (page, getPage) => {
+          if (page === 2) await slowPage.promise;
+          return getPage(page);
+        }),
       }),
     );
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+    await waitForSpreads(received, 1);
 
     const turned = Effect.runPromise(adapter.turnPage("next"));
     await Effect.runPromise(adapter.goTo(pdfAnchor(200, [])));
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(2));
-    releaseSlowPage();
+    await waitForSpreads(received, 2);
+    slowPage.resolve();
     await turned;
     await Effect.runPromise(adapter.setColors({ background: "#000000", text: "#ffffff" }));
     await vi.waitFor(() => expect(spreadsOf(received).length).toBeGreaterThan(2));
@@ -497,17 +485,9 @@ describe("PDF Foldkit Mount", () => {
 
   it("prefetches the page before the last one", async () => {
     stubCanvasContext();
-    const rasterized: number[] = [];
+    const { rasterized, rasterize } = recordingRasterizer();
     const { handle } = runReader(
-      testEnvironment({
-        prefetchAdjacentPages: true,
-        rasterize: ({ page, canvas }) => {
-          canvas.width = 100;
-          canvas.height = 120;
-          rasterized.push(page.pageNumber);
-          return settledTask();
-        },
-      }),
+      testEnvironment({ prefetchAdjacentPages: true, rasterize }),
       "source-a",
       { page: 468 },
     );
@@ -519,16 +499,12 @@ describe("PDF Foldkit Mount", () => {
   it("fails a search over an unreadable page without crashing the reader", async () => {
     const { adapter, handle, received } = runReader(
       testEnvironment({
-        loadDocument: async (bytes) => {
-          const doc = await loadRealDocument(bytes);
-          const getPage = doc.getPage.bind(doc);
-          doc.getPage = (page) =>
-            page === 3 ? Promise.reject(new Error("damaged page")) : getPage(page);
-          return doc;
-        },
+        loadDocument: loadIntercepted((page, getPage) =>
+          page === 3 ? Promise.reject(new Error("damaged page")) : getPage(page),
+        ),
       }),
     );
-    await vi.waitFor(() => expect(spreadsOf(received)).toHaveLength(1), { timeout: 5_000 });
+    await waitForSpreads(received, 1);
 
     const outcome = adapter.search("whale").pipe(
       Effect.as("found"),
@@ -556,16 +532,14 @@ describe("PDF Foldkit Mount", () => {
       }
       cancel(): void {}
     }
-    const loads: {
-      resolve: (ctor: typeof TextLayerBuilder) => void;
-      reject: (error: Error) => void;
-    }[] = [];
+    const loads: ReturnType<typeof deferred<typeof TextLayerBuilder>>[] = [];
     const { adapter, handle, received } = runReader(
       testEnvironment({
-        loadTextLayerBuilder: () =>
-          new Promise((resolve, reject) => {
-            loads.push({ resolve, reject });
-          }),
+        loadTextLayerBuilder: () => {
+          const load = deferred<typeof TextLayerBuilder>();
+          loads.push(load);
+          return load.promise;
+        },
       }),
     );
 
@@ -577,19 +551,19 @@ describe("PDF Foldkit Mount", () => {
     loads[1]?.resolve(FakeTextLayerBuilder as unknown as typeof TextLayerBuilder);
     await vi.waitFor(() => expect(document.querySelector(".pdf-pane-inner span")).not.toBeNull());
     loads[0]?.reject(new Error("text layer chunk failed"));
-    // A macrotask boundary: every microtask the rejection schedules has run.
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await macrotask();
 
     const word = document.querySelector(".pdf-pane-inner span")?.firstChild;
     if (!word) throw new Error("no text layer word");
-    const range = document.createRange();
-    range.setStart(word, 0);
-    range.setEnd(word, 5);
-    getSelection()?.removeAllRanges();
-    getSelection()?.addRange(range);
-    document.dispatchEvent(new Event("selectionchange"));
+    const select = (start: number, end: number) => {
+      const range = document.createRange();
+      range.setStart(word, start);
+      range.setEnd(word, end);
+      getSelection()?.removeAllRanges();
+      getSelection()?.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    };
+    select(0, 5);
 
     await vi.waitFor(() =>
       expect(
@@ -600,11 +574,7 @@ describe("PDF Foldkit Mount", () => {
     );
 
     word.textContent = "sea whale";
-    range.setStart(word, 3);
-    range.setEnd(word, 4);
-    getSelection()?.removeAllRanges();
-    getSelection()?.addRange(range);
-    document.dispatchEvent(new Event("selectionchange"));
+    select(3, 4);
     await vi.waitFor(() =>
       expect(
         messagesOf(received, "PdfSelectionChanged").at(-1),
@@ -621,18 +591,12 @@ describe("PDF Foldkit Mount", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const { adapter, handle, received } = runReader(
       testEnvironment({
-        loadDocument: async (bytes) => {
-          const doc = await loadRealDocument(bytes);
-          const getPage = doc.getPage.bind(doc);
-          doc.getPage = (page) =>
-            broken ? Promise.reject(new Error("pdf.js worker is gone")) : getPage(page);
-          return doc;
-        },
+        loadDocument: loadIntercepted((page, getPage) =>
+          broken ? Promise.reject(new Error("pdf.js worker is gone")) : getPage(page),
+        ),
       }),
     );
-    await vi.waitFor(() => expect(messagesOf(received, "PdfSpreadRendered")).toHaveLength(1), {
-      timeout: 5_000,
-    });
+    await waitForSpreads(received, 1);
 
     broken = true;
     await expect(Effect.runPromise(adapter.fitToText)).resolves.toBeUndefined();
@@ -703,49 +667,35 @@ describe("PDF Foldkit Mount", () => {
 
   it("destroys a document that finishes loading after the element was released", async () => {
     const late = await loadRealDocument(await mobyDickBytes());
-    let deliver!: (doc: PDFDocumentProxy) => void;
-    const { handle } = runReader(
-      testEnvironment({
-        loadDocument: () =>
-          new Promise<PDFDocumentProxy>((resolve) => {
-            deliver = resolve;
-          }),
-      }),
-    );
+    const delivery = deferred<PDFDocumentProxy>();
+    const loadDocument = vi.fn(() => delivery.promise);
+    const { handle } = runReader(testEnvironment({ loadDocument }));
 
-    await vi.waitFor(() => expect(deliver).toBeDefined(), { timeout: 5_000 });
+    await vi.waitFor(() => expect(loadDocument).toHaveBeenCalled(), { timeout: 5_000 });
     handle.dispose();
     // Effect interruption cannot cancel the underlying pdf.js promise, so the
     // handle only becomes reachable after release and must still be destroyed.
-    deliver(late);
+    delivery.resolve(late);
     await vi.waitFor(() => expect(late.loadingTask.destroyed).toBe(true));
   }, 10_000);
 
   it("reopens an immutable source without reading or parsing its bytes again", async () => {
-    let sourceLoads = 0;
-    let documentLoads = 0;
+    const loadSource = vi.fn(mobyDickBytes);
+    const loadDocument = vi.fn(loadRealDocument);
     const environment = testEnvironment({
       cacheDocumentsAcrossMounts: true,
-      loadSource: () => {
-        sourceLoads += 1;
-        return mobyDickBytes();
-      },
-      loadDocument: (bytes) => {
-        documentLoads += 1;
-        return loadRealDocument(bytes);
-      },
+      loadSource,
+      loadDocument,
     });
 
     const first = runReader(environment, "cached-content-hash");
-    await vi.waitFor(() => expect(messagesOf(first.received, "PdfSpreadRendered")).toHaveLength(1));
+    await waitForSpreads(first.received, 1);
     first.handle.dispose();
     const second = runReader(environment, "cached-content-hash");
-    await vi.waitFor(() =>
-      expect(messagesOf(second.received, "PdfSpreadRendered")).toHaveLength(1),
-    );
+    await waitForSpreads(second.received, 1);
 
-    expect(sourceLoads).toBe(1);
-    expect(documentLoads).toBe(1);
+    expect(loadSource).toHaveBeenCalledOnce();
+    expect(loadDocument).toHaveBeenCalledOnce();
     second.handle.dispose();
   }, 10_000);
 

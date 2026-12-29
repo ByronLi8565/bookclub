@@ -30,7 +30,12 @@ import {
   type ReaderWorkspace,
 } from "../../client/foldkit/reader.ts";
 import { PdfSpreadRendered } from "../../client/foldkit/mounts/pdf.ts";
-import { MovedEpub, OpenedEpub, RelaidOutEpub } from "../../client/foldkit/mounts/epub.ts";
+import {
+  MovedEpub,
+  OpenedEpub,
+  RelaidOutEpub,
+  type EpubPlace,
+} from "../../client/foldkit/mounts/epub.ts";
 import { epubPageCount } from "../../client/logic/reader/epubPagination.ts";
 
 /** The slice owns live library handles, so a test builds its own with a byte
@@ -61,6 +66,22 @@ const highlight = {
   id: "highlight-1",
   anchor: { kind: "epub-cfi" as const, value: "epubcfi(/6/2)" },
 };
+
+const place = (cfi: string, page: number, total = 100): EpubPlace => ({
+  spineIndex: 3,
+  cfi,
+  page: 1,
+  count: { page, total, percentage: page / total },
+  atStart: false,
+  atEnd: false,
+});
+
+const elsewhere = [
+  ["another club", { ...account, groupId: "other-club" }],
+  ["another account", { ...account, userId: "other-reader" }],
+] as const;
+
+const identified = IdentifiedReaderSession({ ...account, positionPolicy: "prefer-sync" });
 
 describe("reader annotations", () => {
   it("repaints after a PDF spread rebuilds its panes", () => {
@@ -126,8 +147,7 @@ describe("reader annotations", () => {
 describe("reader bookmarks", () => {
   const placed: ReaderWorkspace = {
     ...epubReader,
-    userId: "reader-1",
-    groupId: "group-1",
+    ...account,
     position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.21 },
     bookmarksStatus: "ready",
   };
@@ -161,23 +181,18 @@ describe("reader bookmarks", () => {
     expect(editCommands).toEqual([]);
   });
 
-  it("ignores another club or account's bookmarks for the same book", () => {
+  it.each(elsewhere)("ignores the bookmarks of %s for the same book", (_whose, scope) => {
     const current = { ...placed, bookmarksStatus: "loading" as const };
-    for (const scope of [
-      { ...account, groupId: "other-club" },
-      { ...account, userId: "other-reader" },
-    ]) {
-      const [model, commands] = update(
-        current,
-        RestoredReaderBookmarks({
-          ...scope,
-          sourceId: current.sourceId,
-          bookmarks: [{ ...red, groupId: scope.groupId }],
-        }),
-      );
-      expect(model).toBe(current);
-      expect(commands).toEqual([]);
-    }
+    const [model, commands] = update(
+      current,
+      RestoredReaderBookmarks({
+        ...scope,
+        sourceId: current.sourceId,
+        bookmarks: [{ ...red, groupId: scope.groupId }],
+      }),
+    );
+    expect(model).toBe(current);
+    expect(commands).toEqual([]);
   });
 
   it("changes or removes the color occupying the current location", () => {
@@ -230,15 +245,7 @@ describe("reader bookmarks", () => {
       page: 21,
       totalPages: 100,
       position: { kind: "epub" as const, cfi: "epubcfi(/6/8!/4/2)", percentage: 0.21 },
-      epubPlace: {
-        spineIndex: 3,
-        cfi: "epubcfi(/6/8!/4/2)",
-        endCfi: "epubcfi(/6/8!/4/8)",
-        page: 1,
-        count: { page: 21, total: 100, percentage: 0.21 },
-        atStart: false,
-        atEnd: false,
-      },
+      epubPlace: { ...place("epubcfi(/6/8!/4/2)", 21), endCfi: "epubcfi(/6/8!/4/8)" },
       bookmarks: [anchored],
     };
 
@@ -341,17 +348,7 @@ describe("reader pagination", () => {
   it("shows the re-counted pages after a relayout without recording a move", () => {
     const [model, commands] = update(
       epubReader,
-      RelaidOutEpub({
-        sourceId: epubReader.sourceId,
-        place: {
-          spineIndex: 2,
-          cfi: "epubcfi(/6/8)",
-          page: 3,
-          count: { page: 42, total: 200, percentage: 0.21 },
-          atStart: false,
-          atEnd: false,
-        },
-      }),
+      RelaidOutEpub({ sourceId: epubReader.sourceId, place: place("epubcfi(/6/8)", 42, 200) }),
     );
     expect(model.page).toBe(42);
     expect(model.totalPages).toBe(200);
@@ -388,14 +385,7 @@ describe("reader place", () => {
     expect(before.userId).toBeNull();
     expect(commandNames(beforeCommands)).toEqual([]);
 
-    const [known, commands] = update(
-      epubReader,
-      IdentifiedReaderSession({
-        userId: "reader-1",
-        groupId: "group-1",
-        positionPolicy: "prefer-sync",
-      }),
-    );
+    const [known, commands] = update(epubReader, identified);
     expect(known.userId).toBe("reader-1");
     expect(commandNames(commands)).toEqual(["RestoreReaderPosition", "RestoreReaderBookmarks"]);
 
@@ -438,23 +428,18 @@ describe("reader place", () => {
     expect(commandNames(otherCommands)).toEqual([]);
   });
 
-  it("ignores another club or account's place for the same book", () => {
+  it.each(elsewhere)("ignores the place of %s in the same book", (_whose, scope) => {
     const current = { ...epubReader, ...account, positionStatus: "loading" as const };
-    for (const scope of [
-      { ...account, groupId: "other-club" },
-      { ...account, userId: "other-reader" },
-    ]) {
-      const [model, commands] = update(
-        current,
-        RestoredReaderPosition({
-          ...scope,
-          sourceId: current.sourceId,
-          position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
-        }),
-      );
-      expect(model).toBe(current);
-      expect(commands).toEqual([]);
-    }
+    const [model, commands] = update(
+      current,
+      RestoredReaderPosition({
+        ...scope,
+        sourceId: current.sourceId,
+        position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
+      }),
+    );
+    expect(model).toBe(current);
+    expect(commands).toEqual([]);
   });
 
   it("seeds a restored place into a reader that has not opened yet", () => {
@@ -481,29 +466,11 @@ describe("reader place", () => {
   });
 
   it("records every reported place, but only for an identified reader", () => {
-    const place = {
-      spineIndex: 1,
-      cfi: "epubcfi(/6/4)",
-      page: 2,
-      count: { page: 5, total: 100, percentage: 0.05 },
-      atStart: false,
-      atEnd: false,
-    };
-    expect(
-      commandNames(update(epubReader, MovedEpub({ sourceId: epubReader.sourceId, place }))[1]),
-    ).toEqual([]);
+    const moved = MovedEpub({ sourceId: epubReader.sourceId, place: place("epubcfi(/6/4)", 5) });
+    expect(commandNames(update(epubReader, moved)[1])).toEqual([]);
 
-    const [known] = update(
-      epubReader,
-      IdentifiedReaderSession({
-        userId: "reader-1",
-        groupId: "group-1",
-        positionPolicy: "prefer-sync",
-      }),
-    );
-    expect(commandNames(update(known, MovedEpub({ sourceId: known.sourceId, place }))[1])).toEqual([
-      "RecordReaderPosition",
-    ]);
+    const [known] = update(epubReader, identified);
+    expect(commandNames(update(known, moved)[1])).toEqual(["RecordReaderPosition"]);
   });
 
   it("shows the last rendered page while the next open is still loading", () => {

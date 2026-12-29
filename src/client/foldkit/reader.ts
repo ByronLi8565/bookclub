@@ -1,15 +1,11 @@
 import { Effect, Option, Queue, Schedule, Schema, Stream } from "effect";
 import { Command, Mount, Subscription } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { HighlightAnchor, QuoteSelector } from "../../shared/types/notes.ts";
-import {
-  BOOKMARK_COLORS,
-  BookmarkColor,
-  StoredBookmark,
-  type BookmarkColor as BookmarkColorType,
-} from "../../shared/types/bookmarks.ts";
+import { BOOKMARK_COLORS, BookmarkColor, StoredBookmark } from "../../shared/types/bookmarks.ts";
 import { SourceReadingPosition } from "../../shared/types/readingPositions.ts";
+import { clamp } from "../../shared/format.ts";
 import { SourceKind, type SourceSummary } from "../../shared/types/sources.ts";
 import {
   PdfPageLayout,
@@ -19,33 +15,24 @@ import {
 import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { getRenderSnapshot } from "../logic/reader/renderSnapshot.ts";
+import { browserReaderBookmarks, type ReaderBookmarks } from "../logic/settings/bookmarks.ts";
+import {
+  browserReaderPositions,
+  type ReaderPositions,
+  type ReaderRef,
+} from "../logic/settings/readingPositions.ts";
+import { buttonView } from "./button.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
-import type { UserCommand } from "./userCommands.ts";
-import { browserReaderPositions, type ReaderPositions, type ReaderRef } from "./readerPositions.ts";
-import { browserReaderBookmarks, type ReaderBookmarks } from "./readerBookmarks.ts";
+import type { CommandBinding, UserCommand } from "./userCommands.ts";
 import {
-  ClearedEpubSelection,
-  ClickedEpubHighlight,
+  EpubMountMessage,
   EpubPlace,
   cfiIsVisible,
-  FailedEpubLoad,
-  MovedEpub,
-  OpenedEpub,
-  RelaidOutEpub,
-  SelectedEpubText,
   makeEpubMount,
   type EpubColors,
 } from "./mounts/epub.ts";
-import {
-  PdfDocumentLoadFailed,
-  PdfDocumentReady,
-  PdfPositionChanged,
-  PdfSelectionChanged,
-  PdfSpreadRendered,
-  browserPdfMountEnvironment,
-  makePdfMount,
-} from "./mounts/pdf.ts";
+import { PdfMountMessage, browserPdfMountEnvironment, makePdfMount } from "./mounts/pdf.ts";
 
 export const ReaderSearchMatch = Schema.Struct({
   anchor: HighlightAnchor,
@@ -305,132 +292,96 @@ export const ReaderMessage = Schema.Union([
   CancelledBookRename,
   JumpedToHighlight,
   CompletedReaderAction,
-  OpenedEpub,
-  MovedEpub,
-  RelaidOutEpub,
-  SelectedEpubText,
-  ClearedEpubSelection,
-  ClickedEpubHighlight,
-  FailedEpubLoad,
-  PdfDocumentReady,
-  PdfSpreadRendered,
-  PdfDocumentLoadFailed,
-  PdfSelectionChanged,
-  PdfPositionChanged,
+  ...EpubMountMessage.members,
+  ...PdfMountMessage.members,
 ]);
 export type ReaderMessage = typeof ReaderMessage.Type;
+
+const READER_SHORTCUTS = new Map<string, CommandBinding>([
+  ["reader.chrome-hide", { key: "ArrowUp", modifier: "shift" }],
+  ["reader.chrome-show", { key: "ArrowDown", modifier: "shift" }],
+  ["reader.search", { key: "f", modifier: "command", whileTyping: true }],
+  ["reader.books", { key: "s", modifier: "none" }],
+  ["reader.chrome", { key: "z", modifier: "none" }],
+  ["reader.next", { key: "ArrowRight", modifier: "none" }],
+  ["reader.previous", { key: "ArrowLeft", modifier: "none" }],
+  ["reader.sync-position", { key: "s", modifier: "command", whileTyping: true }],
+  ["reader.fit", { key: "f", modifier: "none" }],
+]);
 
 export const readerUserCommands = (
   reader: ReaderWorkspace,
   canAnnotate: boolean,
 ): readonly UserCommand<ReaderMessage>[] => {
-  const commands: UserCommand<ReaderMessage>[] = [
-    {
-      id: "reader.chrome-hide",
-      title: "Hide a level of reader controls",
-      category: "Reader",
-      binding: { key: "ArrowUp", modifier: "shift" },
-      message: SteppedReaderChrome({ direction: "hide" }),
-    },
-    {
-      id: "reader.chrome-show",
-      title: "Show a level of reader controls",
-      category: "Reader",
-      binding: { key: "ArrowDown", modifier: "shift" },
-      message: SteppedReaderChrome({ direction: "show" }),
-    },
-    {
-      id: "reader.search",
-      title: "Search in book",
-      category: "Reader",
-      binding: { key: "f", modifier: "command", whileTyping: true },
-      message: OpenedReaderSearch(),
-    },
-    {
-      id: "reader.books",
-      title: reader.bookMenuOpen ? "Close book menu" : "Choose a book",
-      category: "Reader",
-      binding: { key: "s", modifier: "none" },
-      message: ToggledBookMenu(),
-    },
-    {
-      id: "reader.chrome",
-      title: reader.chromeLevel === 0 ? "Hide reader controls" : "Show reader controls",
-      category: "Reader",
-      binding: { key: "z", modifier: "none" },
-      message: ToggledReaderChrome(),
-    },
-  ];
-  if (reader.loading || reader.error !== null) return commands;
-  if (!reader.atEnd)
+  const commands: UserCommand<ReaderMessage>[] = [];
+  const offer = (
+    id: string,
+    title: string,
+    message: ReaderMessage,
+    details: { category?: string; keywords?: readonly string[] } = {},
+  ) =>
     commands.push({
-      id: "reader.next",
-      title: "Next page",
+      id,
+      title,
       category: "Reader",
-      binding: { key: "ArrowRight", modifier: "none" },
-      message: TurnedReaderPage({ direction: "next" }),
+      binding: READER_SHORTCUTS.get(id),
+      message,
+      ...details,
     });
-  if (!reader.atStart)
-    commands.push({
-      id: "reader.previous",
-      title: "Previous page",
-      category: "Reader",
-      binding: { key: "ArrowLeft", modifier: "none" },
-      message: TurnedReaderPage({ direction: "previous" }),
-    });
-  commands.push(
-    {
-      id: "reader.zoom-in",
-      title: reader.kind === "epub" ? "Increase text size" : "Zoom in",
-      category: "Reader",
-      message: SteppedReaderZoom({ direction: "in" }),
-    },
-    {
-      id: "reader.zoom-out",
-      title: reader.kind === "epub" ? "Decrease text size" : "Zoom out",
-      category: "Reader",
-      message: SteppedReaderZoom({ direction: "out" }),
-    },
-    {
-      id: "reader.bookmark",
-      title: "Add or edit bookmark",
-      category: "Reader",
-      keywords: ["save place"],
-      message: PressedBookmarkButton(),
-    },
+  const isEpub = reader.kind === "epub";
+
+  offer(
+    "reader.chrome-hide",
+    "Hide a level of reader controls",
+    SteppedReaderChrome({ direction: "hide" }),
   );
+  offer(
+    "reader.chrome-show",
+    "Show a level of reader controls",
+    SteppedReaderChrome({ direction: "show" }),
+  );
+  offer("reader.search", "Search in book", OpenedReaderSearch());
+  offer(
+    "reader.books",
+    reader.bookMenuOpen ? "Close book menu" : "Choose a book",
+    ToggledBookMenu(),
+  );
+  offer(
+    "reader.chrome",
+    reader.chromeLevel === 0 ? "Hide reader controls" : "Show reader controls",
+    ToggledReaderChrome(),
+  );
+  if (reader.loading || reader.error !== null) return commands;
+  if (!reader.atEnd) offer("reader.next", "Next page", TurnedReaderPage({ direction: "next" }));
+  if (!reader.atStart)
+    offer("reader.previous", "Previous page", TurnedReaderPage({ direction: "previous" }));
+  offer(
+    "reader.zoom-in",
+    isEpub ? "Increase text size" : "Zoom in",
+    SteppedReaderZoom({ direction: "in" }),
+  );
+  offer(
+    "reader.zoom-out",
+    isEpub ? "Decrease text size" : "Zoom out",
+    SteppedReaderZoom({ direction: "out" }),
+  );
+  offer("reader.bookmark", "Add or edit bookmark", PressedBookmarkButton(), {
+    keywords: ["save place"],
+  });
   if (reader.userId !== null)
-    commands.push({
-      id: "reader.sync-position",
-      title: "Sync reading position",
-      category: "Reader",
-      binding: { key: "s", modifier: "command", whileTyping: true },
-      message: RequestedPositionSync(),
-    });
-  if (reader.kind === "pdf")
-    commands.push({
-      id: "reader.fit",
-      title: "Fit to text",
-      category: "Reader",
-      binding: { key: "f", modifier: "none" },
-      message: RequestedFitToText(),
-    });
-  if (canAnnotate && reader.selection !== null)
-    commands.push(
-      {
-        id: "reader.highlight",
-        title: "Highlight selected text",
-        category: "Reader",
-        message: CommittedReaderSelection({ intent: "highlight" }),
-      },
-      {
-        id: "reader.note",
-        title: "Annotate selected text",
-        category: "Notes",
-        keywords: ["new note"],
-        message: CommittedReaderSelection({ intent: "note" }),
-      },
+    offer("reader.sync-position", "Sync reading position", RequestedPositionSync());
+  if (!isEpub) offer("reader.fit", "Fit to text", RequestedFitToText());
+  if (canAnnotate && reader.selection !== null) {
+    offer(
+      "reader.highlight",
+      "Highlight selected text",
+      CommittedReaderSelection({ intent: "highlight" }),
     );
+    offer("reader.note", "Annotate selected text", CommittedReaderSelection({ intent: "note" }), {
+      category: "Notes",
+      keywords: ["new note"],
+    });
+  }
   return commands;
 };
 
@@ -487,6 +438,32 @@ export interface ReaderViewContext<Message> {
   readonly colors: EpubColors;
 }
 
+type ReaderBuilder<Message> = HtmlBuilder<Message | ReaderMessage>;
+
+const named = (text: string) => ({ title: text, ariaLabel: text });
+
+const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+
+const pathIcon = <Message>(
+  h: ReaderBuilder<Message>,
+  path: string,
+  strokeWidth: string,
+  joins: readonly Attribute<Message | ReaderMessage>[],
+  color: string | null = null,
+): Html =>
+  h.svg(
+    [h.ViewBox("0 0 24 24"), h.AriaHidden(true)],
+    [
+      h.path([
+        h.D(path),
+        h.Fill(color ?? "none"),
+        h.Stroke(color ?? "currentColor"),
+        h.StrokeWidth(strokeWidth),
+        ...joins,
+      ]),
+    ],
+  );
+
 /** A stored title, else the open book's parsed one, else the kind and a short id. */
 const bookLabel = (book: SourceSummary, activeTitle: string | null, isActive: boolean): string =>
   book.title ??
@@ -498,196 +475,157 @@ const bookTitleView = <Message>(
   reader: ReaderWorkspace,
   context: ReaderViewContext<Message>,
   label: string,
-  h: HtmlBuilder<Message | ReaderMessage>,
+  h: ReaderBuilder<Message>,
 ): Html => {
   const rename = context.onRenameBook;
   if (rename === null || label === "") return h.span([h.Class("reader-title")], [label]);
-  return reader.renamingBook
-    ? h.input([
-        h.Class("reader-title-edit"),
-        h.Autofocus(true),
-        h.AriaLabel("book title"),
-        h.Value(reader.bookTitleDraft),
-        h.OnInput((title) => ChangedBookTitleDraft({ title })),
-        h.OnBlur(rename(reader.sourceId, reader.bookTitleDraft.trim())),
-        h.OnKeyDownPreventDefault((key) =>
-          key === "Enter"
-            ? Option.some(rename(reader.sourceId, reader.bookTitleDraft.trim()))
-            : key === "Escape"
-              ? Option.some(CancelledBookRename())
-              : Option.none(),
-        ),
-      ])
-    : h.span(
-        [
-          h.Class("reader-title"),
-          h.Title("Double-click to rename the book"),
-          h.OnDoubleClick(StartedBookRename({ title: label })),
-        ],
-        [label],
-      );
+  if (!reader.renamingBook)
+    return h.span(
+      [
+        h.Class("reader-title"),
+        h.Title("Double-click to rename the book"),
+        h.OnDoubleClick(StartedBookRename({ title: label })),
+      ],
+      [label],
+    );
+  const save = rename(reader.sourceId, reader.bookTitleDraft.trim());
+  return h.input([
+    h.Class("reader-title-edit"),
+    h.Autofocus(true),
+    h.AriaLabel("book title"),
+    h.Value(reader.bookTitleDraft),
+    h.OnInput((title) => ChangedBookTitleDraft({ title })),
+    h.OnBlur(save),
+    h.OnKeyDownPreventDefault((key) =>
+      key === "Enter"
+        ? Option.some(save)
+        : key === "Escape"
+          ? Option.some(CancelledBookRename())
+          : Option.none(),
+    ),
+  ]);
 };
 
 const bookMenu = <Message>(
   reader: ReaderWorkspace,
   context: ReaderViewContext<Message>,
-  h: HtmlBuilder<Message | ReaderMessage>,
+  h: ReaderBuilder<Message>,
 ): Html => {
   const active = context.books.find((book) => book.id === reader.sourceId) ?? null;
   const label = active === null ? (context.title ?? "") : bookLabel(active, context.title, true);
   const title = bookTitleView(reader, context, label, h);
   if (context.books.length <= 1 && context.onAddBook === null) return title;
+  const bookItem = (book: SourceSummary) => {
+    const isActive = book.id === reader.sourceId;
+    const name = bookLabel(book, context.title, isActive);
+    return h.li(
+      [h.Key(book.id), h.Role("none")],
+      [
+        buttonView(
+          h,
+          {
+            className: isActive ? "book-menu-item is-active" : "book-menu-item",
+            title: `Open ${name}`,
+            onClick: context.onSelectBook(book.id),
+            attributes: [h.Role("menuitemradio"), h.AriaChecked(isActive)],
+          },
+          [name],
+        ),
+      ],
+    );
+  };
   return h.div(
     [h.Class("book-menu")],
     [
       title,
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("book-menu-arrow"),
-          h.AriaHasPopup("menu"),
-          h.AriaExpanded(reader.bookMenuOpen),
-          h.AriaLabel("switch book"),
-          h.Title("Switch book"),
-          h.OnClick(context.onCommand("reader.books")),
-        ],
+      buttonView(
+        h,
+        {
+          className: "book-menu-arrow",
+          title: "Switch book",
+          ariaLabel: "switch book",
+          onClick: context.onCommand("reader.books"),
+          attributes: [h.AriaHasPopup("menu"), h.AriaExpanded(reader.bookMenuOpen)],
+        },
         ["\u25BE"],
       ),
-      ...(reader.bookMenuOpen
-        ? [
-            h.ul(
-              [h.Class("book-menu-list"), h.Role("menu")],
-              [
-                ...context.books.map((book) => {
-                  const name = bookLabel(book, context.title, book.id === reader.sourceId);
-                  return h.li(
-                    [h.Key(book.id), h.Role("none")],
+      reader.bookMenuOpen
+        ? h.ul(
+            [h.Class("book-menu-list"), h.Role("menu")],
+            [
+              ...context.books.map(bookItem),
+              context.onAddBook === null
+                ? null
+                : h.li(
+                    [h.Key("add-book"), h.Role("none"), h.Class("book-menu-add")],
                     [
-                      h.button(
-                        [
-                          h.Type("button"),
-                          h.Role("menuitemradio"),
-                          h.AriaChecked(book.id === reader.sourceId),
-                          h.Class(
-                            book.id === reader.sourceId
-                              ? "book-menu-item is-active"
-                              : "book-menu-item",
-                          ),
-                          h.Title(`Open ${name}`),
-                          h.OnClick(context.onSelectBook(book.id)),
-                        ],
-                        [name],
+                      buttonView(
+                        h,
+                        {
+                          className: "book-menu-item",
+                          title: "Add a book",
+                          onClick: context.onAddBook,
+                          attributes: [h.Role("menuitem")],
+                        },
+                        ["+ Add a book"],
                       ),
                     ],
-                  );
-                }),
-                ...(context.onAddBook === null
-                  ? []
-                  : [
-                      h.li(
-                        [h.Key("add-book"), h.Role("none"), h.Class("book-menu-add")],
-                        [
-                          h.button(
-                            [
-                              h.Type("button"),
-                              h.Role("menuitem"),
-                              h.Class("book-menu-item"),
-                              h.Title("Add a book"),
-                              h.OnClick(context.onAddBook),
-                            ],
-                            ["+ Add a book"],
-                          ),
-                        ],
-                      ),
-                    ]),
-              ],
-            ),
-          ]
-        : []),
+                  ),
+            ],
+          )
+        : null,
     ],
   );
 };
 
-const pageCount = <Message>(
-  reader: ReaderWorkspace,
-  h: HtmlBuilder<Message | ReaderMessage>,
-): Html[] =>
+const pageCount = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Message>): Html =>
   reader.totalPages === 0
-    ? []
-    : [
-        h.span(
-          [h.Class("page-count"), h.Role("status")],
-          [
-            `${reader.page} / ${reader.totalPages}`,
-            reader.percentage > 0 ? ` · ${Math.round(reader.percentage * 100)}%` : "",
-          ],
-        ),
-      ];
-
-const FIT_TO_TEXT_PATH = "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5";
+    ? null
+    : h.span(
+        [h.Class("page-count"), h.Role("status")],
+        [
+          `${reader.page} / ${reader.totalPages}`,
+          reader.percentage > 0 ? ` · ${Math.round(reader.percentage * 100)}%` : "",
+        ],
+      );
 
 const readerZoom = <Message>(
   reader: ReaderWorkspace,
-  h: HtmlBuilder<Message | ReaderMessage>,
-  { value, unit, fitToText }: { value: number; unit: "%" | " pt"; fitToText: boolean },
-  onCommand: (id: string) => Message,
+  { onCommand }: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
 ): Html[] => {
+  const isEpub = reader.kind === "epub";
+  const shown = Number((isEpub ? reader.fontSizePoints : reader.zoomPercent).toPrecision(4));
+  const zoomButton = (id: string, title: string, sign: string) =>
+    buttonView(h, { title, disabled: reader.loading, onClick: onCommand(id) }, [sign]);
   return [
-    ...(fitToText
-      ? [
-          h.button(
-            [
-              h.Type("button"),
-              h.Class("reader-fit"),
-              h.Disabled(reader.loading),
-              h.AriaLabel("Fit text to screen"),
-              h.Title("Fit text to screen"),
-              h.OnClick(onCommand("reader.fit")),
-            ],
-            [
-              h.svg(
-                [h.ViewBox("0 0 24 24"), h.AriaHidden(true)],
-                [
-                  h.path([
-                    h.D(FIT_TO_TEXT_PATH),
-                    h.Fill("none"),
-                    h.Stroke("currentColor"),
-                    h.StrokeWidth("2.5"),
-                    h.StrokeLinecap("square"),
-                    h.StrokeLinejoin("miter"),
-                  ]),
-                ],
-              ),
-            ],
-          ),
-        ]
-      : []),
-    h.button(
-      [
-        h.Type("button"),
-        h.Disabled(reader.loading),
-        h.Title(unit === " pt" ? "Decrease text size" : "Zoom out"),
-        h.OnClick(onCommand("reader.zoom-out")),
-      ],
-      ["\u2212"],
-    ),
-    h.span([h.Class("font-size")], [`${Number(value.toPrecision(4))}${unit}`]),
-    h.button(
-      [
-        h.Type("button"),
-        h.Disabled(reader.loading),
-        h.Title(unit === " pt" ? "Increase text size" : "Zoom in"),
-        h.OnClick(onCommand("reader.zoom-in")),
-      ],
-      ["+"],
-    ),
+    isEpub
+      ? null
+      : buttonView(
+          h,
+          {
+            ...named("Fit text to screen"),
+            className: "reader-fit",
+            disabled: reader.loading,
+            onClick: onCommand("reader.fit"),
+          },
+          [
+            pathIcon(h, "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", "2.5", [
+              h.StrokeLinecap("square"),
+              h.StrokeLinejoin("miter"),
+            ]),
+          ],
+        ),
+    zoomButton("reader.zoom-out", isEpub ? "Decrease text size" : "Zoom out", "\u2212"),
+    h.span([h.Class("font-size")], [`${shown}${isEpub ? " pt" : "%"}`]),
+    zoomButton("reader.zoom-in", isEpub ? "Increase text size" : "Zoom in", "+"),
   ];
 };
 
 const searchExcerpt = <Message>(
   excerpt: string,
   query: string,
-  h: HtmlBuilder<Message | ReaderMessage>,
+  h: ReaderBuilder<Message>,
 ): Html => {
   const needle = query.trim();
   const at = excerpt.toLocaleLowerCase().indexOf(needle.toLocaleLowerCase());
@@ -696,6 +634,244 @@ const searchExcerpt = <Message>(
   const match = excerpt.slice(at, at + needle.length);
   const after = excerpt.slice(at + needle.length);
   return h.span([h.Class("reader-search-result-excerpt")], [before, h.mark([], [match]), after]);
+};
+
+const searchStatusText = ({ searchStatus, searchMatches, activeSearchMatch }: ReaderWorkspace) => {
+  if (searchStatus === "searching") return "searching…";
+  if (searchStatus === "failed") return "failed";
+  if (searchMatches.length > 0) return `${activeSearchMatch + 1} / ${searchMatches.length}`;
+  return searchStatus === "complete" ? "0 / 0" : "";
+};
+
+const searchRow = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Message>): Html => {
+  const nothingFound = reader.searchMatches.length === 0;
+  const step = (by: number) => SelectedSearchMatch({ index: reader.activeSearchMatch + by });
+  const rowButton = (text: string, sign: string, onClick: ReaderMessage, disabled = false) =>
+    buttonView(h, { ...named(text), disabled, onClick }, [sign]);
+  return h.div(
+    [h.Key("search"), h.Class("reader-search")],
+    [
+      h.input([
+        h.Class("reader-search-input"),
+        h.OnMount(FocusReaderSearch()),
+        h.Type("text"),
+        h.AriaLabel("Find in book"),
+        h.Placeholder("Find in book"),
+        h.Autofocus(true),
+        h.Value(reader.searchQuery),
+        h.OnInput((query) => ChangedReaderSearch({ query })),
+        h.OnKeyDownPreventDefault((key, { shiftKey }) => {
+          if (key === "Escape") return Option.some(ClosedReaderSearch());
+          if (key === "Enter")
+            return Option.some(nothingFound ? RequestedReaderSearch() : step(shiftKey ? -1 : 1));
+          if (nothingFound || (key !== "ArrowDown" && key !== "ArrowUp")) return Option.none();
+          return Option.some(step(key === "ArrowDown" ? 1 : -1));
+        }),
+      ]),
+      h.span([h.Class("reader-search-count"), h.Role("status")], [searchStatusText(reader)]),
+      rowButton("Previous match", "\u2191", step(-1), nothingFound),
+      rowButton("Next match", "\u2193", step(1), nothingFound),
+      rowButton("Close search", "\u2715", ClosedReaderSearch()),
+    ],
+  );
+};
+
+const searchResults = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Message>): Html => {
+  // A common word can match tens of thousands of times, and redrawing every
+  // row on each keystroke froze the reader for seconds. The list shows the page
+  // of results holding the active match; stepping walks all of them.
+  const start = Math.floor(reader.activeSearchMatch / SEARCH_RESULTS_PAGE) * SEARCH_RESULTS_PAGE;
+  return h.div(
+    [
+      h.Key("search-results"),
+      h.Class("reader-search-results"),
+      h.Role("listbox"),
+      h.AriaLabel("Search results"),
+    ],
+    reader.searchMatches.slice(start, start + SEARCH_RESULTS_PAGE).map((match, offset) => {
+      const index = start + offset;
+      const isActive = index === reader.activeSearchMatch;
+      return buttonView(
+        h,
+        {
+          className: isActive ? "reader-search-result is-active" : "reader-search-result",
+          onClick: SelectedSearchMatch({ index }),
+          attributes: [
+            h.Key(String(index)),
+            h.Role("option"),
+            h.AriaSelected(isActive),
+            ...(isActive ? [h.OnMount(RevealActiveSearchResult())] : []),
+          ],
+        },
+        [
+          h.span([h.Class("reader-search-result-number"), h.AriaHidden(true)], [String(index + 1)]),
+          searchExcerpt(match.excerpt, reader.searchQuery, h),
+        ],
+      );
+    }),
+  );
+};
+
+const liveBookmarks = (reader: ReaderWorkspace) =>
+  reader.bookmarks.filter((bookmark) => bookmark.deletedAt === null);
+
+const bookmarkAtCurrentPlace = (reader: ReaderWorkspace) => {
+  return (
+    liveBookmarks(reader).find((bookmark) => {
+      const saved = bookmark.position;
+      const current = reader.position;
+      // The rendered page arrives before the position recorder on PDFs. Use
+      // what is visibly on screen so the edit control does not briefly (or,
+      // after a cancelled recorder, permanently) describe the previous page.
+      if (saved.kind === "pdf" && reader.kind === "pdf") return saved.page === reader.page;
+      if (saved.kind !== "epub" || current?.kind !== "epub") return false;
+      if (saved.cfi === current.cfi) return true;
+      const visible = reader.epubPlace;
+      return visible?.cfi !== null && visible?.endCfi !== undefined
+        ? cfiIsVisible(saved.cfi, visible.cfi, visible.endCfi)
+        : false;
+    }) ?? null
+  );
+};
+
+const bookmarkControls = <Message>(
+  reader: ReaderWorkspace,
+  { onCommand }: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): Html => {
+  const current = bookmarkAtCurrentPlace(reader);
+  const saved = liveBookmarks(reader);
+  const used = new Set(saved.map((bookmark) => bookmark.color));
+  const ready = reader.bookmarksStatus === "ready";
+  const canAdd = reader.position !== null && saved.length < BOOKMARK_COLORS.length;
+  const place = current === null ? "Bookmark this location" : "Edit this bookmark";
+  const label = ready ? place : "Loading bookmarks";
+  const title =
+    ready && current !== null
+      ? `Edit ${current.color} bookmark`
+      : ready && !canAdd
+        ? "All five bookmark colors are in use"
+        : label;
+  const colorDot = (color: BookmarkColor) =>
+    h.span(
+      [
+        h.Class("bookmark-color"),
+        h.Style({ background: `var(--bookmark-${color})` }),
+        h.AriaHidden(true),
+      ],
+      [],
+    );
+  return h.div(
+    [h.Class("reader-bookmarks")],
+    [
+      buttonView(
+        h,
+        {
+          className: "reader-bookmark-button",
+          title,
+          ariaLabel: label,
+          disabled: !ready || reader.position === null || (current === null && !canAdd),
+          onClick: onCommand("reader.bookmark"),
+          attributes: [h.AriaExpanded(reader.bookmarkMenuOpen)],
+        },
+        [
+          pathIcon(
+            h,
+            "M6 3h12v18l-6-4-6 4z",
+            "2",
+            [h.StrokeLinejoin("round")],
+            current === null ? null : `var(--bookmark-${current.color})`,
+          ),
+        ],
+      ),
+      ready
+        ? null
+        : h.span(
+            [
+              h.Class("reader-bookmarks-status"),
+              h.Role("status"),
+              h.AriaLabel("Loading bookmarks"),
+            ],
+            ["…"],
+          ),
+      reader.bookmarkMenuOpen && current !== null
+        ? h.div(
+            [h.Class("bookmark-menu"), h.Role("menu"), h.AriaLabel("Edit bookmark")],
+            [
+              ...BOOKMARK_COLORS.map((color) =>
+                buttonView(
+                  h,
+                  {
+                    disabled: used.has(color) && current.color !== color,
+                    onClick: ChangedBookmarkColor({ color }),
+                    attributes: [h.Role("menuitemradio"), h.AriaChecked(current.color === color)],
+                  },
+                  [colorDot(color), capitalized(color)],
+                ),
+              ),
+              buttonView(h, { onClick: RemovedBookmark(), attributes: [h.Role("menuitem")] }, [
+                "Remove bookmark",
+              ]),
+            ],
+          )
+        : null,
+      saved.length === 0
+        ? null
+        : buttonView(
+            h,
+            {
+              ...named("Jump to bookmark"),
+              className: "reader-bookmark-button",
+              onClick: ToggledBookmarkJumpMenu(),
+              attributes: [h.AriaExpanded(reader.bookmarkJumpMenuOpen)],
+            },
+            [
+              pathIcon(h, "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", "2", [
+                h.StrokeLinecap("round"),
+              ]),
+              h.span([h.Class("bookmark-jump-arrow")], ["▾"]),
+            ],
+          ),
+      reader.bookmarkJumpMenuOpen && saved.length > 0
+        ? h.div(
+            [h.Class("bookmark-menu bookmark-jump-menu"), h.Role("menu")],
+            saved.map(({ color, position }) =>
+              buttonView(
+                h,
+                { onClick: JumpedToBookmarkColor({ color }), attributes: [h.Role("menuitem")] },
+                [
+                  colorDot(color),
+                  `${capitalized(color)} · ${
+                    position.kind === "pdf"
+                      ? `page ${position.page}`
+                      : `${Math.round(position.percentage * 100)}%`
+                  }`,
+                ],
+              ),
+            ),
+          )
+        : null,
+    ],
+  );
+};
+
+const selectionActions = <Message>(
+  selection: ReaderSelection,
+  { onCommand }: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): Html => {
+  const action = (id: string, title: string, text: string) =>
+    buttonView(h, { className: "add-note label", title, onClick: onCommand(id) }, [text]);
+  return h.div(
+    [
+      h.Class("selection-actions"),
+      h.Style({ left: `${selection.point.x}px`, top: `${selection.point.y}px` }),
+    ],
+    [
+      action("reader.highlight", "Highlight this selection", "Highlight"),
+      action("reader.note", "Add a note on this selection", "Add Note"),
+    ],
+  );
 };
 
 export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorkspace => ({
@@ -740,30 +916,23 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   error: null,
 });
 
+const NO_MATCHES = { searchMatches: [], activeSearchMatch: 0 };
+const CLOSED_MENUS = { bookMenuOpen: false, bookmarkMenuOpen: false, bookmarkJumpMenuOpen: false };
+
 export type ReaderUpdate = readonly [
   ReaderWorkspace,
   readonly Command.Command<ReaderMessage, never, never>[],
 ];
 
-/** The shared reader talks only to this renderer contract. EPUB and PDF keep
- *  their imperative library handles inside their own Mounts; the backend
- *  translates shared reader intentions into those renderer-specific actions. */
-export interface ReaderBackend<Mount> {
+/** What the shared reader asks of whichever renderer is open. EPUB and PDF keep
+ *  their imperative library handles inside their own Mounts. */
+export interface ReaderBackend {
   search(query: string): Effect.Effect<readonly (typeof ReaderSearchMatch.Type)[], unknown>;
-  turnPage(
-    direction: "next" | "previous",
-    zoomPercent: number,
-  ): Effect.Effect<void | undefined, unknown>;
-  goTo(anchor: HighlightAnchor): Effect.Effect<void | undefined, unknown>;
+  turnPage(direction: "next" | "previous", zoomPercent: number): Effect.Effect<void, unknown>;
+  goTo(anchor: HighlightAnchor): Effect.Effect<void, unknown>;
   setSearchHighlight(match: typeof ReaderSearchMatch.Type | null): Effect.Effect<void, never>;
   syncHighlights(highlights: readonly ReaderHighlight[]): Effect.Effect<void, never>;
   dismissSelection: Effect.Effect<void, never>;
-  changeLayout(reader: ReaderWorkspace, layout: PdfPageLayout): ReaderUpdate;
-  stepZoom(reader: ReaderWorkspace, value: number): ReaderUpdate;
-  fitToText(reader: ReaderWorkspace): ReaderUpdate;
-  zoom(reader: ReaderWorkspace): { value: number; unit: "%" | " pt"; fitToText: boolean };
-  mountKey(reader: ReaderWorkspace): string;
-  mount<Message>(reader: ReaderWorkspace, context: ReaderViewContext<Message>): Mount;
 }
 
 const PANE_SWIPE_DELTA_PX = 50;
@@ -879,8 +1048,18 @@ export const readerSwipeStream = (pane: ReaderPane): Stream.Stream<ReaderMessage
 export const makeReaderSubscriptions = <Model>(
   modelToReader: (model: Model) => ReaderWorkspace | null,
   canUseKeyboard: (model: Model) => boolean = () => true,
-) =>
-  Subscription.make<Model, ReaderMessage>()((entry) => ({
+) => {
+  const pressOutside = (selector: string, message: () => ReaderMessage) =>
+    Subscription.fromEventFilterMap<PointerEvent, ReaderMessage>({
+      target: globalThis.document,
+      type: "pointerdown",
+      toMessage: ({ target }) =>
+        target instanceof Element && target.closest(selector) !== null
+          ? Option.none()
+          : Option.some(message()),
+    });
+
+  return Subscription.make<Model, ReaderMessage>()((entry) => ({
     readerKeyboard: entry(
       { open: Schema.Boolean, searchOpen: Schema.Boolean, searchMarked: Schema.Boolean },
       {
@@ -893,22 +1072,19 @@ export const makeReaderSubscriptions = <Model>(
           };
         },
         dependenciesToStream: ({ open, searchOpen, searchMarked }) =>
-          Stream.when(
-            Subscription.fromEventFilterMap<KeyboardEvent, ReaderMessage>({
-              target: globalThis.document,
-              type: "keydown",
-              options: { capture: true },
-              toMessage: (event) =>
-                refocusOpenReaderSearch(event, searchOpen)
-                  ? Option.none()
-                  : event.key === "Escape" && searchOpen
-                    ? Option.some(ClosedReaderSearch())
-                    : event.key === "Escape" && searchMarked
-                      ? Option.some(DismissedSearchMark())
-                      : Option.none(),
-            }),
-            Effect.sync(() => open),
-          ),
+          open
+            ? Subscription.fromEventFilterMap<KeyboardEvent, ReaderMessage>({
+                target: globalThis.document,
+                type: "keydown",
+                options: { capture: true },
+                toMessage: (event) => {
+                  if (refocusOpenReaderSearch(event, searchOpen) || event.key !== "Escape")
+                    return Option.none();
+                  if (searchOpen) return Option.some(ClosedReaderSearch());
+                  return searchMarked ? Option.some(DismissedSearchMark()) : Option.none();
+                },
+              })
+            : Stream.empty,
       },
     ),
     readerMenuDismissal: entry(
@@ -918,24 +1094,12 @@ export const makeReaderSubscriptions = <Model>(
           const reader = modelToReader(model);
           return {
             open:
-              reader?.bookMenuOpen === true ||
-              reader?.bookmarkMenuOpen === true ||
-              reader?.bookmarkJumpMenuOpen === true,
+              reader !== null &&
+              (reader.bookMenuOpen || reader.bookmarkMenuOpen || reader.bookmarkJumpMenuOpen),
           };
         },
         dependenciesToStream: ({ open }) =>
-          Stream.when(
-            Subscription.fromEventFilterMap<PointerEvent, ReaderMessage>({
-              target: globalThis.document,
-              type: "pointerdown",
-              toMessage: (event) =>
-                event.target instanceof Element &&
-                event.target.closest(".book-menu, .reader-bookmarks") !== null
-                  ? Option.none()
-                  : Option.some(ClosedReaderMenus()),
-            }),
-            Effect.sync(() => open),
-          ),
+          open ? pressOutside(".book-menu, .reader-bookmarks", ClosedReaderMenus) : Stream.empty,
       },
     ),
     readerSelectionDismissal: entry(
@@ -944,20 +1108,10 @@ export const makeReaderSubscriptions = <Model>(
         modelToDependencies: (model) => ({
           selecting: (modelToReader(model)?.selection ?? null) !== null,
         }),
+        // A press inside the popup is the popup's own business; anywhere else
+        // lets the selection go.
         dependenciesToStream: ({ selecting }) =>
-          Stream.when(
-            Subscription.fromEventFilterMap<PointerEvent, ReaderMessage>({
-              target: globalThis.document,
-              type: "pointerdown",
-              // A press inside the popup is the popup's own business; anywhere
-              // else lets the selection go.
-              toMessage: (event) =>
-                event.target instanceof Element && event.target.closest(".selection-actions")
-                  ? Option.none()
-                  : Option.some(DismissedReaderSelection()),
-            }),
-            Effect.sync(() => selecting),
-          ),
+          selecting ? pressOutside(".selection-actions", DismissedReaderSelection) : Stream.empty,
       },
     ),
     readerPositionSync: entry(
@@ -965,17 +1119,16 @@ export const makeReaderSubscriptions = <Model>(
       {
         modelToDependencies: (model) => {
           const reader = modelToReader(model);
-          return { syncing: reader !== null && reader.userId !== null && reader.groupId !== null };
+          return { syncing: reader !== null && accountScopeOf(reader) !== null };
         },
         // The place is written locally on every move; this is the slower beat
         // that pushes whatever the server has not seen.
         dependenciesToStream: ({ syncing }) =>
-          Stream.when(
-            Stream.map(Stream.fromSchedule(Schedule.spaced("3 seconds")), () =>
-              RequestedPositionSync(),
-            ),
-            Effect.sync(() => syncing),
-          ),
+          syncing
+            ? Stream.map(Stream.fromSchedule(Schedule.spaced("3 seconds")), () =>
+                RequestedPositionSync(),
+              )
+            : Stream.empty,
       },
     ),
     readerSwipe: entry(
@@ -985,14 +1138,11 @@ export const makeReaderSubscriptions = <Model>(
           const reader = modelToReader(model);
           return { open: reader !== null, pane: reader?.pane ?? "reader" };
         },
-        dependenciesToStream: ({ open, pane }) =>
-          Stream.when(
-            readerSwipeStream(pane),
-            Effect.sync(() => open),
-          ),
+        dependenciesToStream: ({ open, pane }) => (open ? readerSwipeStream(pane) : Stream.empty),
       },
     ),
   }));
+};
 
 /**
  * The reader slice: the Mounts that own epub.js and PDF.js, the Commands that
@@ -1005,87 +1155,26 @@ export const makeReaderSlice = ({
   bookmarks,
   snapshotFor,
 }: ReaderEnvironment) => {
-  const epubReaderMount = makeEpubMount({ loadSource });
-  const pdfReaderMount = makePdfMount(browserPdfMountEnvironment(loadSource));
-  const PdfReaderMount = pdfReaderMount.Mount;
+  const epub = makeEpubMount({ loadSource });
+  const pdf = makePdfMount(browserPdfMountEnvironment(loadSource));
+  const backendFor = (kind: SourceKind): ReaderBackend => (kind === "epub" ? epub : pdf);
 
   const epubSpread = (layout: PdfPageLayout) => (layout === "auto" ? "auto" : "none");
 
-  type ReaderMount = ReturnType<typeof epubReaderMount.Mount> | ReturnType<typeof PdfReaderMount>;
-
-  const readerBackends = {
-    epub: {
-      search: (query) => epubReaderMount.reader.search(query),
-      turnPage: (direction) => epubReaderMount.turnPage(direction),
-      goTo: (anchor) => epubReaderMount.goTo(anchor),
-      setSearchHighlight: (match) => epubReaderMount.setSearchHighlight(match?.anchor ?? null),
-      syncHighlights: (highlights) =>
-        epubReaderMount.syncHighlights(
-          highlights.flatMap((highlight) =>
-            highlight.anchor.kind === "epub-cfi"
-              ? [{ id: highlight.id, cfi: highlight.anchor.value }]
-              : [],
-          ),
+  const readerAction = <const Name extends string, Fields extends Schema.Struct.Fields>(
+    name: Name,
+    args: Fields,
+    run: (args: Schema.Schema.Type<Schema.Struct<Fields>>) => Effect.Effect<void, unknown>,
+  ) =>
+    Command.define(name, {
+      args,
+      messages: [CompletedReaderAction],
+      execute: (input) =>
+        run(input).pipe(
+          Effect.catch((error) => Effect.sync(() => console.error("Reader command failed", error))),
+          Effect.as(CompletedReaderAction()),
         ),
-      dismissSelection: epubReaderMount.dismissSelection,
-      changeLayout: (reader, layout) => [
-        { ...reader, layout, spreadPaneExpanded: reader.spreadPaneExpanded || layout === "auto" },
-        [SetEpubSpread({ layout })],
-      ],
-      stepZoom: (reader, points) => [
-        { ...reader, fontSizePoints: points },
-        [SetEpubFontSize({ points })],
-      ],
-      fitToText: (reader) => [reader, []],
-      zoom: (reader) => ({ value: reader.fontSizePoints, unit: " pt", fitToText: false }),
-      mountKey: (reader) => `epub:${reader.sourceId}`,
-      mount: (reader, context) =>
-        epubReaderMount.Mount({
-          sourceId: reader.sourceId,
-          groupRef: reader.groupRef,
-          initialCfi: reader.position?.kind === "epub" ? reader.position.cfi : null,
-          spread: epubSpread(reader.layout),
-          fontSizePoints: reader.fontSizePoints,
-          colors: context.colors,
-        }),
-    },
-    pdf: {
-      search: (query) => pdfReaderMount.search(query),
-      turnPage: (direction, zoomPercent) => pdfReaderMount.turnPage(direction, zoomPercent),
-      goTo: (anchor) => pdfReaderMount.goTo(anchor),
-      setSearchHighlight: (match) => pdfReaderMount.setSearchHighlight(match),
-      syncHighlights: (highlights) => pdfReaderMount.syncHighlights(highlights),
-      dismissSelection: pdfReaderMount.dismissSelection,
-      changeLayout: (reader, layout) => [
-        { ...reader, layout, spreadPaneExpanded: reader.spreadPaneExpanded || layout === "auto" },
-        [],
-      ],
-      stepZoom: (reader, percent) => [
-        { ...reader, zoomPercent: percent },
-        [ApplyPdfZoom({ percent })],
-      ],
-      fitToText: (reader) => [reader, [FitPdfToText({})]],
-      zoom: (reader) => ({ value: reader.zoomPercent, unit: "%", fitToText: true }),
-      mountKey: (reader) => `pdf:${reader.sourceId}:${reader.layout}:${reader.smartArrows}`,
-      mount: (reader, context) =>
-        PdfReaderMount({
-          sourceId: reader.sourceId,
-          groupRef: reader.groupRef,
-          initialPage: reader.position?.kind === "pdf" ? reader.position.page : reader.page || 1,
-          zoom: reader.zoomPercent,
-          layout: reader.layout,
-          colors: { background: context.colors.background, text: context.colors.text },
-          smartArrows: reader.smartArrows,
-        }),
-    },
-  } satisfies Record<SourceKind, ReaderBackend<ReaderMount>>;
-
-  const backendFor = (kind: SourceKind): ReaderBackend<ReaderMount> => readerBackends[kind];
-
-  const logCommandFailure = (error: unknown) =>
-    Effect.sync(() => console.error("Reader command failed", error)).pipe(
-      Effect.as(CompletedReaderAction()),
-    );
+    });
 
   const SearchReader = Command.define("SearchReader", {
     args: { query: Schema.String, kind: SourceKind },
@@ -1104,54 +1193,59 @@ export const makeReaderSlice = ({
         ),
   });
 
-  const TurnReaderPage = Command.define("TurnReaderPage", {
-    args: {
+  const TurnReaderPage = readerAction(
+    "TurnReaderPage",
+    {
       direction: Schema.Literals(["next", "previous"]),
       kind: SourceKind,
       zoomPercent: Schema.Number,
     },
-    messages: [CompletedReaderAction],
-    execute: ({ direction, kind, zoomPercent }) =>
-      backendFor(kind)
-        .turnPage(direction, zoomPercent)
-        .pipe(Effect.as(CompletedReaderAction()), Effect.catch(logCommandFailure)),
-  });
-
-  const GoToSearchMatch = Command.define("GoToSearchMatch", {
-    args: { match: ReaderSearchMatch, kind: SourceKind },
-    messages: [CompletedReaderAction],
-    execute: ({ match, kind }) =>
-      backendFor(kind)
-        .goTo(match.anchor)
-        .pipe(
-          Effect.andThen(backendFor(kind).setSearchHighlight(match)),
-          Effect.as(CompletedReaderAction()),
-          Effect.catch(logCommandFailure),
-        ),
-  });
-
-  const GoToReaderAnchor = Command.define("GoToReaderAnchor", {
-    args: { anchor: HighlightAnchor, kind: SourceKind },
-    messages: [CompletedReaderAction],
-    execute: ({ anchor, kind }) =>
-      backendFor(kind)
-        .goTo(anchor)
-        .pipe(Effect.as(CompletedReaderAction()), Effect.catch(logCommandFailure)),
-  });
-
-  const ClearSearchHighlight = Command.define("ClearSearchHighlight", {
-    args: { kind: SourceKind },
-    messages: [CompletedReaderAction],
-    execute: ({ kind }) =>
-      backendFor(kind).setSearchHighlight(null).pipe(Effect.as(CompletedReaderAction())),
-  });
-
-  const PaintReaderHighlights = Command.define("PaintReaderHighlights", {
-    args: { highlights: Schema.Array(ReaderHighlight), kind: SourceKind },
-    messages: [CompletedReaderAction],
-    execute: ({ highlights, kind }) =>
-      backendFor(kind).syncHighlights(highlights).pipe(Effect.as(CompletedReaderAction())),
-  });
+    ({ direction, kind, zoomPercent }) => backendFor(kind).turnPage(direction, zoomPercent),
+  );
+  const GoToSearchMatch = readerAction(
+    "GoToSearchMatch",
+    { match: ReaderSearchMatch, kind: SourceKind },
+    ({ match, kind }) =>
+      Effect.andThen(
+        backendFor(kind).goTo(match.anchor),
+        backendFor(kind).setSearchHighlight(match),
+      ),
+  );
+  const GoToReaderAnchor = readerAction(
+    "GoToReaderAnchor",
+    { anchor: HighlightAnchor, kind: SourceKind },
+    ({ anchor, kind }) => backendFor(kind).goTo(anchor),
+  );
+  const ClearSearchHighlight = readerAction(
+    "ClearSearchHighlight",
+    { kind: SourceKind },
+    ({ kind }) => backendFor(kind).setSearchHighlight(null),
+  );
+  const PaintReaderHighlights = readerAction(
+    "PaintReaderHighlights",
+    { highlights: Schema.Array(ReaderHighlight), kind: SourceKind },
+    ({ highlights, kind }) => backendFor(kind).syncHighlights(highlights),
+  );
+  const DismissReaderSelection = readerAction(
+    "DismissReaderSelection",
+    { kind: SourceKind },
+    ({ kind }) => backendFor(kind).dismissSelection,
+  );
+  // PdfSpreadRendered publishes the fitted zoom with the completed render.
+  // Feeding it back through ApplyPdfZoom would misclassify the fit itself as
+  // a manual zoom and immediately turn persistent fit mode back off.
+  const FitPdfToText = readerAction("FitPdfToText", {}, () => pdf.fitToText);
+  const ApplyPdfZoom = readerAction("ApplyPdfZoom", { percent: Schema.Number }, ({ percent }) =>
+    pdf.setZoom(percent),
+  );
+  // Both relayout the open book in place, which keeps the reader's place; the
+  // Mount reports the re-counted pages as RelaidOutEpub once they are measured.
+  const SetEpubFontSize = readerAction("SetEpubFontSize", { points: Schema.Number }, ({ points }) =>
+    epub.setFontSize(points),
+  );
+  const SetEpubSpread = readerAction("SetEpubSpread", { layout: PdfPageLayout }, ({ layout }) =>
+    epub.setSpread(epubSpread(layout)),
+  );
 
   const RestoreReaderPosition = Command.define("RestoreReaderPosition", {
     args: { ...readerAccountScope, kind: SourceKind, policy: ReadingPositionOpenPolicy },
@@ -1162,17 +1256,12 @@ export const makeReaderSlice = ({
         .pipe(Effect.map((position) => RestoredReaderPosition({ ...scope, position }))),
   });
 
-  const RecordReaderPosition = Command.define("RecordReaderPosition", {
-    args: { ...readerAccountScope, position: SourceReadingPosition },
-    messages: [CompletedReaderAction],
-    execute: (input) => positions.record(input).pipe(Effect.as(CompletedReaderAction())),
-  });
-
-  const SyncReaderPosition = Command.define("SyncReaderPosition", {
-    args: readerAccountScope,
-    messages: [CompletedReaderAction],
-    execute: (input) => positions.sync(input).pipe(Effect.as(CompletedReaderAction())),
-  });
+  const RecordReaderPosition = readerAction(
+    "RecordReaderPosition",
+    { ...readerAccountScope, position: SourceReadingPosition },
+    positions.record,
+  );
+  const SyncReaderPosition = readerAction("SyncReaderPosition", readerAccountScope, positions.sync);
 
   const RestoreReaderBookmarks = Command.define("RestoreReaderBookmarks", {
     args: readerAccountScope,
@@ -1191,20 +1280,15 @@ export const makeReaderSlice = ({
       newColor: Schema.NullOr(BookmarkColor),
     },
     messages: [RestoredReaderBookmarks],
-    execute: ({ oldColor, newColor, position, ...scope }) => {
-      const removed =
-        oldColor === null
-          ? Effect.succeed<StoredBookmark[]>([])
-          : bookmarks.set({ ...scope, position, color: oldColor, deleted: true });
-      return removed.pipe(
-        Effect.flatMap((remaining) =>
-          newColor === null
-            ? Effect.succeed(remaining)
-            : bookmarks.set({ ...scope, position, color: newColor, deleted: false }),
-        ),
-        Effect.map((stored) => RestoredReaderBookmarks({ ...scope, bookmarks: stored })),
-      );
-    },
+    execute: ({ oldColor, newColor, position, ...scope }) =>
+      Effect.gen(function* () {
+        let stored: StoredBookmark[] = [];
+        if (oldColor !== null)
+          stored = yield* bookmarks.set({ ...scope, position, color: oldColor, deleted: true });
+        if (newColor !== null)
+          stored = yield* bookmarks.set({ ...scope, position, color: newColor, deleted: false });
+        return RestoredReaderBookmarks({ ...scope, bookmarks: stored });
+      }),
   });
 
   const SyncReaderBookmarks = Command.define("SyncReaderBookmarks", {
@@ -1235,49 +1319,6 @@ export const makeReaderSlice = ({
       }),
   });
 
-  const FitPdfToText = Command.define("FitPdfToText", {
-    args: {},
-    messages: [CompletedReaderAction],
-    // PdfSpreadRendered publishes the fitted zoom with the completed render.
-    // Feeding it back through ApplyPdfZoom would misclassify the fit itself as
-    // a manual zoom and immediately turn persistent fit mode back off.
-    execute: () => pdfReaderMount.fitToText.pipe(Effect.as(CompletedReaderAction())),
-  });
-
-  const ApplyPdfZoom = Command.define("ApplyPdfZoom", {
-    args: { percent: Schema.Number },
-    messages: [CompletedReaderAction],
-    execute: ({ percent }) =>
-      pdfReaderMount.setZoom(percent).pipe(Effect.as(CompletedReaderAction())),
-  });
-
-  const DismissReaderSelection = Command.define("DismissReaderSelection", {
-    args: { kind: SourceKind },
-    messages: [CompletedReaderAction],
-    execute: ({ kind }) =>
-      backendFor(kind).dismissSelection.pipe(Effect.as(CompletedReaderAction())),
-  });
-
-  // Both relayout the open book in place, which keeps the reader's place; the
-  // Mount reports the re-counted pages as RelaidOutEpub once they are measured.
-  const SetEpubFontSize = Command.define("SetEpubFontSize", {
-    args: { points: Schema.Number },
-    messages: [CompletedReaderAction],
-    execute: ({ points }) =>
-      epubReaderMount
-        .setFontSize(points)
-        .pipe(Effect.as(CompletedReaderAction()), Effect.catch(logCommandFailure)),
-  });
-
-  const SetEpubSpread = Command.define("SetEpubSpread", {
-    args: { layout: PdfPageLayout },
-    messages: [CompletedReaderAction],
-    execute: ({ layout }) =>
-      epubReaderMount
-        .setSpread(epubSpread(layout))
-        .pipe(Effect.as(CompletedReaderAction()), Effect.catch(logCommandFailure)),
-  });
-
   const placed = (reader: ReaderWorkspace, place: EpubPlace): ReaderWorkspace => ({
     ...reader,
     epubPlace: place,
@@ -1294,322 +1335,222 @@ export const makeReaderSlice = ({
 
   /** The renderer navigates by anchor, and a stored place is one in all but
    *  name: a CFI for an epub, a page for a PDF. */
-  const goToPlace = (reader: ReaderWorkspace, place: SourceReadingPosition | null) => {
-    if (place === null) return [];
+  const goToPlace = (kind: SourceKind, place: SourceReadingPosition) => {
     const anchor: HighlightAnchor =
       place.kind === "epub"
         ? { kind: "epub-cfi", value: place.cfi }
         : { kind: "pdf-text", page: place.page, rects: [] };
-    return [GoToReaderAnchor({ anchor, kind: reader.kind })];
-  };
-
-  const liveBookmarks = (reader: ReaderWorkspace) =>
-    reader.bookmarks.filter((bookmark) => bookmark.deletedAt === null);
-
-  const bookmarkAtCurrentPlace = (reader: ReaderWorkspace) => {
-    return (
-      liveBookmarks(reader).find((bookmark) => {
-        const saved = bookmark.position;
-        const current = reader.position;
-        // The rendered page arrives before the position recorder on PDFs. Use
-        // what is visibly on screen so the edit control does not briefly (or,
-        // after a cancelled recorder, permanently) describe the previous page.
-        if (saved.kind === "pdf" && reader.kind === "pdf") return saved.page === reader.page;
-        if (saved.kind !== "epub" || current?.kind !== "epub") return false;
-        if (saved.cfi === current.cfi) return true;
-        const visible = reader.epubPlace;
-        return visible?.cfi !== null && visible?.endCfi !== undefined
-          ? cfiIsVisible(saved.cfi, visible.cfi, visible.endCfi)
-          : false;
-      }) ?? null
-    );
-  };
-
-  const saveBookmark = (
-    reader: ReaderWorkspace,
-    oldColor: BookmarkColorType | null,
-    newColor: BookmarkColorType | null,
-  ) => {
-    const scope = accountScopeOf(reader);
-    return scope === null || reader.position === null
-      ? []
-      : [SaveReaderBookmark({ ...scope, position: reader.position, oldColor, newColor })];
-  };
-
-  /** Recording is local and cheap, so every reported place is written; the
-   *  server only hears about it on the sync tick. */
-  const recordPosition = (reader: ReaderWorkspace) => {
-    const scope = accountScopeOf(reader);
-    return scope === null || reader.position === null
-      ? []
-      : [RecordReaderPosition({ ...scope, position: reader.position })];
+    return GoToReaderAnchor({ anchor, kind });
   };
 
   const updateReader = (reader: ReaderWorkspace, message: ReaderMessage): ReaderUpdate => {
+    const { kind } = reader;
+    const unchanged: ReaderUpdate = [reader, []];
+    const set = (patch: Partial<ReaderWorkspace>, ...commands: ReaderUpdate[1]): ReaderUpdate => [
+      { ...reader, ...patch },
+      commands,
+    ];
+    const saveBookmark = (oldColor: BookmarkColor | null, newColor: BookmarkColor | null) => {
+      const scope = accountScopeOf(reader);
+      return scope === null || reader.position === null
+        ? []
+        : [SaveReaderBookmark({ ...scope, position: reader.position, oldColor, newColor })];
+    };
+    /** Recording is local and cheap, so every reported place is written; the
+     *  server only hears about it on the sync tick. */
+    const moveTo = (moved: ReaderWorkspace): ReaderUpdate => {
+      const scope = accountScopeOf(moved);
+      return scope === null || moved.position === null
+        ? [moved, []]
+        : [moved, [RecordReaderPosition({ ...scope, position: moved.position })]];
+    };
     // News of another book means nothing to this one. For a highlight jump, the
     // host opens that book and replays the jump once it is ready.
     if (
       message._tag !== "SelectedReaderSource" &&
       "sourceId" in message &&
       message.sourceId !== reader.sourceId
-    ) {
-      return [reader, []];
-    }
+    )
+      return unchanged;
     switch (message._tag) {
       case "SelectedReaderSource":
         return [openReader(message), [LoadReaderSnapshot({ sourceId: message.sourceId })]];
       case "ChangedReaderSearch":
-        return [
-          {
-            ...reader,
-            searchQuery: message.query,
-            searchMatches: [],
-            searchStatus: "idle",
-            activeSearchMatch: 0,
-            searchMarked: false,
-          },
-          [ClearSearchHighlight({ kind: reader.kind })],
-        ];
+        return set(
+          { ...NO_MATCHES, searchQuery: message.query, searchStatus: "idle", searchMarked: false },
+          ClearSearchHighlight({ kind }),
+        );
       case "OpenedReaderSearch":
-        return [{ ...reader, searchOpen: true }, []];
+        return set({ searchOpen: true });
       case "ClosedReaderSearch":
         // The match it jumped to stays marked: closing the bar is not leaving
         // the place search found.
-        return [
-          {
-            ...reader,
-            searchOpen: false,
-            searchMatches: [],
-            searchStatus: "idle",
-            activeSearchMatch: 0,
-          },
-          [],
-        ];
+        return set({ ...NO_MATCHES, searchOpen: false, searchStatus: "idle" });
       case "DismissedSearchMark":
         return reader.searchMarked
-          ? [{ ...reader, searchMarked: false }, [ClearSearchHighlight({ kind: reader.kind })]]
-          : [reader, []];
+          ? set({ searchMarked: false }, ClearSearchHighlight({ kind }))
+          : unchanged;
       case "RequestedReaderSearch":
         return reader.searchQuery.trim() === "" || reader.searchStatus === "searching"
-          ? [reader, []]
-          : [
-              { ...reader, searchMatches: [], searchStatus: "searching", activeSearchMatch: 0 },
-              [SearchReader({ query: reader.searchQuery, kind: reader.kind })],
-            ];
+          ? unchanged
+          : set(
+              { ...NO_MATCHES, searchStatus: "searching" },
+              SearchReader({ query: reader.searchQuery, kind }),
+            );
       case "SearchedReader":
+      case "FailedReaderSearch": {
         // A closed or replaced search is not waiting for these any more.
         if (reader.searchStatus !== "searching" || reader.searchQuery !== message.query)
-          return [reader, []];
-        return message.matches[0] === undefined
-          ? [{ ...reader, searchMatches: [], searchStatus: "complete", activeSearchMatch: 0 }, []]
-          : [
-              {
-                ...reader,
-                searchMatches: message.matches,
-                searchStatus: "complete",
-                activeSearchMatch: 0,
-                searchMarked: true,
-              },
-              [GoToSearchMatch({ match: message.matches[0], kind: reader.kind })],
-            ];
-      case "FailedReaderSearch":
-        return reader.searchStatus === "searching" && reader.searchQuery === message.query
-          ? [{ ...reader, searchMatches: [], searchStatus: "failed", activeSearchMatch: 0 }, []]
-          : [reader, []];
+          return unchanged;
+        if (message._tag === "FailedReaderSearch")
+          return set({ ...NO_MATCHES, searchStatus: "failed" });
+        const [match] = message.matches;
+        const found = {
+          ...NO_MATCHES,
+          searchMatches: message.matches,
+          searchStatus: "complete",
+        } as const;
+        return match === undefined
+          ? set(found)
+          : set({ ...found, searchMarked: true }, GoToSearchMatch({ match, kind }));
+      }
       case "SelectedSearchMatch": {
-        if (reader.searchMatches.length === 0) return [reader, []];
-        const activeSearchMatch =
-          ((message.index % reader.searchMatches.length) + reader.searchMatches.length) %
-          reader.searchMatches.length;
+        const count = reader.searchMatches.length;
+        const activeSearchMatch = ((message.index % count) + count) % count;
         const match = reader.searchMatches[activeSearchMatch];
         return match === undefined
-          ? [reader, []]
-          : [
-              { ...reader, activeSearchMatch, searchMarked: true },
-              [GoToSearchMatch({ match, kind: reader.kind })],
-            ];
+          ? unchanged
+          : set({ activeSearchMatch, searchMarked: true }, GoToSearchMatch({ match, kind }));
       }
-      case "ChangedReaderLayout":
-        return message.layout === reader.layout
-          ? [reader, []]
-          : backendFor(reader.kind).changeLayout(reader, message.layout);
+      case "ChangedReaderLayout": {
+        const { layout } = message;
+        if (layout === reader.layout) return unchanged;
+        const spreadPaneExpanded = reader.spreadPaneExpanded || layout === "auto";
+        // A PDF rebuilds through its Mount key instead.
+        return set(
+          { layout, spreadPaneExpanded },
+          ...(kind === "epub" ? [SetEpubSpread({ layout })] : []),
+        );
+      }
       case "SteppedReaderZoom": {
-        const zoom = backendFor(reader.kind).zoom(reader);
+        const grows = message.direction === "in";
+        if (kind === "epub") {
+          const points = clamp(reader.fontSizePoints + (grows ? 2 : -2), 8, 48);
+          return set({ fontSizePoints: points }, SetEpubFontSize({ points }));
+        }
         // Proportional PDF steps stay fine at every scale and can keep
         // shrinking without crossing zero or hitting an arbitrary minimum.
-        const next =
-          reader.kind === "epub"
-            ? Math.min(48, Math.max(8, zoom.value + (message.direction === "in" ? 2 : -2)))
-            : message.direction === "in"
-              ? zoom.value * 1.05
-              : zoom.value / 1.05;
-        return backendFor(reader.kind).stepZoom(reader, next);
+        const percent = grows ? reader.zoomPercent * 1.05 : reader.zoomPercent / 1.05;
+        return set({ zoomPercent: percent }, ApplyPdfZoom({ percent }));
       }
       case "TurnedReaderPage": {
+        const { zoomPercent } = reader;
+        const turn = TurnReaderPage({ direction: message.direction, kind, zoomPercent });
         // Turning on from the page search found is moving on from its match.
-        const turn = TurnReaderPage({
-          direction: message.direction,
-          kind: reader.kind,
-          zoomPercent: reader.zoomPercent,
-        });
         return reader.searchMarked
-          ? [
-              { ...reader, searchMarked: false },
-              [ClearSearchHighlight({ kind: reader.kind }), turn],
-            ]
+          ? set({ searchMarked: false }, ClearSearchHighlight({ kind }), turn)
           : [reader, [turn]];
       }
-      case "ShowedReaderHighlights":
-        return [
-          { ...reader, highlights: message.highlights },
-          [PaintReaderHighlights({ highlights: message.highlights, kind: reader.kind })],
-        ];
+      case "ShowedReaderHighlights": {
+        const { highlights } = message;
+        return set({ highlights }, PaintReaderHighlights({ highlights, kind }));
+      }
       case "SteppedReaderChrome":
-        return [{ ...reader, chromeLevel: stepChrome(reader.chromeLevel, message.direction) }, []];
+        return set({ chromeLevel: stepChrome(reader.chromeLevel, message.direction) });
       case "ToggledReaderChrome":
-        return [{ ...reader, chromeLevel: reader.chromeLevel === 0 ? 2 : 0 }, []];
+        return set({ chromeLevel: reader.chromeLevel === 0 ? 2 : 0 });
       case "SwitchedReaderPane":
-        return [{ ...reader, pane: message.pane }, []];
+        return set({ pane: message.pane });
       case "IdentifiedReaderSession": {
-        const { userId, groupId } = message;
+        const { userId, groupId, positionPolicy: policy } = message;
         const scope = { userId, groupId, sourceId: reader.sourceId };
-        return [
-          { ...reader, ...scope, positionStatus: "loading", bookmarksStatus: "loading" },
-          [
-            RestoreReaderPosition({ ...scope, kind: reader.kind, policy: message.positionPolicy }),
-            RestoreReaderBookmarks(scope),
-          ],
-        ];
+        return set(
+          { ...scope, positionStatus: "loading", bookmarksStatus: "loading" },
+          RestoreReaderPosition({ ...scope, kind, policy }),
+          RestoreReaderBookmarks(scope),
+        );
       }
       case "ClearedReaderIdentity":
-        return [
-          {
-            ...reader,
-            userId: null,
-            groupId: null,
-            // A renderer waiting on private progress can open without it.
-            positionStatus: reader.positionStatus === "loading" ? "ready" : reader.positionStatus,
-            bookmarks: [],
-            bookmarksStatus: "idle",
-            bookmarkMenuOpen: false,
-            bookmarkJumpMenuOpen: false,
-          },
-          [],
-        ];
+        return set({
+          userId: null,
+          groupId: null,
+          // A renderer waiting on private progress can open without it.
+          positionStatus: reader.positionStatus === "loading" ? "ready" : reader.positionStatus,
+          bookmarks: [],
+          bookmarksStatus: "idle",
+          bookmarkMenuOpen: false,
+          bookmarkJumpMenuOpen: false,
+        });
       case "RestoredReaderPosition": {
-        if (!matchesReaderAccount(reader, message)) return [reader, []];
-        if (message.position === null) return [{ ...reader, positionStatus: "ready" }, []];
-        const restored = {
-          ...reader,
-          position: message.position,
-          positionStatus: "ready" as const,
-        };
+        if (!matchesReaderAccount(reader, message)) return unchanged;
+        const { position } = message;
+        if (position === null) return set({ positionStatus: "ready" });
         // Before the first paint, the withheld Mount will receive this place as
         // its initial position. Once open, navigation stays in the live session
         // instead of downloading and rebuilding the book.
-        return reader.loading ? [restored, []] : [restored, goToPlace(reader, message.position)];
+        return set(
+          { position, positionStatus: "ready" },
+          ...(reader.loading ? [] : [goToPlace(kind, position)]),
+        );
       }
       case "RequestedPositionSync": {
         const scope = accountScopeOf(reader);
-        return [
-          reader,
-          scope === null ? [] : [SyncReaderPosition(scope), SyncReaderBookmarks(scope)],
-        ];
+        return scope === null
+          ? unchanged
+          : [reader, [SyncReaderPosition(scope), SyncReaderBookmarks(scope)]];
       }
       case "RestoredReaderBookmarks":
         return matchesReaderAccount(reader, message)
-          ? [{ ...reader, bookmarks: message.bookmarks, bookmarksStatus: "ready" }, []]
-          : [reader, []];
+          ? set({ bookmarks: message.bookmarks, bookmarksStatus: "ready" })
+          : unchanged;
       case "PressedBookmarkButton": {
-        if (reader.bookmarksStatus !== "ready") return [reader, []];
-        const current = bookmarkAtCurrentPlace(reader);
-        if (current !== null) {
-          return [
-            {
-              ...reader,
-              bookMenuOpen: false,
-              bookmarkMenuOpen: !reader.bookmarkMenuOpen,
-              bookmarkJumpMenuOpen: false,
-            },
-            [],
-          ];
-        }
+        if (reader.bookmarksStatus !== "ready") return unchanged;
+        if (bookmarkAtCurrentPlace(reader) !== null)
+          return set({ ...CLOSED_MENUS, bookmarkMenuOpen: !reader.bookmarkMenuOpen });
         const used = new Set(liveBookmarks(reader).map((bookmark) => bookmark.color));
         const color = BOOKMARK_COLORS.find((candidate) => !used.has(candidate));
-        return color === undefined ? [reader, []] : [reader, saveBookmark(reader, null, color)];
+        return color === undefined ? unchanged : [reader, saveBookmark(null, color)];
       }
-      case "ChangedBookmarkColor": {
-        const current = bookmarkAtCurrentPlace(reader);
-        return current === null
-          ? [reader, []]
-          : [
-              { ...reader, bookmarkMenuOpen: false },
-              saveBookmark(reader, current.color, message.color),
-            ];
-      }
+      case "ChangedBookmarkColor":
       case "RemovedBookmark": {
         const current = bookmarkAtCurrentPlace(reader);
+        const newColor = message._tag === "RemovedBookmark" ? null : message.color;
         return current === null
-          ? [reader, []]
-          : [{ ...reader, bookmarkMenuOpen: false }, saveBookmark(reader, current.color, null)];
+          ? unchanged
+          : set({ bookmarkMenuOpen: false }, ...saveBookmark(current.color, newColor));
       }
       case "ToggledBookmarkJumpMenu":
-        return [
-          {
-            ...reader,
-            bookMenuOpen: false,
-            bookmarkJumpMenuOpen: !reader.bookmarkJumpMenuOpen,
-            bookmarkMenuOpen: false,
-          },
-          [],
-        ];
+        return set({ ...CLOSED_MENUS, bookmarkJumpMenuOpen: !reader.bookmarkJumpMenuOpen });
       case "JumpedToBookmarkColor": {
         const bookmark = liveBookmarks(reader).find((one) => one.color === message.color);
         return bookmark === undefined
-          ? [reader, []]
-          : [{ ...reader, bookmarkJumpMenuOpen: false }, goToPlace(reader, bookmark.position)];
+          ? unchanged
+          : set({ bookmarkJumpMenuOpen: false }, goToPlace(kind, bookmark.position));
       }
       case "ShowedReaderSnapshot":
-        return [{ ...reader, snapshot: message.snapshot }, []];
+        return set({ snapshot: message.snapshot });
       case "CommittedReaderSelection":
         // The selection becomes a note or a highlight in the notes slice; the
         // reader's part is to let go of it and show the pane it landed in.
         return reader.selection === null
-          ? [reader, []]
-          : [
-              { ...reader, selection: null, pane: "notes" },
-              [DismissReaderSelection({ kind: reader.kind })],
-            ];
+          ? unchanged
+          : set({ selection: null, pane: "notes" }, DismissReaderSelection({ kind }));
       case "DismissedReaderSelection":
-        return [{ ...reader, selection: null }, [DismissReaderSelection({ kind: reader.kind })]];
+        return set({ selection: null }, DismissReaderSelection({ kind }));
       case "JumpedToHighlight":
-        return [
-          { ...reader, pane: "reader" },
-          [GoToReaderAnchor({ anchor: message.anchor, kind: reader.kind })],
-        ];
+        return set({ pane: "reader" }, GoToReaderAnchor({ anchor: message.anchor, kind }));
       case "ToggledBookMenu":
-        return [
-          {
-            ...reader,
-            bookMenuOpen: !reader.bookMenuOpen,
-            bookmarkMenuOpen: false,
-            bookmarkJumpMenuOpen: false,
-          },
-          [],
-        ];
+        return set({ ...CLOSED_MENUS, bookMenuOpen: !reader.bookMenuOpen });
       case "ClosedReaderMenus":
-        return [
-          { ...reader, bookMenuOpen: false, bookmarkMenuOpen: false, bookmarkJumpMenuOpen: false },
-          [],
-        ];
+        return set(CLOSED_MENUS);
       case "StartedBookRename":
-        return [{ ...reader, renamingBook: true, bookTitleDraft: message.title }, []];
+        return set({ renamingBook: true, bookTitleDraft: message.title });
       case "ChangedBookTitleDraft":
-        return [{ ...reader, bookTitleDraft: message.title }, []];
+        return set({ bookTitleDraft: message.title });
       case "CancelledBookRename":
-        return [{ ...reader, renamingBook: false, bookTitleDraft: "" }, []];
+        return set({ renamingBook: false, bookTitleDraft: "" });
       case "RequestedFitToText":
-        return backendFor(reader.kind).fitToText(reader);
+        return kind === "pdf" ? [reader, [FitPdfToText({})]] : unchanged;
       case "RelaidOutEpub":
         // The reader did not move, so the count changes and nothing is recorded.
         return [placed(reader, message.place), []];
@@ -1617,44 +1558,33 @@ export const makeReaderSlice = ({
         const opened = { ...reader, loading: false, title: message.title };
         return [
           message.place === null ? opened : placed(opened, message.place),
-          [PaintReaderHighlights({ highlights: reader.highlights, kind: reader.kind })],
+          [PaintReaderHighlights({ highlights: reader.highlights, kind })],
         ];
       }
-      case "MovedEpub": {
-        const moved = placed(reader, message.place);
-        return [moved, recordPosition(moved)];
-      }
+      case "MovedEpub":
+        return moveTo(placed(reader, message.place));
       case "SelectedEpubText":
-        return [
-          {
-            ...reader,
-            selection: {
-              anchor: { kind: "epub-cfi", value: message.cfi },
-              quote: message.quote,
-              point: message.point,
-            },
+        return set({
+          selection: {
+            anchor: { kind: "epub-cfi", value: message.cfi },
+            quote: message.quote,
+            point: message.point,
           },
-          [],
-        ];
+        });
       case "ClearedEpubSelection":
-        return [{ ...reader, selection: null }, []];
+        return set({ selection: null });
       case "FailedEpubLoad":
       case "PdfDocumentLoadFailed":
-        return [{ ...reader, loading: false, error: message.message }, []];
+        return set({ loading: false, error: message.message });
       case "PdfDocumentReady":
-        return [
-          {
-            ...reader,
-            title: message.title,
-            totalPages: message.totalPages,
-            zoomPercent: message.zoom,
-          },
-          [],
-        ];
+        return set({
+          title: message.title,
+          totalPages: message.totalPages,
+          zoomPercent: message.zoom,
+        });
       case "PdfSpreadRendered":
-        return [
+        return set(
           {
-            ...reader,
             loading: false,
             page: message.pages[0] ?? 1,
             totalPages: message.total,
@@ -1664,374 +1594,84 @@ export const makeReaderSlice = ({
             atEnd: message.atEnd,
           },
           // The spread rebuilt its panes, so whatever they held is gone.
-          [PaintReaderHighlights({ highlights: reader.highlights, kind: reader.kind })],
-        ];
-      case "PdfPositionChanged": {
-        const moved = { ...reader, position: message.position };
-        return [moved, recordPosition(moved)];
+          PaintReaderHighlights({ highlights: reader.highlights, kind }),
+        );
+      case "PdfPositionChanged":
+        return moveTo({ ...reader, position: message.position });
+      case "PdfSelectionChanged": {
+        const { anchor, quote, point } = message;
+        return set({
+          selection:
+            anchor === null || quote === null || point === null ? null : { anchor, quote, point },
+        });
       }
-      case "PdfSelectionChanged":
-        return [
-          {
-            ...reader,
-            selection:
-              message.anchor === null || message.quote === null || message.point === null
-                ? null
-                : { anchor: message.anchor, quote: message.quote, point: message.point },
-          },
-          [],
-        ];
       case "ClickedEpubHighlight":
       case "CompletedReaderAction":
-        return [reader, []];
+        return unchanged;
     }
   };
 
   const readerView = <Message>(
     reader: ReaderWorkspace,
     context: ReaderViewContext<Message>,
-    h: HtmlBuilder<Message | ReaderMessage>,
+    h: ReaderBuilder<Message>,
   ): Html => {
-    const searchCount = reader.searchMatches.length;
-    const currentBookmark = bookmarkAtCurrentPlace(reader);
-    const currentBookmarks = liveBookmarks(reader);
-    const usedBookmarkColors = new Set(currentBookmarks.map((bookmark) => bookmark.color));
-    const canAddBookmark =
-      reader.position !== null && currentBookmark === null && currentBookmarks.length < 5;
-    const mount = backendFor(reader.kind).mount(reader, context);
-    const searchRow = h.div(
-      [h.Key("search"), h.Class("reader-search")],
-      [
-        h.input([
-          h.Class("reader-search-input"),
-          h.OnMount(FocusReaderSearch()),
-          h.Type("text"),
-          h.AriaLabel("Find in book"),
-          h.Placeholder("Find in book"),
-          h.Autofocus(true),
-          h.Value(reader.searchQuery),
-          h.OnInput((query) => ChangedReaderSearch({ query })),
-          h.OnKeyDownPreventDefault((key, modifiers) =>
-            key === "Enter"
-              ? Option.some(
-                  searchCount === 0
-                    ? RequestedReaderSearch()
-                    : SelectedSearchMatch({
-                        index: reader.activeSearchMatch + (modifiers.shiftKey ? -1 : 1),
-                      }),
-                )
-              : key === "Escape"
-                ? Option.some(ClosedReaderSearch())
-                : key === "ArrowDown" && searchCount > 0
-                  ? Option.some(SelectedSearchMatch({ index: reader.activeSearchMatch + 1 }))
-                  : key === "ArrowUp" && searchCount > 0
-                    ? Option.some(SelectedSearchMatch({ index: reader.activeSearchMatch - 1 }))
-                    : Option.none(),
-          ),
-        ]),
-        h.span(
-          [h.Class("reader-search-count"), h.Role("status")],
-          [
-            reader.searchStatus === "searching"
-              ? "searching…"
-              : reader.searchStatus === "failed"
-                ? "failed"
-                : searchCount === 0
-                  ? reader.searchStatus === "complete"
-                    ? "0 / 0"
-                    : ""
-                  : `${reader.activeSearchMatch + 1} / ${searchCount}`,
-          ],
-        ),
-        h.button(
-          [
-            h.Type("button"),
-            h.OnClick(SelectedSearchMatch({ index: reader.activeSearchMatch - 1 })),
-            h.Disabled(searchCount === 0),
-            h.AriaLabel("Previous match"),
-            h.Title("Previous match"),
-          ],
-          ["\u2191"],
-        ),
-        h.button(
-          [
-            h.Type("button"),
-            h.OnClick(SelectedSearchMatch({ index: reader.activeSearchMatch + 1 })),
-            h.Disabled(searchCount === 0),
-            h.AriaLabel("Next match"),
-            h.Title("Next match"),
-          ],
-          ["\u2193"],
-        ),
-        h.button(
-          [
-            h.Type("button"),
-            h.OnClick(ClosedReaderSearch()),
-            h.AriaLabel("Close search"),
-            h.Title("Close search"),
-          ],
-          ["\u2715"],
-        ),
-      ],
-    );
-    // A common word can match tens of thousands of times, and redrawing every
-    // row on each keystroke froze the reader for seconds. The list shows the page
-    // of results holding the active match; stepping walks all of them.
-    const resultsPageStart =
-      Math.floor(reader.activeSearchMatch / SEARCH_RESULTS_PAGE) * SEARCH_RESULTS_PAGE;
-    const searchResults = h.div(
-      [
-        h.Key("search-results"),
-        h.Class("reader-search-results"),
-        h.Role("listbox"),
-        h.AriaLabel("Search results"),
-      ],
-      reader.searchMatches
-        .slice(resultsPageStart, resultsPageStart + SEARCH_RESULTS_PAGE)
-        .map((match, offset) => ({ match, index: resultsPageStart + offset }))
-        .map(({ match, index }) =>
-          h.button(
+    const { sourceId, groupRef, position, layout, smartArrows, snapshot } = reader;
+    // The Mount owns whatever the key identifies: a PDF layout change rebuilds
+    // the document, an EPUB relayouts in place, and a restored place seeds the
+    // first acquisition after the loading status.
+    const [mountKey, mount] =
+      reader.kind === "epub"
+        ? [
+            `epub:${sourceId}`,
+            epub.Mount({
+              sourceId,
+              groupRef,
+              initialCfi: position?.kind === "epub" ? position.cfi : null,
+              spread: epubSpread(layout),
+              fontSizePoints: reader.fontSizePoints,
+              colors: context.colors,
+            }),
+          ]
+        : [
+            `pdf:${sourceId}:${layout}:${smartArrows}`,
+            pdf.Mount({
+              sourceId,
+              groupRef,
+              initialPage: position?.kind === "pdf" ? position.page : reader.page || 1,
+              zoom: reader.zoomPercent,
+              layout,
+              colors: { background: context.colors.background, text: context.colors.text },
+              smartArrows,
+            }),
+          ];
+    // A snapshot of the last render stands in until the book paints, so
+    // reopening a book is not an empty frame.
+    const loadingSurface =
+      snapshot === null
+        ? loadingView(h, "loading--reader")
+        : h.div(
+            [h.Class("reader-snapshot"), h.AriaHidden(true)],
             [
-              h.Key(String(index)),
-              h.Type("button"),
-              h.Role("option"),
-              h.AriaSelected(index === reader.activeSearchMatch),
-              h.Class(
-                index === reader.activeSearchMatch
-                  ? "reader-search-result is-active"
-                  : "reader-search-result",
-              ),
-              ...(index === reader.activeSearchMatch
-                ? [h.OnMount(RevealActiveSearchResult())]
-                : []),
-              h.OnClick(SelectedSearchMatch({ index })),
+              h.img([
+                h.Src(snapshot.dataUrl),
+                h.Width(String(snapshot.width)),
+                h.Height(String(snapshot.height)),
+                h.Alt(""),
+              ]),
             ],
-            [
-              h.span(
-                [h.Class("reader-search-result-number"), h.AriaHidden(true)],
-                [String(index + 1)],
-              ),
-              searchExcerpt(match.excerpt, reader.searchQuery, h),
-            ],
-          ),
-        ),
-    );
-
-    const bookmarkMark = (color: BookmarkColorType | null) =>
-      h.svg(
-        [h.ViewBox("0 0 24 24"), h.AriaHidden(true)],
-        [
-          h.path([
-            h.D("M6 3h12v18l-6-4-6 4z"),
-            h.Fill(color === null ? "none" : `var(--bookmark-${color})`),
-            h.Stroke(color === null ? "currentColor" : `var(--bookmark-${color})`),
-            h.StrokeWidth("2"),
-            h.StrokeLinejoin("round"),
-          ]),
-        ],
-      );
-    const bookmarkList = h.svg(
-      [h.ViewBox("0 0 24 24"), h.AriaHidden(true)],
-      [
-        h.path([
-          h.D("M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"),
-          h.Fill("none"),
-          h.Stroke("currentColor"),
-          h.StrokeWidth("2"),
-          h.StrokeLinecap("round"),
-        ]),
-      ],
-    );
-    const colorDot = (color: BookmarkColorType) =>
-      h.span(
-        [
-          h.Class("bookmark-color"),
-          h.Style({ background: `var(--bookmark-${color})` }),
-          h.AriaHidden(true),
-        ],
+          );
+    const pageTurn = (id: string, modifier: string, text: string) =>
+      buttonView(
+        h,
+        {
+          ...named(text),
+          className: `reader-page-turn reader-page-turn--${modifier}`,
+          onClick: context.onCommand(id),
+        },
         [],
       );
-    const bookmarkControls = h.div(
-      [h.Class("reader-bookmarks")],
-      [
-        h.button(
-          [
-            h.Type("button"),
-            h.Class("reader-bookmark-button"),
-            h.Disabled(
-              reader.bookmarksStatus !== "ready" ||
-                reader.position === null ||
-                (!canAddBookmark && currentBookmark === null),
-            ),
-            h.AriaLabel(
-              reader.bookmarksStatus === "ready"
-                ? currentBookmark === null
-                  ? "Bookmark this location"
-                  : "Edit this bookmark"
-                : "Loading bookmarks",
-            ),
-            h.AriaExpanded(reader.bookmarkMenuOpen),
-            h.Title(
-              reader.bookmarksStatus === "ready"
-                ? currentBookmark === null
-                  ? canAddBookmark
-                    ? "Bookmark this location"
-                    : "All five bookmark colors are in use"
-                  : `Edit ${currentBookmark.color} bookmark`
-                : "Loading bookmarks",
-            ),
-            h.OnClick(context.onCommand("reader.bookmark")),
-          ],
-          [bookmarkMark(currentBookmark?.color ?? null)],
-        ),
-        ...(reader.bookmarksStatus === "ready"
-          ? []
-          : [
-              h.span(
-                [
-                  h.Class("reader-bookmarks-status"),
-                  h.Role("status"),
-                  h.AriaLabel("Loading bookmarks"),
-                ],
-                ["…"],
-              ),
-            ]),
-        ...(reader.bookmarkMenuOpen && currentBookmark !== null
-          ? [
-              h.div(
-                [h.Class("bookmark-menu"), h.Role("menu"), h.AriaLabel("Edit bookmark")],
-                [
-                  ...BOOKMARK_COLORS.map((color) =>
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.Role("menuitemradio"),
-                        h.AriaChecked(currentBookmark.color === color),
-                        h.Disabled(
-                          usedBookmarkColors.has(color) && currentBookmark.color !== color,
-                        ),
-                        h.OnClick(ChangedBookmarkColor({ color })),
-                      ],
-                      [colorDot(color), color[0].toUpperCase() + color.slice(1)],
-                    ),
-                  ),
-                  h.button(
-                    [h.Type("button"), h.Role("menuitem"), h.OnClick(RemovedBookmark())],
-                    ["Remove bookmark"],
-                  ),
-                ],
-              ),
-            ]
-          : []),
-        ...(currentBookmarks.length === 0
-          ? []
-          : [
-              h.button(
-                [
-                  h.Type("button"),
-                  h.Class("reader-bookmark-button"),
-                  h.AriaLabel("Jump to bookmark"),
-                  h.AriaExpanded(reader.bookmarkJumpMenuOpen),
-                  h.Title("Jump to bookmark"),
-                  h.OnClick(ToggledBookmarkJumpMenu()),
-                ],
-                [bookmarkList, h.span([h.Class("bookmark-jump-arrow")], ["▾"])],
-              ),
-            ]),
-        ...(reader.bookmarkJumpMenuOpen && currentBookmarks.length > 0
-          ? [
-              h.div(
-                [h.Class("bookmark-menu bookmark-jump-menu"), h.Role("menu")],
-                currentBookmarks.map((bookmark) =>
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Role("menuitem"),
-                      h.OnClick(JumpedToBookmarkColor({ color: bookmark.color })),
-                    ],
-                    [
-                      colorDot(bookmark.color),
-                      `${bookmark.color[0].toUpperCase() + bookmark.color.slice(1)} · ${
-                        bookmark.position.kind === "pdf"
-                          ? `page ${bookmark.position.page}`
-                          : `${Math.round(bookmark.position.percentage * 100)}%`
-                      }`,
-                    ],
-                  ),
-                ),
-              ),
-            ]
-          : []),
-      ],
-    );
-
-    const toolbar = h.div(
-      [h.Key("toolbar"), h.Class("reader-bar")],
-      [
-        bookMenu(reader, context, h),
-        ...pageCount(reader, h),
-        h.span([h.Class("spacer")], []),
-        ...readerZoom(reader, h, backendFor(reader.kind).zoom(reader), context.onCommand),
-        bookmarkControls,
-        ...(context.readerOnlyControl === null
-          ? []
-          : [
-              h.button(
-                [
-                  h.Type("button"),
-                  h.AriaLabel(
-                    context.readerOnlyControl.expanded ? "Show split view" : "Show reader only",
-                  ),
-                  h.Title(
-                    context.readerOnlyControl.expanded ? "Show split view" : "Show reader only",
-                  ),
-                  h.OnClick(context.readerOnlyControl.onToggle),
-                ],
-                [context.readerOnlyControl.expanded ? "←" : "→"],
-              ),
-            ]),
-      ],
-    );
-
-    const loadingSurface = reader.loading
-      ? reader.snapshot === null
-        ? [loadingView(h, "loading--reader")]
-        : [
-            h.div(
-              [h.Class("reader-snapshot"), h.AriaHidden(true)],
-              [
-                h.img([
-                  h.Src(reader.snapshot.dataUrl),
-                  h.Width(String(reader.snapshot.width)),
-                  h.Height(String(reader.snapshot.height)),
-                  h.Alt(""),
-                ]),
-              ],
-            ),
-          ]
-      : [];
-    const surface = h.div(
-      [
-        // The Mount owns whatever the key identifies: a PDF layout or zoom
-        // change rebuilds the document, an EPUB relayouts in place, and a
-        // restored place seeds the first acquisition after the loading status.
-        h.Key(`${backendFor(reader.kind).mountKey(reader)}:${reader.positionStatus}`),
-        ...(reader.positionStatus === "loading" ? [] : [h.OnMount(mount)]),
-        h.Class("reader-surface"),
-      ],
-      // A snapshot of the last render stands in until the book paints, so
-      // reopening a book is not an empty frame.
-      loadingSurface,
-    );
-
-    const pageTurn = (direction: "previous" | "next") =>
-      h.button([
-        h.Type("button"),
-        h.Class(`reader-page-turn reader-page-turn--${direction === "next" ? "next" : "prev"}`),
-        h.OnClick(context.onCommand(direction === "next" ? "reader.next" : "reader.previous")),
-        h.AriaLabel(direction === "next" ? "Next page" : "Previous page"),
-        h.Title(direction === "next" ? "Next page" : "Previous page"),
-      ]);
+    const { readerOnlyControl } = context;
 
     return h.section(
       [
@@ -2041,57 +1681,54 @@ export const makeReaderSlice = ({
       [
         // Chrome hides in two steps, and both are CSS collapses rather than
         // removals, so the bars animate out.
-        toolbar,
-        ...(reader.searchOpen ? [searchRow, ...(searchCount === 0 ? [] : [searchResults])] : []),
-        ...(reader.error === null ? [] : [h.p([h.Key("error"), h.Role("alert")], [reader.error])]),
+        h.div(
+          [h.Key("toolbar"), h.Class("reader-bar")],
+          [
+            bookMenu(reader, context, h),
+            pageCount(reader, h),
+            h.span([h.Class("spacer")], []),
+            ...readerZoom(reader, context, h),
+            bookmarkControls(reader, context, h),
+            readerOnlyControl === null
+              ? null
+              : buttonView(
+                  h,
+                  {
+                    ...named(readerOnlyControl.expanded ? "Show split view" : "Show reader only"),
+                    onClick: readerOnlyControl.onToggle,
+                  },
+                  [readerOnlyControl.expanded ? "←" : "→"],
+                ),
+          ],
+        ),
+        reader.searchOpen ? searchRow(reader, h) : null,
+        reader.searchOpen && reader.searchMatches.length > 0 ? searchResults(reader, h) : null,
+        reader.error === null ? null : h.p([h.Key("error"), h.Role("alert")], [reader.error]),
         h.div(
           // Rows above the stage come and go. Matched by position, the stage
           // would be rebuilt each time, and the book reopened under it.
           [h.Key("stage"), h.Class("reader-stage")],
           [
-            surface,
-            ...(reader.loading || reader.atStart ? [] : [pageTurn("previous")]),
-            ...(reader.loading || reader.atEnd ? [] : [pageTurn("next")]),
+            h.div(
+              [
+                h.Key(`${mountKey}:${reader.positionStatus}`),
+                ...(reader.positionStatus === "loading" ? [] : [h.OnMount(mount)]),
+                h.Class("reader-surface"),
+              ],
+              [reader.loading ? loadingSurface : null],
+            ),
+            reader.loading || reader.atStart
+              ? null
+              : pageTurn("reader.previous", "prev", "Previous page"),
+            reader.loading || reader.atEnd ? null : pageTurn("reader.next", "next", "Next page"),
           ],
         ),
         // The selection popup is placed at the point the renderer reported, in
         // viewport coordinates.
-        ...(reader.selection === null
-          ? []
-          : [
-              h.div(
-                [
-                  h.Class("selection-actions"),
-                  h.Style({
-                    left: `${reader.selection.point.x}px`,
-                    top: `${reader.selection.point.y}px`,
-                  }),
-                ],
-                [
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("add-note label"),
-                      h.OnClick(context.onCommand("reader.highlight")),
-                      h.Title("Highlight this selection"),
-                    ],
-                    ["Highlight"],
-                  ),
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Class("add-note label"),
-                      h.OnClick(context.onCommand("reader.note")),
-                      h.Title("Add a note on this selection"),
-                    ],
-                    ["Add Note"],
-                  ),
-                ],
-              ),
-            ]),
+        reader.selection === null ? null : selectionActions(reader.selection, context, h),
       ],
     );
   };
 
-  return { update: updateReader, view: readerView, epub: epubReaderMount, pdf: pdfReaderMount };
+  return { update: updateReader, view: readerView, epub, pdf };
 };

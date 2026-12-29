@@ -39,7 +39,7 @@ import {
 import {
   getCachedPdfDocument,
   hasCachedPdfDocument,
-  PdfRasterCache,
+  makePdfRasterCache,
   putCachedPdfDocument,
 } from "../../logic/reader/renderCache.ts";
 import { putRenderSnapshot } from "../../logic/reader/renderSnapshot.ts";
@@ -85,12 +85,14 @@ export const PdfPositionChanged = m("PdfPositionChanged", {
   position: SourceReadingPosition,
 });
 
-export type PdfMountMessage =
-  | typeof PdfDocumentReady.Type
-  | typeof PdfSpreadRendered.Type
-  | typeof PdfDocumentLoadFailed.Type
-  | typeof PdfSelectionChanged.Type
-  | typeof PdfPositionChanged.Type;
+export const PdfMountMessage = Schema.Union([
+  PdfDocumentReady,
+  PdfSpreadRendered,
+  PdfDocumentLoadFailed,
+  PdfSelectionChanged,
+  PdfPositionChanged,
+]);
+export type PdfMountMessage = typeof PdfMountMessage.Type;
 
 /** A cancellable rasterization of one page. pdf.js render tasks must be
  *  cancelled rather than dropped: an abandoned task keeps rasterizing into a
@@ -242,15 +244,19 @@ interface Pane {
   cropTopPx: number;
 }
 
-interface Session {
-  readonly environment: PdfMountEnvironment;
+/** What the reader asked for when the document was mounted. */
+interface SessionOpening {
   readonly sourceId: string;
   readonly groupRef: string;
   readonly layout: PdfPageLayout;
-  zoom: number;
-  zoomAnchor: { page: number; x: number; y: number } | null;
   readonly smartArrows: SmartArrows;
+  zoom: number;
   colors: PdfColors;
+}
+
+interface Session extends SessionOpening {
+  readonly environment: PdfMountEnvironment;
+  zoomAnchor: { page: number; x: number; y: number } | null;
   readonly scroller: HTMLDivElement;
   readonly wrap: HTMLDivElement;
   readonly panes: Pane[];
@@ -262,7 +268,7 @@ interface Session {
   /** The render drawing into the visible panes, with the moment it lets go of
    *  their canvas. pdf.js refuses a second render on a canvas still in use. */
   visibleRender: { readonly task: PdfRenderTask; readonly settled: Promise<void> } | null;
-  readonly rasterCache: PdfRasterCache;
+  readonly rasterCache: ReturnType<typeof makePdfRasterCache>;
   /** In-flight speculative rasterizations, by raster key. */
   readonly prefetches: Map<string, { task: PdfRenderTask; completed: Promise<void> }>;
   readonly teardown: (() => void)[];
@@ -311,17 +317,38 @@ function createPane(): Pane {
   };
 }
 
-function textBounds(
-  geometry: PageGeometry | null,
-): { minX: number; maxX: number; minY: number; maxY: number } | null {
-  if (!geometry || geometry.runs.length === 0) return null;
+interface Bounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+function boundsOf(rects: readonly PdfRect[]): Bounds | null {
+  if (rects.length === 0) return null;
   return {
-    minX: Math.min(...geometry.runs.map((run) => run.x)),
-    maxX: Math.max(...geometry.runs.map((run) => run.x + run.width)),
-    minY: Math.min(...geometry.runs.map((run) => run.y)),
-    maxY: Math.max(...geometry.runs.map((run) => run.y + run.height)),
+    minX: Math.min(...rects.map((rect) => rect.x)),
+    maxX: Math.max(...rects.map((rect) => rect.x + rect.width)),
+    minY: Math.min(...rects.map((rect) => rect.y)),
+    maxY: Math.max(...rects.map((rect) => rect.y + rect.height)),
   };
 }
+
+const textBounds = (geometry: PageGeometry | null | undefined): Bounds | null =>
+  boundsOf(geometry?.runs ?? []);
+
+/** The vertical extent a spread's pages share, so cropping keeps them aligned. */
+function sharedExtent(pages: readonly (Bounds | null)[]): Pick<Bounds, "minY" | "maxY"> | null {
+  const measured = pages.filter((bounds) => bounds !== null);
+  if (measured.length === 0) return null;
+  return {
+    minY: Math.min(...measured.map(({ minY }) => minY)),
+    maxY: Math.max(...measured.map(({ maxY }) => maxY)),
+  };
+}
+
+const maxScrollOf = (scroller: HTMLElement): number =>
+  Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 
 /** Client rects of the selected *text* only, mapped into fractions of the
  *  full-page box. Walking text nodes ignores pdf.js's stretched
@@ -345,20 +372,6 @@ export function pdfSelectionRects(range: Range, textLayer: Node, box: DOMRect): 
     width: rect.width / box.width,
     height: rect.height / box.height,
   }));
-}
-
-function boundingClientRect(rects: readonly DOMRect[]): DOMRect {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const rect of rects) {
-    left = Math.min(left, rect.left);
-    top = Math.min(top, rect.top);
-    right = Math.max(right, rect.right);
-    bottom = Math.max(bottom, rect.bottom);
-  }
-  return new DOMRect(left, top, right - left, bottom - top);
 }
 
 /** Renderer-independent in-page search: the shared text scan, resolved against
@@ -494,22 +507,14 @@ async function computeFitZoomAt(
   // width. Height fits the union of both pages' vertical extents, which is what
   // the render actually crops to.
   let combinedWidth = 0;
-  let unionMinY = Infinity;
-  let unionMaxY = -Infinity;
   let maxBaseHeight = 0;
-  let anyText = false;
   for (const { base, bounds } of measured) {
     maxBaseHeight = Math.max(maxBaseHeight, base.height);
-    if (bounds === null) {
-      combinedWidth += base.width;
-      continue;
-    }
-    anyText = true;
-    combinedWidth += spread ? (bounds.maxX - bounds.minX) * base.width : base.width;
-    unionMinY = Math.min(unionMinY, bounds.minY);
-    unionMaxY = Math.max(unionMaxY, bounds.maxY);
+    const cropped = spread && bounds !== null ? bounds.maxX - bounds.minX : 1;
+    combinedWidth += cropped * base.width;
   }
-  if (!anyText) return null;
+  const vertical = sharedExtent(measured.map(({ bounds }) => bounds));
+  if (vertical === null) return null;
 
   const gutter = pages.length > 1 ? SPREAD_GUTTER_PX : 0;
   const pad = spread ? SPREAD_CROP_PAD_PX : 0;
@@ -521,7 +526,7 @@ async function computeFitZoomAt(
   const widthScale = Math.max(1, widthBudget) / combinedWidth;
   const heightScale =
     Math.max(1, session.scroller.clientHeight - 2 * TEXT_TOP_MARGIN_PX - 2 * pad) /
-    ((unionMaxY - unionMinY) * maxBaseHeight);
+    ((vertical.maxY - vertical.minY) * maxBaseHeight);
   // Floor rather than round: a zoom above the computed scale leaves a sliver of
   // scroll range, so a fit would immediately be followed by a scroll.
   const zoom = (Math.min(widthScale, heightScale) / fit) * 100;
@@ -543,15 +548,7 @@ async function adoptFitZoom(session: Session, doc: PDFDocumentProxy): Promise<bo
 function openSession(
   element: Element,
   environment: PdfMountEnvironment,
-  args: {
-    sourceId: string;
-    groupRef: string;
-    initialPage: number;
-    zoom: number;
-    layout: PdfPageLayout;
-    colors: PdfColors;
-    smartArrows: SmartArrows;
-  },
+  { initialPage, ...opening }: SessionOpening & { readonly initialPage: number },
   emit: (message: PdfMountMessage) => void,
 ): Session {
   const scroller = document.createElement("div");
@@ -564,28 +561,23 @@ function openSession(
   element.appendChild(scroller);
 
   const session: Session = {
+    ...opening,
     environment,
-    sourceId: args.sourceId,
-    groupRef: args.groupRef,
-    layout: args.layout,
-    zoom: args.zoom,
     zoomAnchor: null,
-    colors: args.colors,
-    smartArrows: args.smartArrows,
     scroller,
     wrap,
     panes: [],
     geometry: new Map(),
     highlights: new Map(),
     visibleRender: null,
-    rasterCache: new PdfRasterCache(),
+    rasterCache: makePdfRasterCache(),
     prefetches: new Map(),
     teardown: [],
     emit,
     document: null,
     renderSeq: 0,
     fitSeq: 0,
-    page: Math.max(1, Math.round(args.initialPage)),
+    page: Math.max(1, Math.round(initialPage)),
     spread: false,
     searchMatch: null,
     fitToPage: true,
@@ -609,16 +601,16 @@ function openSession(
       if (scroller.clientWidth === lastWidth) return;
       lastWidth = scroller.clientWidth;
       discardRasters(session);
-      const oldMax = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const oldMax = maxScrollOf(scroller);
       const ratio = oldMax > 0 ? scroller.scrollTop / oldMax : 0;
       const spreadFlipped =
         spreadFits(session.layout, session.document?.numPages ?? 1, scroller.clientWidth) !==
         session.spread;
       void (
         session.fitToPage || spreadFlipped
-          ? fitSession(session, environment)
-          : renderSpread(session, environment).then(() => {
-              const newMax = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          ? fitSession(session)
+          : renderSpread(session).then(() => {
+              const newMax = maxScrollOf(scroller);
               scroller.scrollTop = ratio * newMax;
             })
       ).catch((error: unknown) => console.error("PDF resize render failed", error));
@@ -631,9 +623,9 @@ function openSession(
     onForegroundResume(() => {
       if (session.released || session.document === null) return;
       discardRasters(session);
-      void (
-        session.fitToPage ? fitSession(session, environment) : renderSpread(session, environment)
-      ).catch((error: unknown) => console.error("PDF resume render failed", error));
+      void redraw(session).catch((error: unknown) =>
+        console.error("PDF resume render failed", error),
+      );
     }),
   );
 
@@ -648,15 +640,19 @@ function closeSession(session: Session): void {
   if (session.snapshotTimer !== null) clearTimeout(session.snapshotTimer);
   for (const off of session.teardown) off();
   session.teardown.length = 0;
-  for (const pane of session.panes) {
-    pane.builder?.cancel();
-    pane.builder?.div.remove();
-  }
+  for (const pane of session.panes) releaseTextLayer(pane);
   session.panes.length = 0;
   const doc = session.document;
   session.document = null;
   if (doc && !hasCachedPdfDocument(session.sourceId, doc)) void doc.loadingTask.destroy();
   session.scroller.remove();
+}
+
+function releaseTextLayer(pane: Pane): void {
+  pane.builder?.cancel();
+  pane.builder?.div.remove();
+  pane.builder = null;
+  pane.textLayer = null;
 }
 
 function cancelPrefetch(session: Session, retainedKey?: string): void {
@@ -703,7 +699,7 @@ function publishPosition(session: Session): void {
   const doc = session.document;
   if (!doc || session.released) return;
   const { scroller } = session;
-  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const maxScroll = maxScrollOf(scroller);
   const scrollRatio = maxScroll > 0 ? clamp(scroller.scrollTop / maxScroll, 0, 1) : 0;
   session.emit(
     PdfPositionChanged({
@@ -721,11 +717,11 @@ function publishPosition(session: Session): void {
 
 function scrollBounds(session: Session) {
   const { scroller } = session;
-  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const maxScroll = maxScrollOf(scroller);
   let minTop = Infinity;
   let maxBottom = -Infinity;
   for (const pane of session.panes) {
-    const bounds = pane.page === null ? null : textBounds(session.geometry.get(pane.page) ?? null);
+    const bounds = pane.page === null ? null : textBounds(session.geometry.get(pane.page));
     if (!bounds) continue;
     const offset = pane.el.offsetTop - pane.cropTopPx;
     minTop = Math.min(minTop, offset + bounds.minY * pane.pageHeightPx);
@@ -775,26 +771,22 @@ function publishSelection(session: Session): void {
 
   const range = expandToWordBoundaries(raw);
   if (range.toString().trim() === "") return clear();
-  const rects = pdfSelectionRects(range, pane.textLayer, pane.inner.getBoundingClientRect());
-  if (rects.length === 0) return;
+  const inner = pane.inner.getBoundingClientRect();
+  const rects = pdfSelectionRects(range, pane.textLayer, inner);
+  const bounds = boundsOf(rects);
+  if (bounds === null) return;
   pane.selection.replaceChildren();
   paintRects(pane.selection, rects, "bc-selection");
-  const anchor = pdfAnchor(pane.page, rects);
-  const box = boundingClientRect(
-    rects.map((rect) => {
-      const inner = pane.inner.getBoundingClientRect();
-      return new DOMRect(
-        inner.left + rect.x * inner.width,
-        inner.top + rect.y * inner.height,
-        rect.width * inner.width,
-        rect.height * inner.height,
-      );
-    }),
+  const box = new DOMRect(
+    inner.left + bounds.minX * inner.width,
+    inner.top + bounds.minY * inner.height,
+    (bounds.maxX - bounds.minX) * inner.width,
+    (bounds.maxY - bounds.minY) * inner.height,
   );
   session.emit(
     PdfSelectionChanged({
       sourceId: session.sourceId,
-      anchor,
+      anchor: pdfAnchor(pane.page, rects),
       quote: quoteForRange(range, "pdf-text"),
       point: popupPoint(box),
     }),
@@ -870,7 +862,6 @@ function cacheRaster(session: Session, key: string, source: HTMLCanvasElement): 
 
 async function rasterizeVisiblePage(
   session: Session,
-  environment: PdfMountEnvironment,
   page: PDFPageProxy,
   canvas: HTMLCanvasElement,
   viewport: PdfViewport,
@@ -887,7 +878,8 @@ async function rasterizeVisiblePage(
     return;
   }
 
-  const task = environment.rasterize({ page, canvas, viewport, dpr, colors: session.colors });
+  const { environment, colors } = session;
+  const task = environment.rasterize({ page, canvas, viewport, dpr, colors });
   const render = {
     task,
     settled: task.promise.then(
@@ -906,7 +898,6 @@ async function rasterizeVisiblePage(
 
 async function prefetchPage(
   session: Session,
-  environment: PdfMountEnvironment,
   pageNumber: number,
   scale: number,
   dpr: number,
@@ -919,7 +910,8 @@ async function prefetchPage(
   const key = rasterKey(pageNumber, viewport, dpr, session.colors);
   if (session.rasterCache.get(key) || session.prefetches.has(key)) return;
   const canvas = document.createElement("canvas");
-  const task = environment.rasterize({ page, canvas, viewport, dpr, colors: session.colors });
+  const { environment, colors } = session;
+  const task = environment.rasterize({ page, canvas, viewport, dpr, colors });
   const completed = task.promise.then(() => {
     if (session.released) return;
     session.rasterCache.put(key, canvas);
@@ -934,13 +926,9 @@ async function prefetchPage(
   }
 }
 
-async function prefetchNeighbors(
-  session: Session,
-  environment: PdfMountEnvironment,
-  renderedPage: number,
-): Promise<void> {
+async function prefetchNeighbors(session: Session, renderedPage: number): Promise<void> {
   const doc = session.document;
-  if (!doc || session.released || !environment.prefetchAdjacentPages) return;
+  if (!doc || session.released || !session.environment.prefetchAdjacentPages) return;
   const step = session.spread ? 2 : 1;
   for (const candidate of [renderedPage + step, renderedPage - step]) {
     if (session.page !== renderedPage) return;
@@ -956,23 +944,22 @@ async function prefetchNeighbors(
       : session.zoom;
     if (targetZoom === null || session.page !== renderedPage) return;
     const scale = fit * (targetZoom / 100);
-    const dpr = Math.min(environment.devicePixelRatio(), MAX_RENDER_DPR);
+    const dpr = Math.min(session.environment.devicePixelRatio(), MAX_RENDER_DPR);
     for (const pageNumber of pages) {
       if (session.page !== renderedPage) return;
-      await prefetchPage(session, environment, pageNumber, scale, dpr);
+      await prefetchPage(session, pageNumber, scale, dpr);
     }
   }
 }
 
 function renderTextLayer(
   session: Session,
-  environment: PdfMountEnvironment,
   pane: Pane,
   page: PDFPageProxy,
   viewport: PdfViewport,
   seq: number,
 ): void {
-  const load = environment.loadTextLayerBuilder;
+  const load = session.environment.loadTextLayerBuilder;
   if (!load) return;
   // The text layer ships in a separately imported chunk; when it is unavailable
   // the page must stay readable, so only selection and search are lost.
@@ -988,8 +975,7 @@ function renderTextLayer(
         builder.div.remove();
         return;
       }
-      pane.builder?.cancel();
-      pane.builder?.div.remove();
+      releaseTextLayer(pane);
       pane.builder = builder;
       pane.textLayer = builder.div;
       pane.inner.appendChild(builder.div);
@@ -1002,7 +988,7 @@ function renderTextLayer(
   })();
 }
 
-async function renderSpread(session: Session, environment: PdfMountEnvironment): Promise<void> {
+async function renderSpread(session: Session): Promise<void> {
   const doc = session.document;
   if (!doc || session.released) return;
   const seq = ++session.renderSeq;
@@ -1016,7 +1002,7 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
   const pages = spreadPages(left, spread, doc.numPages);
   const panes = ensurePanes(session, pages.length);
   const gutter = pages.length > 1 ? SPREAD_GUTTER_PX : 0;
-  const dpr = Math.min(environment.devicePixelRatio(), MAX_RENDER_DPR);
+  const dpr = Math.min(session.environment.devicePixelRatio(), MAX_RENDER_DPR);
   const themed = !isDefaultPdfColors(session.colors);
   if (themed) {
     // A reused right pane still contains the previous spread while the left
@@ -1036,21 +1022,14 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
 
   // In a spread each page is cropped to its text: horizontally to its own
   // bounds, vertically to the union so the two pages stay aligned.
-  const bounds = new Map<number, ReturnType<typeof textBounds>>();
-  let unionMinY = Infinity;
-  let unionMaxY = -Infinity;
+  const bounds = new Map<number, Bounds | null>();
   if (spread) {
     for (const pageNum of pages) {
-      const pageBounds = textBounds(await geometryFor(session, pageNum));
+      bounds.set(pageNum, textBounds(await geometryFor(session, pageNum)));
       if (stale()) return;
-      bounds.set(pageNum, pageBounds);
-      if (pageBounds) {
-        unionMinY = Math.min(unionMinY, pageBounds.minY);
-        unionMaxY = Math.max(unionMaxY, pageBounds.maxY);
-      }
     }
   }
-  const vertical = spread && unionMinY !== Infinity ? { minY: unionMinY, maxY: unionMaxY } : null;
+  const vertical = sharedExtent([...bounds.values()]);
 
   let totalWidth = 0;
   let maxHeight = 0;
@@ -1061,14 +1040,11 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
     const viewport = page.getViewport({ scale });
     // Cached pixels can replace a page synchronously; its old transparent text
     // layer must not remain selectable while the matching layer catches up.
-    pane.builder?.cancel();
-    pane.builder?.div.remove();
-    pane.builder = null;
-    pane.textLayer = null;
+    releaseTextLayer(pane);
     pane.page = pageNum;
 
     try {
-      await rasterizeVisiblePage(session, environment, page, pane.canvas, viewport, dpr, stale);
+      await rasterizeVisiblePage(session, page, pane.canvas, viewport, dpr, stale);
     } catch (error) {
       // Only a newer render or a release cancels this one, so while it is still
       // the current render the rejection is a real failure.
@@ -1095,7 +1071,7 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
     totalWidth += crop.width;
     maxHeight = Math.max(maxHeight, crop.height);
 
-    renderTextLayer(session, environment, pane, page, viewport, seq);
+    renderTextLayer(session, pane, page, viewport, seq);
   }
 
   session.wrap.style.width = `${totalWidth + gutter}px`;
@@ -1128,10 +1104,11 @@ async function renderSpread(session: Session, environment: PdfMountEnvironment):
   publishPosition(session);
   // The document can be released while speculative page/geometry requests are
   // in flight; foreground navigation remains the recovery path.
-  void prefetchNeighbors(session, environment, left).catch(() => {});
+  void prefetchNeighbors(session, left).catch(() => {});
 }
 
-async function startSession(session: Session, environment: PdfMountEnvironment): Promise<void> {
+async function startSession(session: Session): Promise<void> {
+  const { environment } = session;
   try {
     // Source ids are SHA-256 content hashes, so the id itself fully identifies
     // the parsed document and can be checked before its bytes are read again.
@@ -1178,7 +1155,7 @@ async function startSession(session: Session, environment: PdfMountEnvironment):
         zoom: session.zoom,
       }),
     );
-    await renderSpread(session, environment);
+    await renderSpread(session);
     session.scroller.scrollTop = scrollBounds(session).floor;
   } catch (error) {
     if (session.released) return;
@@ -1191,15 +1168,18 @@ async function startSession(session: Session, environment: PdfMountEnvironment):
   }
 }
 
-async function fitSession(session: Session, environment: PdfMountEnvironment): Promise<void> {
+async function fitSession(session: Session): Promise<void> {
   const doc = session.document;
   if (!doc || session.released) return;
   session.fitToPage = true;
   if (!(await adoptFitZoom(session, doc))) return;
-  await renderSpread(session, environment);
+  await renderSpread(session);
   session.scroller.scrollTop = scrollBounds(session).floor;
   publishPosition(session);
 }
+
+const redraw = (session: Session): Promise<void> =>
+  session.fitToPage ? fitSession(session) : renderSpread(session);
 
 /**
  * The PDF.js adapter: the Mount plus the imperative operations the reader's
@@ -1219,7 +1199,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
   const live = makeLiveSlot<Session>();
   const renderZoom = makeLayoutQueue(async () => {
     const session = live.get();
-    if (session !== null && !session.released) await renderSpread(session, environment);
+    if (session !== null && !session.released) await renderSpread(session);
   });
 
   // The reader's Commands have no failure to report: a render that fails is
@@ -1251,11 +1231,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
       colors: Schema.Struct({ background: Schema.String, text: Schema.String }),
       smartArrows: SmartArrows,
     },
-    PdfDocumentReady,
-    PdfSpreadRendered,
-    PdfDocumentLoadFailed,
-    PdfSelectionChanged,
-    PdfPositionChanged,
+    ...PdfMountMessage.members,
   )(
     (args) => (element) =>
       Stream.callback<PdfMountMessage>((queue) =>
@@ -1268,7 +1244,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
             ),
             closeSession,
           );
-          yield* Effect.promise(() => startSession(session, environment));
+          yield* Effect.promise(() => startSession(session));
           return yield* Effect.never;
         }),
       ),
@@ -1283,9 +1259,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
     // panning from a differently sized or cropped page.
     session.scroller.scrollTop = 0;
     session.scroller.scrollLeft = 0;
-    return session.fitToPage
-      ? fitSession(session, environment)
-      : renderSpread(session, environment);
+    return redraw(session);
   };
 
   return {
@@ -1348,7 +1322,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
     /** Reframe the current spread around its text. Computing a percentage is
      *  only half of fit-to-page: the live scroller must also land on the text
      *  top after the resized page has established its final DOM geometry. */
-    fitToText: onLiveSession((session) => fitSession(session, environment)),
+    fitToText: onLiveSession((session) => fitSession(session)),
     dismissSelection: Effect.sync(() => {
       globalThis.getSelection?.()?.removeAllRanges();
     }),
@@ -1360,7 +1334,7 @@ export const makePdfMount = (environment: PdfMountEnvironment) => {
       onLiveSession((session) => {
         discardRasters(session);
         session.colors = colors;
-        return renderSpread(session, environment);
+        return renderSpread(session);
       }),
     setZoom: (zoom: number) =>
       onLiveSession((session) => {

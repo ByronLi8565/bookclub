@@ -9,6 +9,14 @@ export interface EpubPagination {
   offsetByIndex: Map<number, number>;
 }
 
+/** Everything that decides where text falls on the page. */
+export interface EpubLayout {
+  readonly spread: string;
+  readonly fontSize: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 /** Where the reader sits in the renderer's own terms, before it becomes a
  *  press count. */
 interface EpubPlacement {
@@ -168,12 +176,10 @@ async function laidOutWidth(
  */
 export async function measureEpubPagination(
   book: Book,
-  width: number,
-  height: number,
-  fontSizePoints: number,
-  spread: string,
+  wanted: EpubLayout,
   isCancelled: () => boolean,
 ): Promise<EpubPagination | null> {
+  const { width, height, spread } = wanted;
   if (width <= 0 || height <= 0) return null;
 
   const host = document.createElement("div");
@@ -190,7 +196,7 @@ export async function measureEpubPagination(
   const hooks = probe.hooks.content.hooks;
   const adjustImages = hooks.findIndex((hook) => hook.name === "bound adjustImages");
   if (adjustImages >= 0) hooks.splice(adjustImages, 1);
-  const fontSize = makeEpubFontSize(rendition, fontSizePoints);
+  const fontSize = makeEpubFontSize(rendition, wanted.fontSize);
   // Built as epub.js builds a section's frame, at the size its view settles on.
   const frame = document.createElement("iframe");
   frame.setAttribute("scrolling", "no");
@@ -234,7 +240,7 @@ export async function measureEpubPagination(
     return { total, divisor: layout.divisor, offsetByIndex };
   } catch (error) {
     if (!(error instanceof NotReproduced)) throw error;
-    return await measureByDisplaying(book, width, height, fontSizePoints, spread, isCancelled);
+    return await measureByDisplaying(book, wanted, isCancelled);
   } finally {
     fontSize.destroy();
     rendition.destroy();
@@ -250,12 +256,10 @@ export async function measureEpubPagination(
  */
 async function measureByDisplaying(
   book: Book,
-  width: number,
-  height: number,
-  fontSizePoints: number,
-  spread: string,
+  wanted: EpubLayout,
   isCancelled: () => boolean,
 ): Promise<EpubPagination | null> {
+  const { width, height, spread } = wanted;
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.style.cssText = `position:absolute;left:-99999px;top:0;width:${width}px;height:${height}px;visibility:hidden;pointer-events:none;`;
@@ -264,7 +268,7 @@ async function measureByDisplaying(
   const probe = book.renderTo(host, { width, height, spread, flow: "paginated" });
   // Its queue otherwise waits a frame between tasks.
   internalsOf(probe).q.tick = queueMicrotask;
-  const fontSize = makeEpubFontSize(probe, fontSizePoints);
+  const fontSize = makeEpubFontSize(probe, wanted.fontSize);
   try {
     const bookSpine: unknown = book.spine;
     // SAFETY: epub.js populates spineItems after the book has opened, but its published type omits it.

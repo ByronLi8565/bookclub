@@ -68,43 +68,26 @@ describe("cropBox", () => {
 });
 
 describe("spreadStart", () => {
-  it("is the identity when spreads are disabled", () => {
-    for (const p of [1, 2, 3, 4, 17]) expect(spreadStart(p, false)).toBe(p);
-  });
-
-  it("keeps the cover (page 1) alone", () => {
-    expect(spreadStart(1, true)).toBe(1);
-  });
-
-  it("snaps to the even left page of each opening", () => {
-    expect(spreadStart(2, true)).toBe(2);
-    expect(spreadStart(3, true)).toBe(2);
-    expect(spreadStart(4, true)).toBe(4);
-    expect(spreadStart(5, true)).toBe(4);
-  });
-
-  it("clamps non-positive pages to 1", () => {
-    expect(spreadStart(0, true)).toBe(1);
-    expect(spreadStart(-3, false)).toBe(1);
+  it.each([
+    ["is the identity when spreads are disabled", false, [1, 2, 3, 4, 17], [1, 2, 3, 4, 17]],
+    ["keeps the cover (page 1) alone", true, [1], [1]],
+    ["snaps to the even left page of each opening", true, [2, 3, 4, 5], [2, 2, 4, 4]],
+    ["clamps a zero page to 1", true, [0], [1]],
+    ["clamps a negative page to 1", false, [-3], [1]],
+  ])("%s", (_rule, enabled, pages, starts) => {
+    expect(pages.map((page) => spreadStart(page, enabled))).toEqual(starts);
   });
 });
 
 describe("spreadPages", () => {
-  it("returns a single page when disabled", () => {
-    expect(spreadPages(4, false, 10)).toEqual([4]);
-  });
-
-  it("keeps the cover solo", () => {
-    expect(spreadPages(1, true, 10)).toEqual([1]);
-  });
-
-  it("pairs interior openings", () => {
-    expect(spreadPages(2, true, 10)).toEqual([2, 3]);
-    expect(spreadPages(4, true, 10)).toEqual([4, 5]);
-  });
-
-  it("leaves a trailing odd page solo", () => {
-    // 10 pages: cover [1], (2,3)…(8,9), then [10] alone.
-    expect(spreadPages(10, true, 10)).toEqual([10]);
+  // 10 pages: cover [1], (2,3)…(8,9), then [10] alone.
+  it.each([
+    ["returns a single page when disabled", 4, false, [4]],
+    ["keeps the cover solo", 1, true, [1]],
+    ["pairs the first interior opening", 2, true, [2, 3]],
+    ["pairs a later interior opening", 4, true, [4, 5]],
+    ["leaves a trailing odd page solo", 10, true, [10]],
+  ])("%s", (_rule, left, enabled, pages) => {
+    expect(spreadPages(left, enabled, 10)).toEqual(pages);
   });
 });

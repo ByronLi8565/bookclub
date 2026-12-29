@@ -2,20 +2,17 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { needsBoundarySpace } from "../text.ts";
 import type { TextLayerBuilder } from "pdfjs-dist/web/pdf_viewer.mjs";
 import {
-  healthError,
   healthOk,
   healthWarn,
   type SourceCapabilities,
   type SourceHealthIssue,
 } from "../../../shared/types/sourceHealth.ts";
 import type { InspectionProgress, SourceInspectionResult, SourceMetadata } from "./checkHealth.ts";
-import { inspectionErrorDetail } from "./inspectionError.ts";
+import { inspectionErrorDetail, unreadable } from "./inspectionError.ts";
 
 import { loadPdfRuntime } from "./pdfRuntime.ts";
 
 export type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-
-const EMPTY_METADATA: SourceMetadata = { title: null, author: null, wordCount: null, cover: null };
 
 const TEXT_CAPABILITIES: SourceCapabilities = {
   selectableText: true,
@@ -168,21 +165,12 @@ export async function inspectPdf(
   try {
     doc = await loadPdf(data);
   } catch (error) {
-    if (isPasswordException(error)) {
-      return {
-        health: healthError([{ code: "encrypted", message: "This PDF is password-protected." }]),
-        metadata: EMPTY_METADATA,
-      };
-    }
-    return {
-      health: healthError([
-        {
-          code: "parse_failed",
-          message: `This PDF could not be opened. ${inspectionErrorDetail(error) || "It may be damaged or incomplete."}`,
-        },
-      ]),
-      metadata: EMPTY_METADATA,
-    };
+    return isPasswordException(error)
+      ? unreadable("encrypted", "This PDF is password-protected.")
+      : unreadable(
+          "parse_failed",
+          `This PDF could not be opened. ${inspectionErrorDetail(error) || "It may be damaged or incomplete."}`,
+        );
   }
 
   try {
@@ -230,54 +218,44 @@ export async function inspectPdf(
       }),
     );
 
-    const pagesWithText = pageStats.filter((page) => page.hasText).length;
-    const pagesWithGeometry = pageStats.filter((page) => page.hasGeometry).length;
-    const totalChars = pageStats.reduce((total, page) => total + page.chars, 0);
-    metadata.wordCount = pageStats.reduce((total, page) => total + page.words, 0);
-    const replacementChars = pageStats.reduce((total, page) => total + page.replacementChars, 0);
+    const sum = (count: (page: (typeof pageStats)[number]) => number) =>
+      pageStats.reduce((total, page) => total + count(page), 0);
+    const pagesWithText = sum((page) => Number(page.hasText));
+    const totalChars = sum((page) => page.chars);
+    const replacementChars = sum((page) => page.replacementChars);
+    metadata.wordCount = sum((page) => page.words);
 
-    if (pagesWithText === 0) {
-      return {
-        health: healthError([
-          { code: "no_text_layer", message: "This PDF has no selectable text (it looks scanned)." },
-        ]),
+    if (pagesWithText === 0)
+      return unreadable(
+        "no_text_layer",
+        "This PDF has no selectable text (it looks scanned).",
         metadata,
-      };
-    }
-    if (pagesWithGeometry === 0) {
-      return {
-        health: healthError([
-          { code: "anchor_capture_failed", message: "Text in this PDF has no position data." },
-        ]),
+      );
+    if (!pageStats.some((page) => page.hasGeometry))
+      return unreadable(
+        "anchor_capture_failed",
+        "Text in this PDF has no position data.",
         metadata,
-      };
-    }
+      );
 
     const warnings: SourceHealthIssue[] = [];
+    const warn = (code: SourceHealthIssue["code"], message: string) =>
+      warnings.push({ code, message });
     const coverage = pagesWithText / numPages;
-    if (coverage < 1 && coverage >= LOW_COVERAGE) {
-      warnings.push({
-        code: "mixed_page_support",
-        message: "Some pages have no selectable text; highlights won't work there.",
-      });
-    } else if (coverage < LOW_COVERAGE) {
-      warnings.push({
-        code: "low_text_coverage",
-        message: "Many pages have no selectable text; highlights won't work there.",
-      });
-    }
-    if (totalChars > 0 && replacementChars / totalChars > BAD_ENCODING) {
-      warnings.push({
-        code: "unusual_text_encoding",
-        message: "Text extraction looks unreliable; some highlights may not rebind.",
-      });
-    }
-    if (file.size > LARGE_FILE_BYTES) {
-      warnings.push({
-        code: "large_file",
-        message: "This is a large PDF and may be slow to load.",
-      });
-    }
+    if (coverage < LOW_COVERAGE)
+      warn("low_text_coverage", "Many pages have no selectable text; highlights won't work there.");
+    else if (coverage < 1)
+      warn(
+        "mixed_page_support",
+        "Some pages have no selectable text; highlights won't work there.",
+      );
+    if (totalChars > 0 && replacementChars / totalChars > BAD_ENCODING)
+      warn(
+        "unusual_text_encoding",
+        "Text extraction looks unreliable; some highlights may not rebind.",
+      );
+    if (file.size > LARGE_FILE_BYTES)
+      warn("large_file", "This is a large PDF and may be slow to load.");
 
     const health =
       warnings.length > 0 ? healthWarn(TEXT_CAPABILITIES, warnings) : healthOk(TEXT_CAPABILITIES);
