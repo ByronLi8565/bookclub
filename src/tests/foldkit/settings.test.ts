@@ -268,12 +268,16 @@ describe("Foldkit settings stories", () => {
     );
   });
 
-  it("clears every busy flag when an action fails, and says why", () => {
+  it("lets a failed restore be tried again, and says why", () => {
     Story.story(
       updateSettings,
       Story.given({ ...initialSettingsModel(), backupBusy: "restore", restorePreview }),
       Story.message(
-        FailedSettingsAction({ title: "Restore failed", body: "No notes were replaced." }),
+        FailedSettingsAction({
+          action: "backup",
+          title: "Restore failed",
+          body: "No notes were replaced.",
+        }),
       ),
       Story.model((model) => {
         expect(model.backupBusy).toBeNull();
@@ -286,6 +290,37 @@ describe("Foldkit settings stories", () => {
       Story.message(CancelledBackupRestore()),
       Story.model((model) => expect(model.restorePreview).toBeNull()),
     );
+  });
+
+  it.each([
+    ["a name", SavedClubProfile({ profile }), { savingName: false }],
+    ["a photo", UploadedAvatar({ imageId: "image-1" }), { uploadingAvatar: false }],
+    ["a backup", SavedBackupDownload({ name: "notes.bookclub" }), { backupBusy: null }],
+    ["a restore", RestoredBackup({ notes: 3, images: 1 }), { backupBusy: null }],
+    [
+      "a refused name",
+      FailedSettingsAction({ action: "name", title: "Name update failed", body: "" }),
+      { savingName: false },
+    ],
+    [
+      "a refused photo",
+      FailedSettingsAction({ action: "avatar", title: "Photo upload failed", body: "" }),
+      { uploadingAvatar: false },
+    ],
+    [
+      "a refused restore",
+      FailedSettingsAction({ action: "backup", title: "Restore failed", body: "" }),
+      { backupBusy: null },
+    ],
+    [
+      "an invalid backup file",
+      FailedSettingsAction({ action: "preview", title: "Invalid backup", body: "" }),
+      {},
+    ],
+  ])("lets %s settle without ending the work beside it", (_, message, settled) => {
+    const busy = { savingName: true, uploadingAvatar: true, backupBusy: "restore" as const };
+    const [model] = updateSettings({ ...initialSettingsModel(), ...busy }, message);
+    expect(model).toMatchObject({ ...busy, ...settled });
   });
 
   it("answers a backup file the browser cannot read with a notice", async () => {

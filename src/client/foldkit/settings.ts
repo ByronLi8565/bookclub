@@ -213,7 +213,12 @@ export const ConfirmedBackupRestore = m("ConfirmedBackupRestore", {
 });
 export const RestoredBackup = m("RestoredBackup", { notes: Schema.Number, images: Schema.Number });
 export const CompletedSettingsAction = m("CompletedSettingsAction");
+/** Several of these can be in flight at once, so a failure names the one it ends. */
+const SettingsAction = Schema.Literals(["name", "avatar", "backup", "preview"]);
+type SettingsAction = typeof SettingsAction.Type;
+
 export const FailedSettingsAction = m("FailedSettingsAction", {
+  action: SettingsAction,
   title: Schema.String,
   body: Schema.String,
 });
@@ -323,8 +328,9 @@ export const LoadUserPrefs = Command.define("LoadUserPrefs", {
     ),
 });
 
-const failed = (title: string, body: string) => (): typeof FailedSettingsAction.Type =>
-  FailedSettingsAction({ title, body });
+const failed =
+  (action: SettingsAction, title: string, body: string) => (): typeof FailedSettingsAction.Type =>
+    FailedSettingsAction({ action, title, body });
 
 /** Only an answer the reader has not since overruled is written down, so the
  *  next cold start paints what they last chose. */
@@ -387,7 +393,7 @@ export const SaveClubProfile = Command.define("SaveClubProfile", {
       (client) =>
         client.accounts.setClubProfile({ params: { groupRef: groupId }, payload: { displayName } }),
       ({ profile }) => SavedClubProfile({ profile }),
-      failed("Name update failed", "Couldn't update your name for this club."),
+      failed("name", "Name update failed", "Couldn't update your name for this club."),
     ),
 });
 
@@ -400,7 +406,7 @@ export const UploadAvatarImage = Command.define("UploadAvatarImage", {
     return requestApi(
       (client) => client.accounts.uploadAvatar({ payload }),
       ({ id }) => UploadedAvatar({ imageId: id }),
-      failed("Photo upload failed", "Try a smaller image or a different file."),
+      failed("avatar", "Photo upload failed", "Try a smaller image or a different file."),
     );
   },
 });
@@ -436,7 +442,7 @@ export const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
         armedBackupFiles.set("download", { groupId, file });
         return ArmedBackupDownloadMessage({ groupId, name: file.name, size: file.size });
       },
-      failed("Backup failed", "Couldn't create the notes backup."),
+      failed("backup", "Backup failed", "Couldn't create the notes backup."),
     ),
 });
 
@@ -445,7 +451,7 @@ export const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
   messages: [SavedBackupDownload, FailedSettingsAction],
   execute: ({ groupId }) =>
     Effect.suspend(() => {
-      const notSaved = failed("Backup failed", "Couldn't save the notes backup.");
+      const notSaved = failed("backup", "Backup failed", "Couldn't save the notes backup.");
       const file = armedBackupFile("download", groupId);
       if (file === undefined) return Effect.succeed(notSaved());
       return Effect.tryPromise(() => saveGroupBackup(file)).pipe(
@@ -464,13 +470,17 @@ export const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
   args: { groupId: Schema.String, file: FoldkitFile.File },
   messages: [PreviewedBackup, FailedSettingsAction],
   execute: ({ groupId, file }) => {
-    const invalid = failed("Invalid backup", "This file isn't a supported Bookclub backup.");
+    const invalid = failed(
+      "preview",
+      "Invalid backup",
+      "This file isn't a supported Bookclub backup.",
+    );
     return Effect.tryPromise(() => previewGroupBackup(file)).pipe(
       Effect.map((result) => {
         if (!result.ok) return invalid();
         const { manifest } = result.value;
         if (manifest.club.id !== groupId) {
-          return failed("Different club", "This backup belongs to a different club.")();
+          return failed("preview", "Different club", "This backup belongs to a different club.")();
         }
         armedBackupFiles.set("restore", { groupId, file });
         return PreviewedBackup({
@@ -492,7 +502,7 @@ export const RestoreGroupBackup = Command.define("RestoreGroupBackup", {
   messages: [RestoredBackup, FailedSettingsAction],
   execute: ({ groupId, groupRef }) =>
     Effect.suspend(() => {
-      const notRestored = failed("Restore failed", "No notes were replaced.");
+      const notRestored = failed("backup", "Restore failed", "No notes were replaced.");
       const file = armedBackupFile("restore", groupId);
       if (file === undefined) return Effect.succeed(notRestored());
       const payload = new FormData();
@@ -549,13 +559,15 @@ const notified = (
   title: string,
   body: string,
   tone: "info" | "error" = "info",
-): SettingsModel => ({
-  ...model,
-  notice: { title, body, tone },
-  savingName: false,
-  uploadingAvatar: false,
-  backupBusy: null,
-});
+): SettingsModel => ({ ...model, notice: { title, body, tone } });
+
+/** What each action stops showing as busy once it settles, whichever way it went. */
+const SETTLED = {
+  name: { savingName: false },
+  avatar: { uploadingAvatar: false },
+  backup: { backupBusy: null },
+  preview: {},
+} satisfies Record<SettingsAction, Partial<SettingsModel>>;
 
 export const updateSettings = (model: SettingsModel, message: SettingsMessage): Fold => {
   switch (message._tag) {
@@ -643,6 +655,7 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
             "Name updated",
             `You'll appear as ${message.profile.displayName} in this club.`,
           ),
+          ...SETTLED.name,
           // The field goes back to following the profile the host now holds.
           displayName: null,
         },
@@ -654,7 +667,10 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
       return [{ ...model, uploadingAvatar: true }, [UploadAvatarImage({ file: message.file })]];
     case "UploadedAvatar":
       return [
-        notified(model, "Photo updated", "Your profile picture is now visible in your clubs."),
+        {
+          ...notified(model, "Photo updated", "Your profile picture is now visible in your clubs."),
+          ...SETTLED.avatar,
+        },
         [],
       ];
     case "RequestedBackupDownload":
@@ -681,6 +697,7 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
             "Backup created",
             isNative ? `${message.name} was saved to Documents.` : `${message.name} downloaded.`,
           ),
+          ...SETTLED.backup,
           armedDownload: null,
         },
         [],
@@ -708,12 +725,16 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
             "Notes restored",
             `Restored ${counted(message.notes, "note")} and ${counted(message.images, "image")}.`,
           ),
+          ...SETTLED.backup,
           restorePreview: null,
         },
         [],
       ];
     case "FailedSettingsAction":
-      return [notified(model, message.title, message.body, "error"), []];
+      return [
+        { ...notified(model, message.title, message.body, "error"), ...SETTLED[message.action] },
+        [],
+      ];
     case "CompletedSettingsAction":
       return [model, []];
   }
