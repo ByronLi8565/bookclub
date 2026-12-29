@@ -4,18 +4,24 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
 import { BadRequest, Forbidden, NotFound, RateLimited } from "../../shared/http/errors.ts";
 import { CHALLENGE_COOKIE, challengeCookie, readChallenge } from "../auth/challenge.ts";
 import { clearedCookie, publicUser, sessionCredentials } from "../auth/cookies.ts";
-import { RP_NAME, rpConfig, toStoredCredential, toWebAuthnCredential } from "../auth/webauthn.ts";
+import {
+  RP_NAME,
+  rpConfig,
+  type StoredCredential,
+  toStoredCredential,
+  toWebAuthnCredential,
+} from "../auth/webauthn.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
-import type { AuthFailureReason } from "../state/AuthAgent.ts";
+import type { AuthFailureReason, User } from "../state/AuthAgent.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
-import { authAgent, io, myAccount } from "./io.ts";
+import { accountAgent, authAgent, io, myAccount, withEnv } from "./io.ts";
 
 const encoder = new TextEncoder();
 const rawJson = (body: unknown) => HttpServerResponse.jsonUnsafe(body);
@@ -29,6 +35,31 @@ const passwordFailure = (reason: AuthFailureReason) => {
   return new BadRequest({ error: reason });
 };
 
+const sessionFor = (user: User) =>
+  Effect.map(
+    withEnv((env) => sessionCredentials(env, user)),
+    ({ cookie, token }) => ({ cookie, body: { user: publicUser(user), token } }),
+  );
+
+const signedIn = (user: User) =>
+  Effect.map(sessionFor(user), ({ cookie, body }) =>
+    HttpApiSchema.withHeaders({ body, headers: { "set-cookie": cookie } }),
+  );
+
+const descriptors = (credentials: StoredCredential[]) =>
+  credentials.map(({ id, transports }) => ({ id, transports }));
+
+/** A ceremony the verifier rejects, by throwing or by answer, is the caller's failure. */
+const verified = <A extends { verified: boolean }>(verify: () => Promise<A>) =>
+  Effect.tryPromise(verify).pipe(
+    Effect.option,
+    Effect.flatMap((result) =>
+      Option.isSome(result) && result.value.verified
+        ? Effect.succeed(result.value)
+        : Effect.fail(new BadRequest({ error: "verification_failed" })),
+    ),
+  );
+
 export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers) =>
   handlers
     .handle("start", ({ payload }) =>
@@ -38,9 +69,9 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         const auth = yield* authAgent(email);
         if (env.DEV_AUTH === "true") {
           const user = yield* io(() => auth.devLogin(email));
-          const { cookie, token } = yield* io(() => sessionCredentials(env, user));
+          const { cookie, body } = yield* sessionFor(user);
           return HttpApiSchema.withHeaders({
-            body: { devSignedIn: true, user: publicUser(user), token },
+            body: { devSignedIn: true, ...body },
             headers: { "set-cookie": cookie },
           });
         }
@@ -50,16 +81,11 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
     )
     .handle("verify", ({ payload }) =>
       Effect.gen(function* () {
-        const env = yield* CloudflareEnv;
         const { email, code } = payload;
         const auth = yield* authAgent(email);
         const result = yield* io(() => auth.verifyLogin(email, code));
         if (!result.ok) return yield* new BadRequest({ error: result.reason });
-        const { cookie, token } = yield* io(() => sessionCredentials(env, result.user));
-        return HttpApiSchema.withHeaders({
-          body: { user: publicUser(result.user), token },
-          headers: { "set-cookie": cookie },
-        });
+        return yield* signedIn(result.user);
       }),
     )
     .handle("signout", () =>
@@ -70,7 +96,6 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
     .handle("me", () => Effect.map(CurrentIdentity, (identity) => ({ user: identity })))
     .handle("passwordLogin", ({ payload }) =>
       Effect.gen(function* () {
-        const env = yield* CloudflareEnv;
         const auth = yield* authAgent(payload.email);
         const result = yield* io(() => auth.loginWithPassword(payload.email, payload.password));
         if (!result.ok) {
@@ -78,31 +103,29 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
             ? new RateLimited({ error: result.reason })
             : new BadRequest({ error: result.reason });
         }
-        const { cookie, token } = yield* io(() => sessionCredentials(env, result.user));
-        return HttpApiSchema.withHeaders({
-          body: { user: publicUser(result.user), token },
-          headers: { "set-cookie": cookie },
-        });
+        return yield* signedIn(result.user);
       }),
     )
     .handle("setPassword", ({ payload }) =>
       Effect.gen(function* () {
-        const auth = yield* myAccount;
-        const result = yield* io(() => auth.setPassword(payload.password, payload.currentPassword));
+        const result = yield* myAccount((account) =>
+          account.setPassword(payload.password, payload.currentPassword),
+        );
         if (!result.ok) return yield* passwordFailure(result.reason);
       }),
     )
     .handle("removePassword", ({ payload }) =>
       Effect.gen(function* () {
-        const auth = yield* myAccount;
-        const result = yield* io(() => auth.removePassword(payload.currentPassword));
+        const result = yield* myAccount((account) =>
+          account.removePassword(payload.currentPassword),
+        );
         if (!result.ok) return yield* passwordFailure(result.reason);
       }),
     )
     .handle("passkeyRegistrationOptions", () =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
-        const auth = yield* myAccount;
+        const auth = yield* accountAgent;
         const existing = yield* io(() => auth.listCredentials());
         const { rpID } = yield* relyingParty;
         const options = yield* io(() =>
@@ -113,10 +136,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
             userName: me.email,
             userDisplayName: me.name,
             attestationType: "none",
-            excludeCredentials: existing.map((credential) => ({
-              id: credential.id,
-              transports: credential.transports,
-            })),
+            excludeCredentials: descriptors(existing),
             authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
           }),
         );
@@ -126,11 +146,11 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
     )
     .handle("verifyPasskeyRegistration", ({ payload }) =>
       Effect.gen(function* () {
-        const auth = yield* myAccount;
+        const auth = yield* accountAgent;
         const challenge = yield* io(() => auth.takeRegistrationChallenge());
         if (!challenge) return yield* new BadRequest({ error: "challenge_expired" });
         const { rpID, origin } = yield* relyingParty;
-        const verification = yield* Effect.tryPromise(() =>
+        const verification = yield* verified(() =>
           verifyRegistrationResponse({
             response: payload.response,
             expectedChallenge: challenge,
@@ -138,16 +158,10 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
             expectedRPID: rpID,
             requireUserVerification: false,
           }),
-        ).pipe(Effect.option);
-        if (verification._tag === "None" || !verification.value.verified)
-          return yield* new BadRequest({ error: "verification_failed" });
+        );
+        const { credential } = verification.registrationInfo!;
         yield* io(() =>
-          auth.addCredential(
-            toStoredCredential(
-              verification.value.registrationInfo!.credential,
-              payload.label || "Passkey",
-            ),
-          ),
+          auth.addCredential(toStoredCredential(credential, payload.label || "Passkey")),
         );
         return rawJson({ ok: true });
       }),
@@ -163,10 +177,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         const options = yield* io(() =>
           generateAuthenticationOptions({
             rpID,
-            allowCredentials: credentials.map((credential) => ({
-              id: credential.id,
-              transports: credential.transports,
-            })),
+            allowCredentials: descriptors(credentials),
             userVerification: "preferred",
           }),
         );
@@ -188,7 +199,7 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         const stored = yield* io(() => auth.getCredentialById(payload.response.id));
         if (!stored) return yield* new BadRequest({ error: "unknown_credential" });
         const { rpID, origin } = yield* relyingParty;
-        const verification = yield* Effect.tryPromise(() =>
+        const verification = yield* verified(() =>
           verifyAuthenticationResponse({
             response: payload.response,
             expectedChallenge: pending.challenge,
@@ -197,20 +208,16 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
             credential: toWebAuthnCredential(stored),
             requireUserVerification: false,
           }),
-        ).pipe(Effect.option);
-        if (verification._tag === "None" || !verification.value.verified)
-          return yield* new BadRequest({ error: "verification_failed" });
+        );
         // A signed challenge stays valid until it expires, so the account spends it here.
         if (!(yield* io(() => auth.consumeLoginChallenge(pending.challenge, pending.exp)))) {
           return yield* new BadRequest({ error: "challenge_expired" });
         }
-        yield* io(() =>
-          auth.bumpCounter(stored.id, verification.value.authenticationInfo.newCounter),
-        );
+        yield* io(() => auth.bumpCounter(stored.id, verification.authenticationInfo.newCounter));
         const user = yield* io(() => auth.getUser());
         if (!user) return yield* new BadRequest({ error: "no_user" });
-        const { cookie, token } = yield* io(() => sessionCredentials(env, user));
-        return rawJson({ user: publicUser(user), token }).pipe(
+        const { cookie, body } = yield* sessionFor(user);
+        return rawJson(body).pipe(
           HttpServerResponse.setCookieUnsafe(CHALLENGE_COOKIE, "", {
             httpOnly: true,
             secure: true,
@@ -222,16 +229,10 @@ export const AuthHandlers = HttpApiBuilder.group(BookclubHttp, "auth", (handlers
         );
       }),
     )
-    .handle("passkeys", () =>
-      Effect.gen(function* () {
-        const auth = yield* myAccount;
-        return yield* io(() => auth.getAccountSecurity());
-      }),
-    )
+    .handle("passkeys", () => myAccount((account) => account.getAccountSecurity()))
     .handle("removePasskey", ({ params }) =>
       Effect.gen(function* () {
-        const auth = yield* myAccount;
-        if (!(yield* io(() => auth.removeCredential(params.id))))
+        if (!(yield* myAccount((account) => account.removeCredential(params.id))))
           return yield* new NotFound({ error: "not_found" });
       }),
     ),

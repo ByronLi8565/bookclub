@@ -19,31 +19,24 @@ import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { storeSource } from "../services/sources.ts";
 import { deleteImages, getImage, imageKey, listImages, putImage } from "../services/images.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
-import { groupCall, io, noteAgent } from "./io.ts";
-import { resolveGroupAgent } from "./groupLookup.ts";
+import { groupCall, io, noteAgent, withEnv } from "./io.ts";
+import { onGroup, resolveGroupAgent } from "./groupLookup.ts";
 
 // The upload, image, and backup endpoints of the `groups` contract. They are
 // wired alongside the club endpoints in groupHandlers.ts.
 
-const requireAction = Effect.fn("GroupData.requireAction")(function* (
-  groupRef: string,
-  action: GroupAction,
-) {
-  const me = yield* CurrentIdentity;
-  const group = yield* resolveGroupAgent(groupRef);
-  const { groupId, role } = yield* groupCall(() => group.dataAccess(me.id, action));
-  return { group, groupId, me, role };
-});
+interface InGroup {
+  readonly params: { readonly groupRef: string };
+}
+interface OfImage {
+  readonly params: { readonly groupRef: string; readonly imageId: string };
+}
+interface WithUpload extends InGroup {
+  readonly payload: Upload;
+}
 
-const requireSummary = Effect.fn("GroupData.requireSummary")(function* (
-  groupRef: string,
-  action: GroupAction,
-) {
-  const me = yield* CurrentIdentity;
-  const group = yield* resolveGroupAgent(groupRef);
-  const { summary } = yield* groupCall(() => group.dataAccessWithSummary(me.id, action));
-  return summary;
-});
+const requireAction = ({ params }: InGroup, action: GroupAction) =>
+  onGroup(params.groupRef, (group, me) => group.dataAccess(me.id, action));
 
 const wordCountHeader = (raw: string | undefined): number | null => {
   const count = raw === undefined ? Number.NaN : Number(raw);
@@ -51,18 +44,20 @@ const wordCountHeader = (raw: string | undefined): number | null => {
 };
 
 export const uploadBook = Effect.fn("GroupData.uploadBook")(function* (
-  groupRef: string,
-  headers: {
-    readonly "x-source-title"?: string;
-    readonly "x-source-author"?: string;
-    readonly "x-source-word-count"?: string;
+  request: WithUpload & {
+    readonly headers: {
+      readonly "x-source-title"?: string;
+      readonly "x-source-author"?: string;
+      readonly "x-source-word-count"?: string;
+    };
   },
-  payload: Upload,
 ) {
-  const env = yield* CloudflareEnv;
-  const { group, me } = yield* requireAction(groupRef, GroupAction.UploadBook);
+  const { headers, params, payload } = request;
+  const me = yield* CurrentIdentity;
+  const group = yield* resolveGroupAgent(params.groupRef);
+  yield* groupCall(() => group.dataAccess(me.id, GroupAction.UploadBook));
   const upload = yield* uploadedFile(payload, MAX_BOOK_UPLOAD_BYTES);
-  const stored = yield* io(() => storeSource(env, upload.bytes, upload.contentType));
+  const stored = yield* withEnv((env) => storeSource(env, upload.bytes, upload.contentType));
   if (!stored.ok) return yield* new BadRequest({ error: stored.reason });
   const source = stored.source;
   yield* groupCall(() =>
@@ -79,32 +74,31 @@ export const uploadBook = Effect.fn("GroupData.uploadBook")(function* (
   return { hash: source.id };
 });
 
-export const book = Effect.fn("GroupData.book")(function* (groupRef: string, sourceId?: string) {
-  const env = yield* CloudflareEnv;
-  const summary = yield* requireSummary(groupRef, GroupAction.ReadBook);
+export const book = Effect.fn("GroupData.book")(function* (
+  request: InGroup & { readonly query: { readonly sourceId?: string } },
+) {
+  const { sourceId } = request.query;
+  const { summary } = yield* requireAction(request, GroupAction.ReadBook);
   const source = sourceId ? sourceById(summary, sourceId) : currentSource(summary);
   if (!source) return yield* new NotFound({ error: "no_book" });
-  const object = yield* io(() => env.BOOKS.get(source.id));
+  const object = yield* withEnv((env) => env.BOOKS.get(source.id));
   if (!object) return yield* new NotFound({ error: "no_book" });
   return HttpServerResponse.raw(object.body, {
     headers: { "content-type": source.contentType, "x-source-id": source.id },
   });
 });
 
-export const uploadImage = Effect.fn("GroupData.uploadImage")(function* (
-  groupRef: string,
-  payload: Upload,
-) {
-  const { groupId, me } = yield* requireAction(groupRef, GroupAction.UploadNoteImage);
-  return yield* storedImageUpload(groupId, payload, me.id);
+export const uploadImage = Effect.fn("GroupData.uploadImage")(function* (request: WithUpload) {
+  const me = yield* CurrentIdentity;
+  const { summary } = yield* requireAction(request, GroupAction.UploadNoteImage);
+  return yield* storedImageUpload(summary.groupId, request.payload, me.id);
 });
 
-export const images = Effect.fn("GroupData.images")(function* (groupRef: string) {
-  const env = yield* CloudflareEnv;
-  const me = yield* CurrentIdentity;
-  const group = yield* resolveGroupAgent(groupRef);
-  const { groupId, names } = yield* groupCall(() => group.imageListAccess(me.id));
-  const stored = yield* io(() => listImages(env, groupId));
+export const images = Effect.fn("GroupData.images")(function* ({ params }: InGroup) {
+  const { groupId, names } = yield* onGroup(params.groupRef, (group, me) =>
+    group.imageListAccess(me.id),
+  );
+  const stored = yield* withEnv((env) => listImages(env, groupId));
   return {
     images: stored.map((image) => ({
       ...image,
@@ -116,13 +110,12 @@ export const images = Effect.fn("GroupData.images")(function* (groupRef: string)
   };
 });
 
-export const deleteImage = Effect.fn("GroupData.deleteImage")(function* (
-  groupRef: string,
-  imageId: string,
-) {
-  const env = yield* CloudflareEnv;
-  const { groupId, me, role } = yield* requireAction(groupRef, GroupAction.UploadNoteImage);
-  const object = yield* io(() => env.IMAGES.head(imageKey(groupId, imageId)));
+export const deleteImage = Effect.fn("GroupData.deleteImage")(function* (request: OfImage) {
+  const { imageId } = request.params;
+  const me = yield* CurrentIdentity;
+  const { role, summary } = yield* requireAction(request, GroupAction.UploadNoteImage);
+  const { groupId } = summary;
+  const object = yield* withEnv((env) => env.IMAGES.head(imageKey(groupId, imageId)));
   if (!object) return;
   const notes = yield* noteAgent(groupId);
   if (permits(role, GroupAction.DeleteAnyImage)) {
@@ -135,20 +128,19 @@ export const deleteImage = Effect.fn("GroupData.deleteImage")(function* (
   if (yield* io(() => notes.referencesImage(imageId))) {
     return yield* new Conflict({ error: "invalid_request" });
   }
-  yield* io(() => deleteImages(env, groupId, [imageId]));
+  yield* withEnv((env) => deleteImages(env, groupId, [imageId]));
 });
 
-export const image = Effect.fn("GroupData.image")(function* (groupRef: string, imageId: string) {
-  const env = yield* CloudflareEnv;
-  const { groupId } = yield* requireAction(groupRef, GroupAction.ViewClub);
-  const object = yield* io(() => getImage(env, groupId, imageId));
+export const image = Effect.fn("GroupData.image")(function* (request: OfImage) {
+  const { summary } = yield* requireAction(request, GroupAction.ViewClub);
+  const object = yield* withEnv((env) => getImage(env, summary.groupId, request.params.imageId));
   if (!object) return yield* new NotFound({ error: "not_found" });
   return imageResponse(object);
 });
 
-export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (groupRef: string) {
+export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (request: InGroup) {
   const env = yield* CloudflareEnv;
-  const summary = yield* requireSummary(groupRef, GroupAction.ManageBackups);
+  const { summary } = yield* requireAction(request, GroupAction.ManageBackups);
   const notes = yield* noteAgent(summary.groupId);
   const state = yield* io(() => notes.exportState());
   const tooLarge = new TooLarge({ error: "too_large" });
@@ -202,13 +194,10 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (group
   });
 });
 
-export const restoreBackup = Effect.fn("GroupData.restoreBackup")(function* (
-  groupRef: string,
-  payload: Upload,
-) {
+export const restoreBackup = Effect.fn("GroupData.restoreBackup")(function* (request: WithUpload) {
   const env = yield* CloudflareEnv;
-  const summary = yield* requireSummary(groupRef, GroupAction.ManageBackups);
-  const upload = yield* uploadedFile(payload, MAX_ARCHIVE_UPLOAD_BYTES);
+  const { summary } = yield* requireAction(request, GroupAction.ManageBackups);
+  const upload = yield* uploadedFile(request.payload, MAX_ARCHIVE_UPLOAD_BYTES);
   const decoded = yield* io(() => decodeBookclubArchive(new Uint8Array(upload.bytes)));
   if (!decoded.ok) {
     return yield* decoded.error === BookclubArchiveError.TooLarge

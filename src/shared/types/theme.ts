@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 export const ThemeId = Schema.Literals([
   "default",
@@ -10,20 +11,6 @@ export const ThemeId = Schema.Literals([
   "custom",
 ]);
 export type ThemeId = typeof ThemeId.Type;
-
-export const THEME_TOKEN_KEYS = [
-  "background",
-  "text",
-  "muted",
-  "border",
-  "shadow",
-  "link",
-  "highlight",
-  "danger",
-  "success",
-  "warning",
-] as const;
-export type ThemeTokenKey = (typeof THEME_TOKEN_KEYS)[number];
 
 export const ThemeTokens = Schema.Struct({
   background: Schema.String,
@@ -40,6 +27,8 @@ export const ThemeTokens = Schema.Struct({
   warning: Schema.String,
 });
 export interface ThemeTokens extends Schema.Schema.Type<typeof ThemeTokens> {}
+export type ThemeTokenKey = keyof ThemeTokens;
+export const THEME_TOKEN_KEYS = Struct.keys(ThemeTokens.fields);
 
 type BuiltinThemeId = Exclude<ThemeId, "custom">;
 

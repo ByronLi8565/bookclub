@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { cookieValue } from "./cookies.ts";
+import { cookieValue, secureCookie } from "./cookies.ts";
 import { signToken, verifyToken } from "./signedToken.ts";
 
 // The passkey authentication ceremony spans two requests, but no session yet
@@ -23,8 +23,7 @@ export async function challengeCookie(
   secret: string,
 ): Promise<string> {
   const token = await signToken({ email, challenge, exp: Date.now() + CHALLENGE_TTL_MS }, secret);
-  const maxAge = Math.floor(CHALLENGE_TTL_MS / 1000);
-  return `${CHALLENGE_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+  return secureCookie(CHALLENGE_COOKIE, token, CHALLENGE_TTL_MS);
 }
 
 export async function readChallenge(

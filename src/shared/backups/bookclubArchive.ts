@@ -4,12 +4,13 @@ import { decode } from "../schema.ts";
 import { noteImageIds } from "../notes/images.ts";
 import { sha256Hex } from "../crypto.ts";
 import { IMAGE_CONTENT_TYPES, MAX_ARCHIVE_UPLOAD_BYTES } from "../http/uploads.ts";
-import { Note, type Note as NoteType } from "../types/notes.ts";
+import { Note } from "../types/notes.ts";
 import { SourceMeta } from "../types/groups.ts";
 
 export const BOOKCLUB_ARCHIVE_CONTENT_TYPE = "application/vnd.bookclub.backup+zip";
 export const BOOKCLUB_ARCHIVE_EXTENSION = ".bookclub";
 const MAX_EXPANDED_ARCHIVE_BYTES = 250 * 1024 * 1024;
+const MANIFEST_FILE = "manifest.json";
 export const MAX_BOOKCLUB_ARCHIVE_ENTRIES = 10_000;
 
 export const BookclubArchiveError = {
@@ -22,20 +23,6 @@ export const BookclubArchiveError = {
 
 export type BookclubArchiveError = (typeof BookclubArchiveError)[keyof typeof BookclubArchiveError];
 
-export const BookclubArchiveClub = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  publicId: Schema.String,
-});
-export interface BookclubArchiveClub extends Schema.Schema.Type<typeof BookclubArchiveClub> {}
-
-export const BookclubArchiveBook = Schema.Struct({
-  sourceId: Schema.String,
-  title: Schema.NullOr(Schema.String),
-  meta: SourceMeta,
-});
-export interface BookclubArchiveBook extends Schema.Schema.Type<typeof BookclubArchiveBook> {}
-
 export interface BookclubArchiveImage {
   id: string;
   contentType: string;
@@ -43,52 +30,67 @@ export interface BookclubArchiveImage {
   bytes: Uint8Array;
 }
 
-interface ManifestImage extends Schema.Schema.Type<typeof ManifestImage> {}
+type ArchiveResult<A, E = BookclubArchiveError> = { ok: true; value: A } | { ok: false; error: E };
 
-export interface BookclubArchiveData {
-  manifest: BookclubArchiveManifest;
-  notes: NoteType[];
-  images: BookclubArchiveImage[];
-}
-
-export interface CreateBookclubArchiveInput {
-  createdAt: string;
-  club: BookclubArchiveClub;
-  nextSeq: number;
-  books: BookclubArchiveBook[];
-  notes: NoteType[];
-  images: BookclubArchiveImage[];
-}
-
-type CreateBookclubArchiveResult =
-  | { ok: true; value: Uint8Array }
-  | { ok: false; error: typeof BookclubArchiveError.TooLarge };
-
-export type DecodeBookclubArchiveResult =
-  | { ok: true; value: BookclubArchiveData }
-  | { ok: false; error: BookclubArchiveError };
-
+const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const { body: _body, ...noteFields } = Note.fields;
-const ManifestNote = Schema.Struct({ ...noteFields, file: Schema.String });
 const ManifestImage = Schema.Struct({
   id: Schema.String,
   file: Schema.String,
-  contentType: Schema.String,
-  size: Schema.Number,
-  sha256: Schema.String,
+  contentType: Schema.String.check(Schema.makeFilter((type) => IMAGE_CONTENT_TYPES.includes(type))),
+  size: Schema.Natural,
+  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
   uploadedBy: Schema.NullOr(Schema.String),
 });
-export const BookclubArchiveManifest = Schema.Struct({
+const Manifest = Schema.Struct({
   format: Schema.Literal("bookclub-backup"),
   version: Schema.Literal(1),
-  createdAt: Schema.String,
-  club: BookclubArchiveClub,
-  nextSeq: Schema.Number,
-  books: Schema.mutable(Schema.Array(BookclubArchiveBook)),
-  notes: Schema.mutable(Schema.Array(ManifestNote)),
+  createdAt: Schema.String.check(
+    Schema.makeFilter((date) => Number.isFinite(Date.parse(date)), { message: "a date" }),
+  ),
+  club: Schema.Struct({
+    id: Schema.NonEmptyString,
+    name: Schema.NonEmptyString,
+    publicId: Schema.String,
+  }),
+  nextSeq: PositiveInt,
+  books: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({
+        sourceId: Schema.NonEmptyString,
+        title: Schema.NullOr(Schema.String),
+        meta: Schema.Struct({
+          ...SourceMeta.fields,
+          size: Schema.Natural,
+          wordCount: Schema.optionalKey(Schema.NullOr(Schema.Natural)),
+        }),
+      }),
+    ),
+  ),
+  notes: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({ ...noteFields, seq: PositiveInt, version: PositiveInt, file: Schema.String }),
+    ),
+  ),
   images: Schema.mutable(Schema.Array(ManifestImage)),
 });
-export type BookclubArchiveManifest = typeof BookclubArchiveManifest.Type;
+type Manifest = typeof Manifest.Type;
+const ManifestHeader = Schema.Struct({ format: Manifest.fields.format, version: Schema.Unknown });
+
+export interface CreateBookclubArchiveInput {
+  createdAt: string;
+  club: Manifest["club"];
+  nextSeq: number;
+  books: Manifest["books"];
+  notes: Note[];
+  images: BookclubArchiveImage[];
+}
+
+export interface BookclubArchiveData {
+  manifest: Manifest;
+  notes: Note[];
+  images: BookclubArchiveImage[];
+}
 
 function imageExtension(contentType: string): string {
   if (contentType === "image/jpeg") return "jpg";
@@ -97,8 +99,12 @@ function imageExtension(contentType: string): string {
   return "webp";
 }
 
-function notePath(note: NoteType): string {
+function notePath(note: Pick<Note, "id" | "seq">): string {
   return `notes/${String(note.seq).padStart(6, "0")}-${note.id}.md`;
+}
+
+function imagePath(image: Pick<BookclubArchiveImage, "id" | "contentType">): string {
+  return `images/${image.id}.${imageExtension(image.contentType)}`;
 }
 
 function safeArchivePath(path: string): boolean {
@@ -113,7 +119,7 @@ function safeArchivePath(path: string): boolean {
 
 export async function createBookclubArchive(
   input: CreateBookclubArchiveInput,
-): Promise<CreateBookclubArchiveResult> {
+): Promise<ArchiveResult<Uint8Array, typeof BookclubArchiveError.TooLarge>> {
   const tooLarge = { ok: false, error: BookclubArchiveError.TooLarge } as const;
   if (input.notes.length + input.images.length + 1 > MAX_BOOKCLUB_ARCHIVE_ENTRIES) {
     return tooLarge;
@@ -124,7 +130,7 @@ export async function createBookclubArchive(
   if (expandedSize > MAX_ARCHIVE_UPLOAD_BYTES) return tooLarge;
 
   const entries: Zippable = {};
-  const notes: BookclubArchiveManifest["notes"] = [];
+  const notes: Manifest["notes"] = [];
   for (const note of input.notes.toSorted((a, b) => a.seq - b.seq)) {
     const file = notePath(note);
     const { body, ...metadata } = note;
@@ -138,7 +144,7 @@ export async function createBookclubArchive(
     input.images
       .toSorted((a, b) => a.id.localeCompare(b.id))
       .map(async (image) => {
-        const file = `images/${image.id}.${imageExtension(image.contentType)}`;
+        const file = imagePath(image);
         entries[file] = [image.bytes, { level: 0 }];
         return {
           id: image.id,
@@ -147,10 +153,10 @@ export async function createBookclubArchive(
           size: image.bytes.byteLength,
           sha256: await sha256Hex(Uint8Array.from(image.bytes).buffer),
           uploadedBy: image.uploadedBy,
-        } satisfies ManifestImage;
+        } satisfies Manifest["images"][number];
       }),
   );
-  const manifest: BookclubArchiveManifest = {
+  const manifest: Manifest = {
     format: "bookclub-backup",
     version: 1,
     createdAt: input.createdAt,
@@ -162,18 +168,54 @@ export async function createBookclubArchive(
   };
   const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
   if (expandedSize + manifestBytes.byteLength > MAX_EXPANDED_ARCHIVE_BYTES) return tooLarge;
-  entries["manifest.json"] = manifestBytes;
+  entries[MANIFEST_FILE] = manifestBytes;
   const bytes = zipSync(entries, { level: 6 });
   return bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES ? tooLarge : { ok: true, value: bytes };
 }
 
-function invalid(error: BookclubArchiveError): DecodeBookclubArchiveResult {
-  return { ok: false, error };
+function invalid(error: BookclubArchiveError) {
+  return { ok: false, error } as const;
+}
+
+function utf8(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+const unique = (values: unknown[]): boolean => new Set(values).size === values.length;
+
+/** Whether the manifest agrees with itself and names exactly the files in the archive. */
+function consistent({ books, notes, images, nextSeq }: Manifest, archived: string[]): boolean {
+  const noteIds = new Set(notes.map((note) => note.id));
+  const files = [
+    MANIFEST_FILE,
+    ...notes.map(({ file }) => file),
+    ...images.map(({ file }) => file),
+  ];
+  const listed = new Set(files);
+  return (
+    unique(books.map((book) => book.sourceId)) &&
+    unique(notes.map((note) => note.id)) &&
+    unique(notes.map((note) => note.seq)) &&
+    unique(images.map((image) => image.id)) &&
+    unique(files) &&
+    archived.every((file) => listed.has(file)) &&
+    images.every((image) => image.file === imagePath(image)) &&
+    notes.every(
+      (note) =>
+        note.file === notePath(note) &&
+        note.seq < nextSeq &&
+        (note.parent === null || noteIds.has(note.parent)),
+    )
+  );
 }
 
 export async function decodeBookclubArchive(
   bytes: Uint8Array,
-): Promise<DecodeBookclubArchiveResult> {
+): Promise<ArchiveResult<BookclubArchiveData>> {
   if (bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES) return invalid(BookclubArchiveError.TooLarge);
 
   let limitError: BookclubArchiveError | null = null;
@@ -203,123 +245,42 @@ export async function decodeBookclubArchive(
     return invalid(limitError ?? BookclubArchiveError.InvalidArchive);
   }
 
-  const manifestBytes = entries["manifest.json"];
+  const manifestBytes = entries[MANIFEST_FILE];
   if (!manifestBytes) return invalid(BookclubArchiveError.MissingEntry);
-  let rawManifest: unknown;
-  try {
-    rawManifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes));
-  } catch {
-    return invalid(BookclubArchiveError.InvalidArchive);
-  }
-  if (
-    rawManifest &&
-    typeof rawManifest === "object" &&
-    "format" in rawManifest &&
-    rawManifest.format === "bookclub-backup" &&
-    "version" in rawManifest &&
-    rawManifest.version !== 1
-  ) {
-    return invalid(BookclubArchiveError.UnsupportedVersion);
-  }
-  const manifest = decode(BookclubArchiveManifest, rawManifest);
-  if (!manifest) return invalid(BookclubArchiveError.InvalidArchive);
-  const manifestSourceIds = manifest.books.map((book) => book.sourceId);
-  if (
-    !manifest.club.id ||
-    !manifest.club.name ||
-    !Number.isFinite(Date.parse(manifest.createdAt)) ||
-    new Set(manifestSourceIds).size !== manifestSourceIds.length ||
-    manifest.books.some(
-      (book) =>
-        !book.sourceId ||
-        !Number.isSafeInteger(book.meta.size) ||
-        book.meta.size < 0 ||
-        (book.meta.wordCount !== undefined &&
-          book.meta.wordCount !== null &&
-          (!Number.isSafeInteger(book.meta.wordCount) || book.meta.wordCount < 0)),
-    )
-  ) {
+  const rawManifest = decode(Schema.fromJsonString(Schema.Unknown), utf8(manifestBytes));
+  const header = decode(ManifestHeader, rawManifest);
+  if (header && header.version !== 1) return invalid(BookclubArchiveError.UnsupportedVersion);
+  const manifest = decode(Manifest, rawManifest);
+  if (!manifest || !consistent(manifest, Object.keys(entries))) {
     return invalid(BookclubArchiveError.InvalidArchive);
   }
 
-  const noteIds = new Set<string>();
-  const sequences = new Set<number>();
-  const files = new Set(["manifest.json"]);
   const notes: Note[] = [];
-  for (const metadata of manifest.notes) {
-    if (
-      metadata.file !== notePath({ ...metadata, body: "" }) ||
-      files.has(metadata.file) ||
-      noteIds.has(metadata.id) ||
-      sequences.has(metadata.seq) ||
-      !Number.isSafeInteger(metadata.seq) ||
-      metadata.seq < 1 ||
-      !Number.isSafeInteger(metadata.version) ||
-      metadata.version < 1
-    ) {
-      return invalid(BookclubArchiveError.InvalidArchive);
-    }
-    const bodyBytes = entries[metadata.file];
+  for (const { file, ...metadata } of manifest.notes) {
+    const bodyBytes = entries[file];
     if (!bodyBytes) return invalid(BookclubArchiveError.MissingEntry);
-    let body: string;
-    try {
-      body = new TextDecoder("utf-8", { fatal: true }).decode(bodyBytes);
-    } catch {
-      return invalid(BookclubArchiveError.InvalidArchive);
-    }
-    const { file: _, ...noteMetadata } = metadata;
-    notes.push({ ...noteMetadata, body });
-    noteIds.add(metadata.id);
-    sequences.add(metadata.seq);
-    files.add(metadata.file);
-  }
-  if (
-    notes.some((note) => note.parent !== null && !noteIds.has(note.parent)) ||
-    !Number.isSafeInteger(manifest.nextSeq) ||
-    manifest.nextSeq <= Math.max(0, ...sequences)
-  ) {
-    return invalid(BookclubArchiveError.InvalidArchive);
+    const body = utf8(bodyBytes);
+    if (body === null) return invalid(BookclubArchiveError.InvalidArchive);
+    notes.push({ ...metadata, body });
   }
 
+  // A note can outlive its image, as it can its book, and is still worth
+  // restoring; an image no note refers to never came from an export.
   const referencedImages = new Set(notes.flatMap((note) => [...noteImageIds(note.body)]));
-  const imageIds = new Set<string>();
+  if (manifest.images.some((image) => !referencedImages.has(image.id))) {
+    return invalid(BookclubArchiveError.InvalidArchive);
+  }
   const images: BookclubArchiveImage[] = [];
-  for (const metadata of manifest.images) {
-    if (
-      metadata.file !== `images/${metadata.id}.${imageExtension(metadata.contentType)}` ||
-      files.has(metadata.file) ||
-      imageIds.has(metadata.id) ||
-      !IMAGE_CONTENT_TYPES.includes(metadata.contentType) ||
-      !Number.isSafeInteger(metadata.size) ||
-      metadata.size < 0 ||
-      !/^[a-f0-9]{64}$/u.test(metadata.sha256)
-    ) {
-      return invalid(BookclubArchiveError.InvalidArchive);
-    }
-    const imageBytes = entries[metadata.file];
+  for (const { id, contentType, uploadedBy, file, size, sha256 } of manifest.images) {
+    const imageBytes = entries[file];
     if (!imageBytes) return invalid(BookclubArchiveError.MissingEntry);
     if (
-      imageBytes.byteLength !== metadata.size ||
-      (await sha256Hex(Uint8Array.from(imageBytes).buffer)) !== metadata.sha256
+      imageBytes.byteLength !== size ||
+      (await sha256Hex(Uint8Array.from(imageBytes).buffer)) !== sha256
     ) {
       return invalid(BookclubArchiveError.IntegrityMismatch);
     }
-    images.push({
-      id: metadata.id,
-      contentType: metadata.contentType,
-      uploadedBy: metadata.uploadedBy,
-      bytes: imageBytes,
-    });
-    imageIds.add(metadata.id);
-    files.add(metadata.file);
-  }
-  // A note can outlive its image, as it can its book, and is still worth
-  // restoring; an image no note refers to never came from an export.
-  if (
-    [...imageIds].some((id) => !referencedImages.has(id)) ||
-    Object.keys(entries).some((file) => !files.has(file))
-  ) {
-    return invalid(BookclubArchiveError.InvalidArchive);
+    images.push({ id, contentType, uploadedBy, bytes: imageBytes });
   }
 
   return { ok: true, value: { manifest, notes, images } };

@@ -1,35 +1,7 @@
 import { Schema } from "effect";
-import { HttpApiSchema } from "effect/unstable/httpapi";
 import { ApiErrorSchema } from "../types/errors.ts";
 
 const fields = { error: ApiErrorSchema, reason: Schema.optionalKey(Schema.String) };
-
-export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", fields) {}
-export class Unauthenticated extends Schema.TaggedError<Unauthenticated>()(
-  "Unauthenticated",
-  fields,
-) {}
-export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", fields) {}
-export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", fields) {}
-export class Conflict extends Schema.TaggedError<Conflict>()("Conflict", fields) {}
-export class TooLarge extends Schema.TaggedError<TooLarge>()("TooLarge", fields) {}
-export class RateLimited extends Schema.TaggedError<RateLimited>()("RateLimited", fields) {}
-export class InternalError extends Schema.TaggedError<InternalError>()("InternalError", fields) {}
-export class ServiceUnavailable extends Schema.TaggedError<ServiceUnavailable>()(
-  "ServiceUnavailable",
-  fields,
-) {}
-
-export type ApiFailure =
-  | BadRequest
-  | Unauthenticated
-  | Forbidden
-  | NotFound
-  | Conflict
-  | TooLarge
-  | RateLimited
-  | InternalError
-  | ServiceUnavailable;
 
 export const FAILURE_STATUS = {
   BadRequest: 400,
@@ -41,20 +13,31 @@ export const FAILURE_STATUS = {
   RateLimited: 429,
   InternalError: 500,
   ServiceUnavailable: 503,
-} as const satisfies Record<ApiFailure["_tag"], number>;
+} as const;
 
-export const BadRequestError = BadRequest.pipe(HttpApiSchema.status(FAILURE_STATUS.BadRequest));
-export const UnauthenticatedError = Unauthenticated.pipe(
-  HttpApiSchema.status(FAILURE_STATUS.Unauthenticated),
-);
-export const ForbiddenError = Forbidden.pipe(HttpApiSchema.status(FAILURE_STATUS.Forbidden));
-export const NotFoundError = NotFound.pipe(HttpApiSchema.status(FAILURE_STATUS.NotFound));
-export const ConflictError = Conflict.pipe(HttpApiSchema.status(FAILURE_STATUS.Conflict));
-export const TooLargeError = TooLarge.pipe(HttpApiSchema.status(FAILURE_STATUS.TooLarge));
-export const RateLimitedError = RateLimited.pipe(HttpApiSchema.status(FAILURE_STATUS.RateLimited));
-export const InternalErrorSchema = InternalError.pipe(
-  HttpApiSchema.status(FAILURE_STATUS.InternalError),
-);
-export const ServiceUnavailableError = ServiceUnavailable.pipe(
-  HttpApiSchema.status(FAILURE_STATUS.ServiceUnavailable),
-);
+/** An expected failure, answered with the status listed for its tag. */
+const Failure =
+  <Self>() =>
+  <Tag extends keyof typeof FAILURE_STATUS>(tag: Tag) =>
+    Schema.TaggedError<Self>()(tag, fields, { httpApiStatus: FAILURE_STATUS[tag] });
+
+export class BadRequest extends Failure<BadRequest>()("BadRequest") {}
+export class Unauthenticated extends Failure<Unauthenticated>()("Unauthenticated") {}
+export class Forbidden extends Failure<Forbidden>()("Forbidden") {}
+export class NotFound extends Failure<NotFound>()("NotFound") {}
+export class Conflict extends Failure<Conflict>()("Conflict") {}
+export class TooLarge extends Failure<TooLarge>()("TooLarge") {}
+export class RateLimited extends Failure<RateLimited>()("RateLimited") {}
+export class InternalError extends Failure<InternalError>()("InternalError") {}
+export class ServiceUnavailable extends Failure<ServiceUnavailable>()("ServiceUnavailable") {}
+
+export type ApiFailure =
+  | BadRequest
+  | Unauthenticated
+  | Forbidden
+  | NotFound
+  | Conflict
+  | TooLarge
+  | RateLimited
+  | InternalError
+  | ServiceUnavailable;

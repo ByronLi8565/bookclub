@@ -1,6 +1,7 @@
 import { getAgentByName } from "agents";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import * as Encoding from "effect/Encoding";
+import * as Record from "effect/Record";
 import {
   GroupFailureReason,
   GroupRole,
@@ -10,6 +11,7 @@ import {
   type SourceMeta,
 } from "../../shared/types/groups.ts";
 import type { SourceKind } from "../../shared/types/sources.ts";
+import { withAvatar } from "../../shared/types/profiles.ts";
 import type { Identity } from "../../shared/http/middleware.ts";
 import { groupUrlName, slugForGroup } from "../../shared/groupUrls.ts";
 import { canonicalEmail } from "../../shared/email.ts";
@@ -60,6 +62,14 @@ type GroupFailure = { ok: false; reason: GroupFailureReason };
 /** A Group Control Plane answer: the payload on success, else the refusal the HTTP seam translates. */
 export type GroupResult<A extends object = object> = ({ ok: true } & A) | GroupFailure;
 
+type SummaryResult = GroupResult<{ summary: GroupSummary }>;
+
+const refuse = (reason: GroupFailureReason): GroupFailure => ({ ok: false, reason });
+
+/** Books added before `addedBy` was recorded belong to the club's owner. */
+const attributed = (sourceMeta: Record<string, SourceMeta> | undefined, ownerId: string) =>
+  Record.map(sourceMeta ?? {}, (meta) => ({ ...meta, addedBy: meta.addedBy || ownerId }));
+
 export interface GroupView {
   group: GroupSummary;
   membership: { isMember: boolean; role: GroupRole | null };
@@ -70,9 +80,8 @@ function token(): string {
   return Encoding.encodeHex(crypto.getRandomValues(new Uint8Array(16)));
 }
 
-function rosterEntry(id: string, member: Member): RosterEntry {
-  const entry: RosterEntry = { id, name: member.name, email: member.email, role: member.role };
-  return member.avatarImageId ? { ...entry, avatarImageId: member.avatarImageId } : entry;
+function rosterEntry(id: string, { name, email, role, avatarImageId }: Member): RosterEntry {
+  return withAvatar({ id, name, email, role }, avatarImageId);
 }
 
 export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
@@ -96,12 +105,8 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     await this.schedule(0, "finishDeletion", undefined, { idempotent: true });
   }
 
-  async create(
-    displayName: string,
-    publicId: string,
-    owner: Identity,
-  ): Promise<GroupResult<{ summary: GroupSummary }>> {
-    if (this.state.groupId !== "") return { ok: false, reason: GroupFailureReason.Exists };
+  async create(displayName: string, publicId: string, owner: Identity): Promise<SummaryResult> {
+    if (this.state.groupId !== "") return refuse(GroupFailureReason.Exists);
     const now = new Date().toISOString();
     this.setState({
       ...this.initialState,
@@ -116,25 +121,43 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
       createdAt: now,
     });
     await this.indexMember(owner);
-    return { ok: true, summary: this.summary() };
+    return this.answer();
   }
 
   // The shared precondition for every member-only mutation: the group must
   // exist and the caller must already belong to it. Returning the failure shape
   // directly lets callers `if (!guard.ok) return guard;`.
   private requireMember(callerId: string): GroupResult<{ role: GroupRole }> {
-    if (this.state.groupId === "") return { ok: false, reason: GroupFailureReason.NotFound };
+    if (this.state.groupId === "") return refuse(GroupFailureReason.NotFound);
     const member = this.state.members[callerId];
-    if (!member) return { ok: false, reason: GroupFailureReason.NotMember };
+    if (!member) return refuse(GroupFailureReason.NotMember);
     return { ok: true, role: member.role };
   }
 
   private requireAction(callerId: string, action: GroupAction): GroupResult<{ role: GroupRole }> {
     const guard = this.requireMember(callerId);
     if (!guard.ok) return guard;
-    return permits(guard.role, action)
-      ? guard
-      : { ok: false, reason: GroupFailureReason.Forbidden };
+    return permits(guard.role, action) ? guard : refuse(GroupFailureReason.Forbidden);
+  }
+
+  private requireBook(
+    callerId: string,
+    sourceId: string,
+    own: GroupAction,
+    any: GroupAction,
+  ): GroupResult<{ meta: SourceMeta }> {
+    const guard = this.requireMember(callerId);
+    if (!guard.ok) return guard;
+    const meta = this.state.sourceMeta[sourceId];
+    if (!meta || !this.state.sources.includes(sourceId)) {
+      return refuse(GroupFailureReason.BadSource);
+    }
+    const action = callerId === (meta.addedBy || this.state.ownerId) ? own : any;
+    return permits(guard.role, action) ? { ok: true, meta } : refuse(GroupFailureReason.Forbidden);
+  }
+
+  private answer(): SummaryResult {
+    return { ok: true, summary: this.summary() };
   }
 
   invite(callerId: string, email: string, sourceId?: string): GroupResult<InviteLink> {
@@ -146,38 +169,37 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     if (existing) return this.inviteLink(existing[0], sourceId);
 
     const t = token();
-    this.setState({
-      ...this.state,
+    this.patchState({
       invites: { ...this.state.invites, [t]: { email: normalized, createdAt: Date.now() } },
     });
     return this.inviteLink(t, sourceId);
   }
 
-  async redeem(t: string, user: Identity): Promise<GroupResult<{ summary: GroupSummary }>> {
-    if (this.state.groupId === "") return { ok: false, reason: GroupFailureReason.NotFound };
-    if (this.state.members[user.id]) return { ok: true, summary: this.summary() };
+  async redeem(t: string, user: Identity): Promise<SummaryResult> {
+    if (this.state.groupId === "") return refuse(GroupFailureReason.NotFound);
+    if (this.state.members[user.id]) return this.answer();
 
     if (this.state.openInvite !== "" && t === this.state.openInvite) {
       await this.join(user, this.state.invites);
-      return { ok: true, summary: this.summary() };
+      return this.answer();
     }
 
     const invite = this.state.invites[t];
-    if (!invite) return { ok: false, reason: GroupFailureReason.BadInvite };
+    if (!invite) return refuse(GroupFailureReason.BadInvite);
     if (invite.email !== canonicalEmail(user.email)) {
-      return { ok: false, reason: GroupFailureReason.WrongEmail };
+      return refuse(GroupFailureReason.WrongEmail);
     }
 
     const { [t]: _used, ...rest } = this.state.invites;
     await this.join(user, rest);
-    return { ok: true, summary: this.summary() };
+    return this.answer();
   }
 
   openInvite(callerId: string, rotate: boolean, sourceId?: string): GroupResult<InviteLink> {
     const guard = this.requireAction(callerId, GroupAction.InviteMember);
     if (!guard.ok) return guard;
     if (rotate || this.state.openInvite === "") {
-      this.setState({ ...this.state, openInvite: token() });
+      this.patchState({ openInvite: token() });
     }
     return this.inviteLink(this.state.openInvite, sourceId);
   }
@@ -228,62 +250,48 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     const member = this.state.members[userId];
     if (!member) return;
     const { avatarImageId: _oldAvatar, ...base } = member;
-    const next = avatarImageId ? { ...base, name, avatarImageId } : { ...base, name };
+    const next = withAvatar({ ...base, name }, avatarImageId);
     if (next.name !== member.name || avatarImageId !== member.avatarImageId) {
-      this.setState({ ...this.state, members: { ...this.state.members, [userId]: next } });
+      this.patchState({ members: { ...this.state.members, [userId]: next } });
       await this.projectMember(userId);
     }
   }
 
-  renameGroup(callerId: string, title: string): GroupResult<{ summary: GroupSummary }> {
+  renameGroup(callerId: string, title: string): SummaryResult {
     const guard = this.requireAction(callerId, GroupAction.RenameClub);
     if (!guard.ok) return guard;
-    this.setState({ ...this.state, name: slugForGroup(title), displayName: title });
-    return { ok: true, summary: this.summary() };
+    this.patchState({ name: slugForGroup(title), displayName: title });
+    return this.answer();
   }
 
   assignPublicUrl(publicId: string): GroupSummary | null {
     if (this.state.groupId === "") return null;
     if (this.state.publicId) return this.summary();
-    this.setState({ ...this.state, name: slugForGroup(this.state.displayName), publicId });
+    this.patchState({ name: slugForGroup(this.state.displayName), publicId });
     return this.summary();
   }
 
-  renameBook(
-    callerId: string,
-    sourceId: string,
-    title: string,
-  ): GroupResult<{ summary: GroupSummary }> {
+  renameBook(callerId: string, sourceId: string, title: string): SummaryResult {
     const guard = this.requireAction(callerId, GroupAction.RenameBook);
     if (!guard.ok) return guard;
-    if (!this.state.sources.includes(sourceId))
-      return { ok: false, reason: GroupFailureReason.BadSource };
-    this.setState({ ...this.state, bookTitles: { ...this.state.bookTitles, [sourceId]: title } });
-    return { ok: true, summary: this.summary() };
+    if (!this.state.sources.includes(sourceId)) return refuse(GroupFailureReason.BadSource);
+    this.patchState({ bookTitles: { ...this.state.bookTitles, [sourceId]: title } });
+    return this.answer();
   }
 
-  resolveBookTitle(
-    callerId: string,
-    sourceId: string,
-    title: string,
-  ): GroupResult<{ summary: GroupSummary }> {
+  resolveBookTitle(callerId: string, sourceId: string, title: string): SummaryResult {
     const guard = this.requireAction(callerId, GroupAction.RenameBook);
     if (!guard.ok) return guard;
-    if (!this.state.sources.includes(sourceId))
-      return { ok: false, reason: GroupFailureReason.BadSource };
+    if (!this.state.sources.includes(sourceId)) return refuse(GroupFailureReason.BadSource);
     const meta = this.state.sourceMeta[sourceId];
-    if (!meta || (meta.title ?? "") !== "") return { ok: true, summary: this.summary() };
-    this.setState({
-      ...this.state,
-      sourceMeta: { ...this.state.sourceMeta, [sourceId]: { ...meta, title } },
-    });
-    return { ok: true, summary: this.summary() };
+    if (!meta || (meta.title ?? "") !== "") return this.answer();
+    this.patchState({ sourceMeta: { ...this.state.sourceMeta, [sourceId]: { ...meta, title } } });
+    return this.answer();
   }
 
   private async join(user: Identity, invites: Record<string, Invite>): Promise<void> {
     const now = new Date().toISOString();
-    this.setState({
-      ...this.state,
+    this.patchState({
       members: {
         ...this.state.members,
         [user.id]: { role: GroupRole.Member, name: user.name, email: user.email, joinedAt: now },
@@ -293,21 +301,15 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     await this.indexMember(user);
   }
 
-  addSource(
-    callerId: string,
-    sourceId: string,
-    meta: SourceMeta,
-  ): GroupResult<{ summary: GroupSummary }> {
+  addSource(callerId: string, sourceId: string, meta: SourceMeta): SummaryResult {
     const guard = this.requireAction(callerId, GroupAction.UploadBook);
     if (!guard.ok) return guard;
-    if (this.state.sources.includes(sourceId)) return { ok: true, summary: this.summary() };
-    const sources = [...this.state.sources, sourceId];
-    this.setState({
-      ...this.state,
-      sources,
+    if (this.state.sources.includes(sourceId)) return this.answer();
+    this.patchState({
+      sources: [...this.state.sources, sourceId],
       sourceMeta: { ...this.state.sourceMeta, [sourceId]: meta },
     });
-    return { ok: true, summary: this.summary() };
+    return this.answer();
   }
 
   membership(userId: string): { isMember: boolean; role: GroupRole | null } {
@@ -317,11 +319,11 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
 
   memberSourceKind(userId: string, sourceId: string): GroupResult<{ kind: SourceKind }> {
     if (!this.membership(userId).isMember) {
-      return { ok: false, reason: GroupFailureReason.NotMember };
+      return refuse(GroupFailureReason.NotMember);
     }
     const meta = this.state.sourceMeta?.[sourceId];
     if (this.state.groupId === "" || !this.state.sources?.includes(sourceId) || !meta) {
-      return { ok: false, reason: GroupFailureReason.BadSource };
+      return refuse(GroupFailureReason.BadSource);
     }
     return { ok: true, kind: meta.kind };
   }
@@ -338,50 +340,37 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     const target = Object.hasOwn(this.state.members, memberId)
       ? this.state.members[memberId]
       : undefined;
-    if (!target) return { ok: false, reason: GroupFailureReason.BadMember };
+    if (!target) return refuse(GroupFailureReason.BadMember);
     if (target.role === GroupRole.Owner || role === GroupRole.Owner) {
-      return { ok: false, reason: GroupFailureReason.Forbidden };
+      return refuse(GroupFailureReason.Forbidden);
     }
     const action =
       target.role === GroupRole.Admin || role === GroupRole.Admin
         ? GroupAction.ChangeAdminRole
         : GroupAction.ChangeMemberRole;
-    if (!permits(guard.role, action)) return { ok: false, reason: GroupFailureReason.Forbidden };
-    this.setState({
-      ...this.state,
-      members: { ...this.state.members, [memberId]: { ...target, role } },
-    });
+    if (!permits(guard.role, action)) return refuse(GroupFailureReason.Forbidden);
+    this.patchState({ members: { ...this.state.members, [memberId]: { ...target, role } } });
     await this.projectMember(memberId);
     return { ok: true, roster: this.roster() };
   }
 
-  async deleteSource(
-    callerId: string,
-    sourceId: string,
-  ): Promise<GroupResult<{ summary: GroupSummary }>> {
-    const guard = this.requireMember(callerId);
-    if (!guard.ok) return guard;
-    const meta = this.state.sourceMeta[sourceId];
-    if (!meta || !this.state.sources.includes(sourceId)) {
-      return { ok: false, reason: GroupFailureReason.BadSource };
-    }
-    const action =
-      callerId === (meta.addedBy || this.state.ownerId)
-        ? GroupAction.DeleteOwnBook
-        : GroupAction.DeleteAnyBook;
-    if (!permits(guard.role, action)) {
-      return { ok: false, reason: GroupFailureReason.Forbidden };
-    }
+  async deleteSource(callerId: string, sourceId: string): Promise<SummaryResult> {
+    const book = this.requireBook(
+      callerId,
+      sourceId,
+      GroupAction.DeleteOwnBook,
+      GroupAction.DeleteAnyBook,
+    );
+    if (!book.ok) return book;
     const { [sourceId]: _meta, ...sourceMeta } = this.state.sourceMeta;
     const { [sourceId]: _title, ...bookTitles } = this.state.bookTitles;
-    this.setState({
-      ...this.state,
+    this.patchState({
       sources: this.state.sources.filter((id) => id !== sourceId),
       sourceMeta,
       bookTitles,
     });
     await this.removeSourceNotes(sourceId);
-    return { ok: true, summary: this.summary() };
+    return this.answer();
   }
 
   /** Releases a deleted book's notes. Once the catalog drops the book a repeated
@@ -394,29 +383,18 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     });
   }
 
-  updateBookMetadata(
-    callerId: string,
-    sourceId: string,
-    patch: BookMetadataPatch,
-  ): GroupResult<{ summary: GroupSummary }> {
-    const guard = this.requireMember(callerId);
-    if (!guard.ok) return guard;
-    const meta = this.state.sourceMeta[sourceId];
-    if (!meta || !this.state.sources.includes(sourceId)) {
-      return { ok: false, reason: GroupFailureReason.BadSource };
-    }
-    const action =
-      callerId === (meta.addedBy || this.state.ownerId)
-        ? GroupAction.EditOwnBookMetadata
-        : GroupAction.EditAnyBookMetadata;
-    if (!permits(guard.role, action)) {
-      return { ok: false, reason: GroupFailureReason.Forbidden };
-    }
-    this.setState({
-      ...this.state,
-      sourceMeta: { ...this.state.sourceMeta, [sourceId]: { ...meta, ...patch } },
+  updateBookMetadata(callerId: string, sourceId: string, patch: BookMetadataPatch): SummaryResult {
+    const book = this.requireBook(
+      callerId,
+      sourceId,
+      GroupAction.EditOwnBookMetadata,
+      GroupAction.EditAnyBookMetadata,
+    );
+    if (!book.ok) return book;
+    this.patchState({
+      sourceMeta: { ...this.state.sourceMeta, [sourceId]: { ...book.meta, ...patch } },
     });
-    return { ok: true, summary: this.summary() };
+    return this.answer();
   }
 
   /**
@@ -427,11 +405,7 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   async deleteGroup(callerId: string): Promise<GroupResult> {
     const guard = this.requireAction(callerId, GroupAction.DeleteClub);
     if (!guard.ok) return guard;
-    const members = Object.entries(this.state.members).map(([id, member]) => ({
-      id,
-      name: member.name,
-      email: member.email,
-    }));
+    const members = this.roster().map(({ id, name, email }) => ({ id, name, email }));
     this.setState({ ...this.initialState, pendingDeletion: { members } });
     await this.schedule(0, "finishDeletion");
     return { ok: true };
@@ -463,28 +437,18 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   dataAccess(
     callerId: string,
     action: GroupAction,
-  ): GroupResult<{ groupId: string; role: GroupRole }> {
+  ): GroupResult<{ summary: GroupSummary; role: GroupRole }> {
     const access = this.requireAction(callerId, action);
-    return access.ok ? { ...access, groupId: this.state.groupId } : access;
-  }
-
-  dataAccessWithSummary(
-    callerId: string,
-    action: GroupAction,
-  ): GroupResult<{ summary: GroupSummary }> {
-    const access = this.requireAction(callerId, action);
-    return access.ok ? { ok: true, summary: this.summary() } : access;
+    return access.ok ? { ...access, summary: this.summary() } : access;
   }
 
   imageListAccess(
     callerId: string,
   ): GroupResult<{ groupId: string; names: Record<string, string> }> {
-    const access = this.dataAccess(callerId, GroupAction.ViewClub);
+    const access = this.requireAction(callerId, GroupAction.ViewClub);
     if (!access.ok) return access;
-    const names = Object.fromEntries(
-      Object.entries(this.state.members).map(([id, member]) => [id, member.name]),
-    );
-    return { ok: true, groupId: access.groupId, names };
+    const names = Record.map(this.state.members, (member) => member.name);
+    return { ok: true, groupId: this.state.groupId, names };
   }
 
   getSummary(): GroupSummary | null {
@@ -492,19 +456,11 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   }
 
   exportState(): GroupState {
-    return { ...this.state, sourceMeta: this.normalizedSourceMeta() };
+    return { ...this.state, sourceMeta: attributed(this.state.sourceMeta, this.state.ownerId) };
   }
 
   importState(state: GroupState): void {
-    this.setState({
-      ...state,
-      sourceMeta: Object.fromEntries(
-        Object.entries(state.sourceMeta ?? {}).map(([id, meta]) => [
-          id,
-          { ...meta, addedBy: meta.addedBy || state.ownerId },
-        ]),
-      ),
-    });
+    this.setState({ ...state, sourceMeta: attributed(state.sourceMeta, state.ownerId) });
   }
 
   private summary(): GroupSummary {
@@ -516,18 +472,9 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
       ownerId: this.state.ownerId,
       sources: this.state.sources ?? [],
       bookTitles: this.state.bookTitles ?? {},
-      sourceMeta: this.normalizedSourceMeta(),
+      sourceMeta: attributed(this.state.sourceMeta, this.state.ownerId),
       memberCount: Object.keys(this.state.members).length,
     };
-  }
-
-  private normalizedSourceMeta(): Record<string, SourceMeta> {
-    return Object.fromEntries(
-      Object.entries(this.state.sourceMeta ?? {}).map(([id, meta]) => [
-        id,
-        { ...meta, addedBy: meta.addedBy || this.state.ownerId },
-      ]),
-    );
   }
 
   /** Links this Group into a member's account index (AuthAgent.addGroup dedupes)

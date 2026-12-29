@@ -20,7 +20,8 @@ async function sendEmail(
   logLine: string,
 ): Promise<void> {
   if (env.EMAIL && env.EMAIL_FROM) {
-    await env.EMAIL.send({ from: env.EMAIL_FROM, ...message });
+    const html = `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#000;font-size:14px;line-height:1.5;">${message.html}</div>`;
+    await env.EMAIL.send({ from: env.EMAIL_FROM, ...message, html });
     return;
   }
   console.log(logLine);
@@ -36,11 +37,9 @@ export async function sendLoginCode(env: EmailEnv, email: string, code: string):
         `Your bookclub login code is\n${code}\n\n` +
         `It expires in 10 minutes. If you didn't request it, ignore this email.`,
       html:
-        `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#000;font-size:14px;line-height:1.5;">` +
         `<p style="margin:0;">Your bookclub login code is</p>` +
         `<p style="margin:8px 0;font-size:24px;font-weight:700;letter-spacing:3px;">${code}</p>` +
-        `<p style="margin:0;">It expires in 10 minutes. If you didn't request it, ignore this email.</p>` +
-        `</div>`,
+        `<p style="margin:0;">It expires in 10 minutes. If you didn't request it, ignore this email.</p>`,
     },
     `[auth] login code for ${email}: ${code}`,
   );
@@ -64,11 +63,9 @@ export async function sendInvite(
         `Open this link to join:\n${link}\n\n` +
         `If you didn't expect this invite, ignore this email.`,
       html:
-        `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#000;font-size:14px;line-height:1.5;">` +
         `<p style="margin:0;">You've been invited to join the "${safeDisplayName}" book club.</p>` +
         `<p style="margin:12px 0;"><a href="${safeLink}">${safeLink}</a></p>` +
-        `<p style="margin:0;">If you didn't expect this invite, ignore this email.</p>` +
-        `</div>`,
+        `<p style="margin:0;">If you didn't expect this invite, ignore this email.</p>`,
     },
     `[invite] ${groupDisplayName} invite for ${email}: ${link}`,
   );

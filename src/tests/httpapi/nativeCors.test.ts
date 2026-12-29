@@ -102,24 +102,16 @@ describe("native CORS middleware", () => {
     expect(response.headers.get("access-control-allow-origin")).toBe("https://localhost");
   });
 
-  it("passes a raw response wrapping an inner WebSocket Response through untouched", async () => {
-    const upgrade = webSocketResponse();
+  it.each([
+    ["a raw response wrapping an inner WebSocket Response", webSocketResponse(), 200],
+    ["a genuine 101 response", HttpServerResponse.empty({ status: 101 }), 101],
+  ])("passes %s through untouched", async (_, upgrade, status) => {
     const result = await runWithOrigin("capacitor://localhost", "GET", upgrade);
 
     expect(result).toBe(upgrade);
     expect(result.headers["access-control-allow-origin"]).toBeUndefined();
     expect(result.headers.vary).toBeUndefined();
-    expect(result.status).toBe(200);
-  });
-
-  it("passes a genuine 101 response through untouched", async () => {
-    const upgrade = HttpServerResponse.empty({ status: 101 });
-    const result = await runWithOrigin("capacitor://localhost", "GET", upgrade);
-
-    expect(result).toBe(upgrade);
-    expect(result.headers["access-control-allow-origin"]).toBeUndefined();
-    expect(result.headers.vary).toBeUndefined();
-    expect(result.status).toBe(101);
+    expect(result.status).toBe(status);
   });
 
   it("still decorates a raw response that carries no WebSocket", async () => {

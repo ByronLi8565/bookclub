@@ -11,6 +11,11 @@ export class ServerOwnedAgent<Env extends Cloudflare.Env, State> extends Agent<E
     if (source !== "server") throw new Error("agent state is server-owned");
   }
 
+  /** Commits `changes` over the state as it stands now, not as it was before an await. */
+  protected patchState(changes: Partial<State>): void {
+    this.setState({ ...this.state, ...changes });
+  }
+
   /**
    * Carries a committed change into the objects that project it. A failure is
    * not the caller's failure: the change already stands, so the step is queued

@@ -18,27 +18,28 @@ import {
   StoredImage,
 } from "./uploads.ts";
 import {
-  BadRequestError,
-  ConflictError,
-  ForbiddenError,
-  InternalErrorSchema,
-  NotFoundError,
-  ServiceUnavailableError,
-  TooLargeError,
-  UnauthenticatedError,
+  BadRequest,
+  Conflict,
+  Forbidden,
+  InternalError,
+  NotFound,
+  ServiceUnavailable,
+  TooLarge,
+  Unauthenticated,
 } from "./errors.ts";
 
 const Group = Schema.Struct({ group: GroupSummary });
 const GroupRef = { groupRef: Schema.String };
 const GroupErrors = [
-  BadRequestError,
-  UnauthenticatedError,
-  NotFoundError,
-  ForbiddenError,
-  ConflictError,
-  InternalErrorSchema,
-  ServiceUnavailableError,
+  BadRequest,
+  Unauthenticated,
+  NotFound,
+  Forbidden,
+  Conflict,
+  InternalError,
+  ServiceUnavailable,
 ] as const;
+const ForGroup = { params: GroupRef, error: GroupErrors };
 
 export const GroupImage = Schema.Struct({
   id: Schema.String,
@@ -61,45 +62,39 @@ export const GroupsHttp = HttpApiGroup.make("groups")
       error: GroupErrors,
     }),
     HttpApiEndpoint.get("get", "/groups/:groupRef", {
-      params: GroupRef,
+      ...ForGroup,
       success: Schema.Struct({
         group: GroupSummary,
         membership: Membership,
         members: Schema.Array(RosterEntry),
       }),
-      error: GroupErrors,
     }),
     HttpApiEndpoint.post("inviteLink", "/groups/:groupRef/invite-link", {
-      params: GroupRef,
+      ...ForGroup,
       query: {
         rotate: Schema.optionalKey(Schema.String),
         sourceId: Schema.optionalKey(Schema.String),
       },
       success: Schema.Struct({ token: Schema.String, link: Schema.String }),
-      error: GroupErrors,
     }),
     HttpApiEndpoint.put("rename", "/groups/:groupRef/title", {
-      params: GroupRef,
+      ...ForGroup,
       payload: Schema.Struct({ title: Title }),
       success: Group,
-      error: GroupErrors,
     }),
     HttpApiEndpoint.put("renameBook", "/groups/:groupRef/book/title", {
-      params: GroupRef,
+      ...ForGroup,
       payload: Schema.Struct({ sourceId: Schema.String, title: Title }),
       success: Group,
-      error: GroupErrors,
     }),
     HttpApiEndpoint.put("resolveBookTitle", "/groups/:groupRef/book/parsed-title", {
-      params: GroupRef,
+      ...ForGroup,
       payload: Schema.Struct({ sourceId: Schema.String, title: Title }),
       success: Group,
-      error: GroupErrors,
     }),
     HttpApiEndpoint.post("invite", "/groups/:groupRef/invite", {
-      params: GroupRef,
+      ...ForGroup,
       payload: Schema.Struct({ email: Email, sourceId: Schema.optionalKey(Schema.String) }),
-      error: GroupErrors,
     }),
     HttpApiEndpoint.put("setMemberRole", "/groups/:groupRef/members/:memberId/role", {
       params: { ...GroupRef, memberId: Schema.String },
@@ -108,10 +103,9 @@ export const GroupsHttp = HttpApiGroup.make("groups")
       error: GroupErrors,
     }),
     HttpApiEndpoint.post("join", "/groups/:groupRef/join", {
-      params: GroupRef,
+      ...ForGroup,
       payload: Schema.Struct({ token: Schema.String }),
       success: Group,
-      error: GroupErrors,
     }),
     HttpApiEndpoint.put("uploadBook", "/groups/:groupRef/book", {
       params: GroupRef,
@@ -122,13 +116,12 @@ export const GroupsHttp = HttpApiGroup.make("groups")
       },
       payload: FileUpload(MAX_BOOK_UPLOAD_BYTES),
       success: Schema.Struct({ hash: Schema.String }),
-      error: [TooLargeError, ...GroupErrors],
+      error: [TooLarge, ...GroupErrors],
     }),
     HttpApiEndpoint.get("book", "/groups/:groupRef/book", {
-      params: GroupRef,
+      ...ForGroup,
       query: { sourceId: Schema.optionalKey(Schema.String) },
       success: StreamBytes,
-      error: GroupErrors,
     }),
     HttpApiEndpoint.delete("deleteBook", "/groups/:groupRef/book/:sourceId", {
       params: { ...GroupRef, sourceId: Schema.String },
@@ -141,17 +134,16 @@ export const GroupsHttp = HttpApiGroup.make("groups")
       success: Group,
       error: GroupErrors,
     }),
-    HttpApiEndpoint.delete("delete", "/groups/:groupRef", { params: GroupRef, error: GroupErrors }),
+    HttpApiEndpoint.delete("delete", "/groups/:groupRef", ForGroup),
     HttpApiEndpoint.post("uploadImage", "/groups/:groupRef/images", {
       params: GroupRef,
       payload: FileUpload(MAX_IMAGE_UPLOAD_BYTES),
       success: Created(StoredImage),
-      error: [TooLargeError, ...GroupErrors],
+      error: [TooLarge, ...GroupErrors],
     }),
     HttpApiEndpoint.get("images", "/groups/:groupRef/images", {
-      params: GroupRef,
+      ...ForGroup,
       success: Schema.Struct({ images: Schema.Array(GroupImage), totalSize: Schema.Number }),
-      error: GroupErrors,
     }),
     HttpApiEndpoint.delete("deleteImage", "/groups/:groupRef/images/:imageId", {
       params: { ...GroupRef, imageId: ImageId },
@@ -165,7 +157,7 @@ export const GroupsHttp = HttpApiGroup.make("groups")
     HttpApiEndpoint.get("exportBackup", "/groups/:groupRef/backup", {
       params: GroupRef,
       success: StreamBytes,
-      error: [TooLargeError, ...GroupErrors],
+      error: [TooLarge, ...GroupErrors],
     }),
     HttpApiEndpoint.put("restoreBackup", "/groups/:groupRef/backup", {
       params: GroupRef,
@@ -175,7 +167,7 @@ export const GroupsHttp = HttpApiGroup.make("groups")
         images: Schema.Number,
         createdAt: Schema.String,
       }),
-      error: [TooLargeError, ...GroupErrors],
+      error: [TooLarge, ...GroupErrors],
     }),
   )
   .middleware(Authentication);

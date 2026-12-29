@@ -1,6 +1,4 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { mintSessionToken } from "../../server/auth/cookies.ts";
-import type { Env } from "../../server/env.ts";
 import { bookclubHttpFallback } from "../../server/http/live.ts";
 import { REGISTRY_ID } from "../../server/state/registryId.ts";
 import {
@@ -9,6 +7,7 @@ import {
   MAX_IMAGE_UPLOAD_BYTES,
   UPLOAD_FILE_FIELD,
 } from "../../shared/http/uploads.ts";
+import { reader, sendSigned, workerEnv } from "../fixtures/worker.ts";
 
 const agents = vi.hoisted(() => new Map<string, object>());
 // The `agents` SDK is imported directly by every handler; workerSeam.test.ts says why it is replaced.
@@ -17,13 +16,6 @@ vi.mock("agents", () => ({
   getAgentByName: (_namespace: DurableObjectNamespace, name: string) => agents.get(name),
 }));
 
-const user = {
-  id: "user-1",
-  email: "reader@example.com",
-  displayName: "Reader",
-  groupIds: [],
-  createdAt: "2026-08-15T00:00:00.000Z",
-};
 const groupId = "01J00000000000000000000000";
 
 /** Every object the Worker wrote, by the size and sum of the bytes that reached the bucket. */
@@ -37,18 +29,10 @@ const bucket = {
     return Promise.resolve({});
   },
 };
-const env: Env = Object.assign(Object.create(null), {
-  SESSION_HMAC_SECRET: "upload-secret",
-  IMAGES: bucket,
-  BOOKS: bucket,
-});
-agents.set(user.email, { setAvatarImageId: () => user });
-
+const env = Object.assign(workerEnv(), { IMAGES: bucket, BOOKS: bucket });
+agents.set(reader.email, { setAvatarImageId: () => reader });
 agents.set(REGISTRY_ID, { resolvePublicId: () => groupId });
-agents.set(groupId, {
-  dataAccess: () => ({ ok: true, groupId, role: "owner" }),
-  dataAccessWithSummary: () => ({ ok: true, summary: { groupId } }),
-});
+agents.set(groupId, { dataAccess: () => ({ ok: true, role: "owner", summary: { groupId } }) });
 
 afterEach(() => {
   stored.length = 0;
@@ -84,18 +68,13 @@ const uploadBody = (
   });
 };
 
-const send = async (method: string, path: string, body: ReadableStream): Promise<Response> => {
-  const init: RequestInit & { duplex: "half" } = {
+const upload = (method: string, path: string, body: ReadableStream): Promise<Response> =>
+  sendSigned(env, path, {
     method,
     body,
     duplex: "half",
-    headers: {
-      authorization: `Bearer ${await mintSessionToken(env, user)}`,
-      "content-type": `multipart/form-data; boundary=${BOUNDARY}`,
-    },
-  };
-  return bookclubHttpFallback.handler(new Request(`https://bookclub.test${path}`, init), env);
-};
+    headers: { "content-type": `multipart/form-data; boundary=${BOUNDARY}` },
+  });
 
 const expectTooLarge = async (response: Response): Promise<void> => {
   expect(response.status).toBe(413);
@@ -112,7 +91,7 @@ describe.each(imageRoutes)("uploading %s", (_, method, path) => {
   it.each([4 * 1024, NETWORK_CHUNK, Infinity])(
     "stores a file exactly at the limit whole, in chunks of %d bytes",
     async (chunkSize) => {
-      const response = await send(
+      const response = await upload(
         method,
         path,
         uploadBody(MAX_IMAGE_UPLOAD_BYTES, "image/png", chunkSize),
@@ -131,13 +110,17 @@ describe.each(imageRoutes)("uploading %s", (_, method, path) => {
     [3 * MAX_IMAGE_UPLOAD_BYTES, Infinity],
   ])("refuses a file %d bytes over the limit in chunks of %d", async (excess, chunkSize) => {
     await expectTooLarge(
-      await send(method, path, uploadBody(MAX_IMAGE_UPLOAD_BYTES + excess, "image/png", chunkSize)),
+      await upload(
+        method,
+        path,
+        uploadBody(MAX_IMAGE_UPLOAD_BYTES + excess, "image/png", chunkSize),
+      ),
     );
   });
 });
 
 it("refuses an upload whose body stops short of its end", async () => {
-  const response = await send(
+  const response = await upload(
     "PUT",
     "/me/avatar",
     uploadBody(1_000_000, "image/png", NETWORK_CHUNK, 500_000),
@@ -153,7 +136,7 @@ it.each([
   "refuses a %s over its limit",
   async (route, limit, contentType) => {
     const body = uploadBody(limit + 1024 * 1024, contentType, 1024 * 1024);
-    await expectTooLarge(await send("PUT", `/groups/club-abc123/${route}`, body));
+    await expectTooLarge(await upload("PUT", `/groups/club-abc123/${route}`, body));
   },
   30_000,
 );

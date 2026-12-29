@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { selectStaleBackups, type RetainableBackup } from "../server/backupRetention.ts";
 
 const NOW = Date.parse("2026-06-30T12:00:00.000Z");
@@ -9,37 +9,28 @@ function at(ageMs: number, key: string): RetainableBackup {
   return { key, uploaded: NOW - ageMs };
 }
 
-describe("selectStaleBackups", () => {
-  it("keeps every snapshot from the last 24h", () => {
-    const backups = [at(1 * HOUR, "a"), at(12 * HOUR, "b"), at(23 * HOUR, "c")];
-    expect(selectStaleBackups(backups, NOW)).toEqual([]);
-  });
-
-  it("keeps only the newest snapshot per day in the 1-7 day tier", () => {
-    const backups = [
-      at(3 * DAY + 2 * HOUR, "newer-same-day"),
-      at(3 * DAY + 8 * HOUR, "older-same-day"),
-    ];
-    expect(selectStaleBackups(backups, NOW)).toEqual(["older-same-day"]);
-  });
-
-  it("keeps only the newest snapshot per week in the 7-30 day tier", () => {
-    const backups = [at(15 * DAY, "newer-same-week"), at(15 * DAY + 3 * HOUR, "older-same-week")];
-    expect(selectStaleBackups(backups, NOW)).toEqual(["older-same-week"]);
-  });
-
-  it("deletes everything older than 30 days", () => {
-    const backups = [at(31 * DAY, "x"), at(90 * DAY, "y")];
-    expect(selectStaleBackups(backups, NOW).toSorted()).toEqual(["x", "y"]);
-  });
-
-  it("retains across tiers without dropping representatives", () => {
-    const backups = [
-      at(2 * HOUR, "recent"),
-      at(2 * DAY, "day-keep"),
-      at(20 * DAY, "week-keep"),
-      at(45 * DAY, "too-old"),
-    ];
-    expect(selectStaleBackups(backups, NOW)).toEqual(["too-old"]);
-  });
+it.each([
+  [
+    "keeps every snapshot from the last 24h",
+    [at(1 * HOUR, "a"), at(12 * HOUR, "b"), at(23 * HOUR, "c")],
+    [],
+  ],
+  [
+    "keeps only the newest snapshot per day in the 1-7 day tier",
+    [at(3 * DAY + 2 * HOUR, "newer"), at(3 * DAY + 8 * HOUR, "older")],
+    ["older"],
+  ],
+  [
+    "keeps only the newest snapshot per week in the 7-30 day tier",
+    [at(15 * DAY, "newer"), at(15 * DAY + 3 * HOUR, "older")],
+    ["older"],
+  ],
+  ["deletes everything older than 30 days", [at(31 * DAY, "x"), at(90 * DAY, "y")], ["x", "y"]],
+  [
+    "retains across tiers without dropping representatives",
+    [at(2 * HOUR, "recent"), at(2 * DAY, "day"), at(20 * DAY, "week"), at(45 * DAY, "too-old")],
+    ["too-old"],
+  ],
+])("%s", (_, backups, stale) => {
+  expect(selectStaleBackups(backups, NOW).toSorted()).toEqual(stale);
 });

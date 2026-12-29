@@ -4,13 +4,12 @@ import { HttpApiBuilder } from "effect/unstable/httpapi";
 import { monotonicFactory } from "ulidx";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
 import { NotFound } from "../../shared/http/errors.ts";
-import { CurrentIdentity } from "../../shared/http/middleware.ts";
+import { CurrentIdentity, type Identity } from "../../shared/http/middleware.ts";
 import { sendInvite } from "../services/email.ts";
 import type { GroupAgent } from "../state/GroupAgent.ts";
-import { CloudflareEnv } from "./cloudflare.ts";
 import * as GroupData from "./groupDataHandlers.ts";
-import { ensurePublicUrl, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
-import { groupAgent, groupCall, io, myAccount } from "./io.ts";
+import { ensurePublicUrl, onGroup, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
+import { groupAgent, groupCall, io, myAccount, withEnv } from "./io.ts";
 
 const ulid = monotonicFactory();
 
@@ -23,26 +22,22 @@ const groupInviteUrl = (
   return new URL(`/clubs/${invite.clubRef}?${query}`, request.originalUrl).href;
 };
 
+type SummaryAnswer = ReturnType<GroupAgent["renameGroup"]>;
+
 /** Runs a member's change against the club behind `groupRef` and answers with the new summary. */
-const changeGroup = Effect.fn("changeGroup")(function* (
+const changeGroup = (
   groupRef: string,
   change: (
     group: DurableObjectStub<GroupAgent>,
-    callerId: string,
-  ) => ReturnType<GroupAgent["renameGroup"]> | Promise<ReturnType<GroupAgent["renameGroup"]>>,
-) {
-  const me = yield* CurrentIdentity;
-  const group = yield* resolveGroupAgent(groupRef);
-  const { summary } = yield* groupCall(async () => await change(group, me.id));
-  return { group: summary };
-});
+    me: Identity,
+  ) => SummaryAnswer | Promise<SummaryAnswer>,
+) => Effect.map(onGroup(groupRef, change), ({ summary }) => ({ group: summary }));
 
 export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handlers) =>
   handlers
     .handle("list", () =>
       Effect.gen(function* () {
-        const auth = yield* myAccount;
-        const ids = yield* io(() => auth.getGroupIds());
+        const ids = yield* myAccount((account) => account.getGroupIds());
         const entries = yield* Effect.forEach(
           ids,
           (id) =>
@@ -80,85 +75,65 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     )
     .handle("inviteLink", ({ params, query }) =>
       Effect.gen(function* () {
-        const me = yield* CurrentIdentity;
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const group = yield* resolveGroupAgent(params.groupRef);
-        const invite = yield* groupCall(() =>
+        const invite = yield* onGroup(params.groupRef, (group, me) =>
           group.openInvite(me.id, query.rotate === "1", query.sourceId),
         );
         return { token: invite.token, link: groupInviteUrl(request, invite) };
       }),
     )
     .handle("rename", ({ params, payload }) =>
-      changeGroup(params.groupRef, (group, callerId) => group.renameGroup(callerId, payload.title)),
+      changeGroup(params.groupRef, (group, me) => group.renameGroup(me.id, payload.title)),
     )
     .handle("renameBook", ({ params, payload }) =>
-      changeGroup(params.groupRef, (group, callerId) =>
-        group.renameBook(callerId, payload.sourceId, payload.title),
+      changeGroup(params.groupRef, (group, me) =>
+        group.renameBook(me.id, payload.sourceId, payload.title),
       ),
     )
     .handle("resolveBookTitle", ({ params, payload }) =>
-      changeGroup(params.groupRef, (group, callerId) =>
-        group.resolveBookTitle(callerId, payload.sourceId, payload.title),
+      changeGroup(params.groupRef, (group, me) =>
+        group.resolveBookTitle(me.id, payload.sourceId, payload.title),
       ),
     )
     .handle("invite", ({ params, payload }) =>
       Effect.gen(function* () {
-        const env = yield* CloudflareEnv;
-        const me = yield* CurrentIdentity;
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const group = yield* resolveGroupAgent(params.groupRef);
-        const invite = yield* groupCall(() => group.invite(me.id, payload.email, payload.sourceId));
-        yield* io(() =>
+        const invite = yield* onGroup(params.groupRef, (group, me) =>
+          group.invite(me.id, payload.email, payload.sourceId),
+        );
+        yield* withEnv((env) =>
           sendInvite(env, payload.email, invite.displayName, groupInviteUrl(request, invite)),
         );
       }),
     )
     .handle("setMemberRole", ({ params, payload }) =>
-      Effect.gen(function* () {
-        const me = yield* CurrentIdentity;
-        const group = yield* resolveGroupAgent(params.groupRef);
-        const { roster } = yield* groupCall(() =>
+      Effect.map(
+        onGroup(params.groupRef, (group, me) =>
           group.setMemberRole(me.id, params.memberId, payload.role),
-        );
-        return { members: roster };
-      }),
-    )
-    .handle("join", ({ params, payload }) =>
-      Effect.gen(function* () {
-        const me = yield* CurrentIdentity;
-        const group = yield* resolveGroupAgent(params.groupRef);
-        const { summary } = yield* groupCall(() => group.redeem(payload.token, me));
-        return { group: summary };
-      }),
-    )
-    .handle("deleteBook", ({ params }) =>
-      changeGroup(params.groupRef, (group, callerId) =>
-        group.deleteSource(callerId, params.sourceId),
+        ),
+        ({ roster }) => ({ members: roster }),
       ),
     )
+    .handle("join", ({ params, payload }) =>
+      changeGroup(params.groupRef, (group, me) => group.redeem(payload.token, me)),
+    )
+    .handle("deleteBook", ({ params }) =>
+      changeGroup(params.groupRef, (group, me) => group.deleteSource(me.id, params.sourceId)),
+    )
     .handle("updateBookMetadata", ({ params, payload }) =>
-      changeGroup(params.groupRef, (group, callerId) =>
-        group.updateBookMetadata(callerId, params.sourceId, payload),
+      changeGroup(params.groupRef, (group, me) =>
+        group.updateBookMetadata(me.id, params.sourceId, payload),
       ),
     )
     .handle("delete", ({ params }) =>
-      Effect.gen(function* () {
-        const me = yield* CurrentIdentity;
-        const group = yield* resolveGroupAgent(params.groupRef);
-        yield* groupCall(() => group.deleteGroup(me.id));
-      }),
+      Effect.asVoid(onGroup(params.groupRef, (group, me) => group.deleteGroup(me.id))),
     )
-    .handle("uploadBook", ({ params, headers, payload }) =>
-      GroupData.uploadBook(params.groupRef, headers, payload),
-    )
-    .handleRaw("book", ({ params, query }) => GroupData.book(params.groupRef, query.sourceId))
-    .handle("uploadImage", ({ params, payload }) => GroupData.uploadImage(params.groupRef, payload))
-    .handle("images", ({ params }) => GroupData.images(params.groupRef))
-    .handle("deleteImage", ({ params }) => GroupData.deleteImage(params.groupRef, params.imageId))
-    .handleRaw("image", ({ params }) => GroupData.image(params.groupRef, params.imageId))
-    .handleRaw("exportBackup", ({ params }) => GroupData.exportBackup(params.groupRef))
-    .handle("restoreBackup", ({ params, payload }) =>
-      GroupData.restoreBackup(params.groupRef, payload),
-    ),
+    .handle("uploadBook", GroupData.uploadBook)
+    .handleRaw("book", GroupData.book)
+    .handle("uploadImage", GroupData.uploadImage)
+    .handle("images", GroupData.images)
+    .handle("deleteImage", GroupData.deleteImage)
+    .handleRaw("image", GroupData.image)
+    .handleRaw("exportBackup", GroupData.exportBackup)
+    .handle("restoreBackup", GroupData.restoreBackup),
 );

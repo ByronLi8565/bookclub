@@ -3,6 +3,8 @@ import { Effect } from "effect";
 import { Conflict, Forbidden, InternalError, NotFound } from "../../shared/http/errors.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { GroupFailureReason } from "../../shared/types/groups.ts";
+import type { Env } from "../env.ts";
+import type { AuthAgent } from "../state/AuthAgent.ts";
 import { REGISTRY_ID } from "../state/registryId.ts";
 import { CloudflareEnv } from "./cloudflare.ts";
 
@@ -23,18 +25,23 @@ export const io = <F extends () => unknown>(
     Effect.mapError(() => new InternalError({ error: "internal_error" })),
   );
 
-export const authAgent = (email: string) =>
-  Effect.flatMap(CloudflareEnv, (env) => io(() => getAgentByName(env.AuthAgent, email)));
-export const myAccount = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
-export const groupAgent = (groupId: string) =>
-  Effect.flatMap(CloudflareEnv, (env) => io(() => getAgentByName(env.GroupAgent, groupId)));
-export const noteAgent = (groupId: string) =>
-  Effect.flatMap(CloudflareEnv, (env) => io(() => getAgentByName(env.NoteAgent, groupId)));
-export const groupRegistry = Effect.flatMap(CloudflareEnv, (env) =>
-  io(() => getAgentByName(env.GroupRegistry, REGISTRY_ID)),
-);
+/** One platform call against the request's bindings. */
+export const withEnv = <A>(use: (env: Env) => A) =>
+  Effect.flatMap(CloudflareEnv, (env) => io(() => use(env)));
 
-export const groupFailure = (reason: GroupFailureReason) => {
+export const authAgent = (email: string) => withEnv((env) => getAgentByName(env.AuthAgent, email));
+export const groupAgent = (groupId: string) =>
+  withEnv((env) => getAgentByName(env.GroupAgent, groupId));
+export const noteAgent = (groupId: string) =>
+  withEnv((env) => getAgentByName(env.NoteAgent, groupId));
+export const groupRegistry = withEnv((env) => getAgentByName(env.GroupRegistry, REGISTRY_ID));
+
+export const accountAgent = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
+/** One call on the signed-in caller's own account. */
+export const myAccount = <A>(use: (account: DurableObjectStub<AuthAgent>) => A) =>
+  Effect.flatMap(accountAgent, (account) => io(() => use(account)));
+
+const groupFailure = (reason: GroupFailureReason) => {
   switch (reason) {
     case GroupFailureReason.Exists:
       return new Conflict({ error: reason });

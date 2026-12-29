@@ -5,8 +5,13 @@
  * every other server module.
  */
 
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Past the first day, each tier keeps the newest snapshot of every bucket. */
+const TIERS = [
+  { maxAge: 7 * DAY_MS, bucketMs: DAY_MS },
+  { maxAge: 30 * DAY_MS, bucketMs: 7 * DAY_MS },
+];
 
 export interface RetainableBackup {
   key: string;
@@ -18,26 +23,16 @@ export interface RetainableBackup {
 // month, and discard anything older. Returns the keys that should be deleted.
 export function selectStaleBackups(backups: RetainableBackup[], now: number): string[] {
   const newestFirst = backups.toSorted((a, b) => b.uploaded - a.uploaded);
-  const seenDailyBuckets = new Set<number>();
-  const seenWeeklyBuckets = new Set<number>();
+  const kept = new Set<string>();
   const stale: string[] = [];
 
   for (const backup of newestFirst) {
     const age = now - backup.uploaded;
-    if (age < DAY_MS) continue; // recent: keep all
-    if (age < 7 * DAY_MS) {
-      // Keep the newest snapshot in each day bucket, drop the rest.
-      const bucket = Math.floor(backup.uploaded / DAY_MS);
-      if (seenDailyBuckets.has(bucket)) stale.push(backup.key);
-      else seenDailyBuckets.add(bucket);
-    } else if (age < 30 * DAY_MS) {
-      // Keep the newest snapshot in each week bucket, drop the rest.
-      const bucket = Math.floor(backup.uploaded / (7 * DAY_MS));
-      if (seenWeeklyBuckets.has(bucket)) stale.push(backup.key);
-      else seenWeeklyBuckets.add(bucket);
-    } else {
-      stale.push(backup.key); // older than 30 days
-    }
+    if (age < DAY_MS) continue;
+    const tier = TIERS.find(({ maxAge }) => age < maxAge);
+    const bucket = tier && `${tier.bucketMs}:${Math.floor(backup.uploaded / tier.bucketMs)}`;
+    if (bucket === undefined || kept.has(bucket)) stale.push(backup.key);
+    else kept.add(bucket);
   }
   return stale;
 }

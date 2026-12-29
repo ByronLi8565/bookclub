@@ -1,4 +1,5 @@
 import { getAgentByName } from "agents";
+import * as Record from "effect/Record";
 import { canonicalEmail } from "../shared/email.ts";
 import type { NoteState } from "../shared/notes/noteState.ts";
 import type { Env } from "./env.ts";
@@ -6,6 +7,7 @@ import type { AuthState } from "./state/AuthAgent.ts";
 import type { GroupState } from "./state/GroupAgent.ts";
 import type { RegistryState } from "./state/GroupRegistry.ts";
 import { REGISTRY_ID } from "./state/registryId.ts";
+import { listObjects } from "./services/r2.ts";
 import { selectStaleBackups } from "./backupRetention.ts";
 
 // A full, self-contained snapshot of every Durable Object's state. Durable
@@ -26,46 +28,45 @@ const LATEST_KEY = `${PREFIX}latest.json`;
 // The registry maps slugs and public ids to group ids; the union of both is the
 // set of all live groups.
 function groupIdsFrom(registry: RegistryState): string[] {
-  const ids = new Set<string>();
-  for (const id of Object.values(registry.names ?? {})) ids.add(id);
-  for (const id of Object.values(registry.publicIds ?? {})) ids.add(id);
-  return [...ids];
+  return [
+    ...new Set([
+      ...Object.values(registry.names ?? {}),
+      ...Object.values(registry.publicIds ?? {}),
+    ]),
+  ];
 }
+
+async function readAll<A>(
+  names: Iterable<string>,
+  read: (name: string) => Promise<A>,
+): Promise<Record<string, A>> {
+  return Object.fromEntries(
+    await Promise.all([...names].map(async (name) => [name, await read(name)] as const)),
+  );
+}
+
+const counts = (snapshot: BackupSnapshot) => ({
+  groups: Object.keys(snapshot.groups).length,
+  notes: Object.keys(snapshot.notes).length,
+  auth: Object.keys(snapshot.auth).length,
+});
 
 async function collectSnapshot(env: Env): Promise<BackupSnapshot> {
   const registry = await (await getAgentByName(env.GroupRegistry, REGISTRY_ID)).exportState();
 
-  const groups: Record<string, GroupState> = {};
-  const emails = new Set<string>();
-
-  const groupEntries = await Promise.all(
-    groupIdsFrom(registry).map(async (id) => ({
-      id,
-      state: await (await getAgentByName(env.GroupAgent, id)).exportState(),
-    })),
+  const states = await readAll(groupIdsFrom(registry), async (id) =>
+    (await getAgentByName(env.GroupAgent, id)).exportState(),
   );
-  const liveGroups = groupEntries.filter(({ state }) => state.groupId !== "");
-  for (const { id, state: groupState } of liveGroups) {
-    groups[id] = groupState;
-    for (const member of Object.values(groupState.members)) {
-      emails.add(canonicalEmail(member.email));
-    }
-  }
-  const noteEntries = await Promise.all(
-    liveGroups.map(
-      async ({ id }) =>
-        [id, await (await getAgentByName(env.NoteAgent, id)).exportState()] as const,
-    ),
+  const groups = Record.filter(states, (state) => state.groupId !== "");
+  const notes = await readAll(Object.keys(groups), async (id) =>
+    (await getAgentByName(env.NoteAgent, id)).exportState(),
   );
-  const notes = Object.fromEntries(noteEntries);
-
-  const authEntries = await Promise.all(
-    [...emails].map(
-      async (email) =>
-        [email, await (await getAgentByName(env.AuthAgent, email)).exportState()] as const,
-    ),
+  const emails = Object.values(groups).flatMap((group) =>
+    Object.values(group.members).map((member) => canonicalEmail(member.email)),
   );
-  const auth = Object.fromEntries(authEntries);
+  const auth = await readAll(new Set(emails), async (email) =>
+    (await getAgentByName(env.AuthAgent, email)).exportState(),
+  );
 
   return { version: 1, takenAt: new Date().toISOString(), registry, groups, notes, auth };
 }
@@ -87,27 +88,11 @@ export async function backupAll(env: Env) {
   } catch (error) {
     console.error("backup prune failed", error);
   }
-  return {
-    key,
-    takenAt: snapshot.takenAt,
-    groups: Object.keys(snapshot.groups).length,
-    notes: Object.keys(snapshot.notes).length,
-    auth: Object.keys(snapshot.auth).length,
-    pruned,
-  };
+  return { key, takenAt: snapshot.takenAt, ...counts(snapshot), pruned };
 }
 
-// R2 list() truncates at 1000 objects per page; without pagination both
-// listing and pruning would silently ignore everything past the first page.
 async function listSnapshotObjects(env: Env): Promise<R2Object[]> {
-  const objects: R2Object[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await env.BACKUPS.list({ prefix: PREFIX, cursor });
-    objects.push(...page.objects);
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  return objects.filter((o) => o.key !== LATEST_KEY);
+  return (await listObjects(env.BACKUPS, { prefix: PREFIX })).filter((o) => o.key !== LATEST_KEY);
 }
 
 export async function listBackups(env: Env) {
@@ -148,11 +133,5 @@ export async function restoreFrom(env: Env, key: string) {
     ),
   ]);
 
-  return {
-    key,
-    takenAt: snapshot.takenAt,
-    groups: Object.keys(snapshot.groups).length,
-    notes: Object.keys(snapshot.notes).length,
-    auth: Object.keys(snapshot.auth).length,
-  };
+  return { key, takenAt: snapshot.takenAt, ...counts(snapshot) };
 }

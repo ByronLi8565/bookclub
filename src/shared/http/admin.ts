@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi";
-import { BadRequestError, ForbiddenError, InternalErrorSchema, NotFoundError } from "./errors.ts";
+import { BadRequest, Forbidden, InternalError, NotFound } from "./errors.ts";
 import { Administration } from "./middleware.ts";
 
 const RestoreResult = Schema.Struct({
@@ -16,7 +16,7 @@ export const AdminHttp = HttpApiGroup.make("admin")
   .add(
     HttpApiEndpoint.post("backup", "/admin/backup", {
       success: BackupResult,
-      error: [ForbiddenError, InternalErrorSchema],
+      error: [Forbidden, InternalError],
     }),
     HttpApiEndpoint.get("backups", "/admin/backups", {
       success: Schema.Struct({
@@ -24,16 +24,16 @@ export const AdminHttp = HttpApiGroup.make("admin")
           Schema.Struct({ key: Schema.String, size: Schema.Number, uploaded: Schema.String }),
         ),
       }),
-      error: [ForbiddenError, InternalErrorSchema],
+      error: [Forbidden, InternalError],
     }),
     HttpApiEndpoint.post("prune", "/admin/prune", {
       success: Schema.Struct({ deleted: Schema.Number, kept: Schema.Number }),
-      error: [ForbiddenError, InternalErrorSchema],
+      error: [Forbidden, InternalError],
     }),
     HttpApiEndpoint.post("restore", "/admin/restore", {
       payload: Schema.Struct({ key: Schema.String }),
       success: RestoreResult,
-      error: [ForbiddenError, BadRequestError, NotFoundError, InternalErrorSchema],
+      error: [Forbidden, BadRequest, NotFound, InternalError],
     }),
   )
   .middleware(Administration);

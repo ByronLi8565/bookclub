@@ -1,15 +1,13 @@
 import type { Env } from "../env.ts";
 import type { Identity } from "../../shared/http/middleware.ts";
+import { withAvatar } from "../../shared/types/profiles.ts";
 import type { User } from "../state/AuthAgent.ts";
 import { SESSION_TTL_MS, signSession, verifySession } from "./session.ts";
 
 const SESSION_COOKIE = "bc_session";
 
-export function publicUser(user: User) {
-  return user.avatarImageId
-    ? { id: user.id, email: user.email, name: user.displayName, avatarImageId: user.avatarImageId }
-    : { id: user.id, email: user.email, name: user.displayName };
-}
+export const publicUser = ({ id, email, displayName, avatarImageId }: User) =>
+  withAvatar({ id, email, name: displayName }, avatarImageId);
 
 export async function mintSessionToken(env: Env, user: User): Promise<string> {
   const exp = Date.now() + SESSION_TTL_MS;
@@ -24,17 +22,13 @@ export async function sessionCredentials(
   user: User,
 ): Promise<{ cookie: string; token: string }> {
   const token = await mintSessionToken(env, user);
-  return { cookie: sessionCookie(token), token };
+  return { cookie: secureCookie(SESSION_COOKIE, token, SESSION_TTL_MS), token };
 }
 
-function sessionCookie(token: string): string {
-  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
-  return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
-}
+export const secureCookie = (name: string, value: string, maxAgeMs: number): string =>
+  `${name}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
 
-export function clearedCookie(): string {
-  return `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
-}
+export const clearedCookie = (): string => secureCookie(SESSION_COOKIE, "", 0);
 
 /** One cookie's value out of a `Cookie` header. */
 export function cookieValue(header: string | null | undefined, name: string): string | null {

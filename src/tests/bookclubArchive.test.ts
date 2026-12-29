@@ -68,6 +68,19 @@ function source(): CreateBookclubArchiveInput {
   };
 }
 
+/** Exports `source`, lets `edit` tamper with the files inside, and reads the result back. */
+async function decodeEdited(edit: (files: Record<string, Uint8Array>) => void) {
+  const files = unzipSync(await exportArchive(source()));
+  edit(files);
+  return await decodeBookclubArchive(zipSync(files));
+}
+
+async function decodeExported(changes: Partial<CreateBookclubArchiveInput>) {
+  const decoded = await decodeBookclubArchive(await exportArchive({ ...source(), ...changes }));
+  if (!decoded.ok) throw new Error(decoded.error);
+  return decoded.value;
+}
+
 async function exportArchive(input: CreateBookclubArchiveInput): Promise<Uint8Array> {
   const archive = await createBookclubArchive(input);
   if (!archive.ok) throw new Error(archive.error);
@@ -77,12 +90,10 @@ async function exportArchive(input: CreateBookclubArchiveInput): Promise<Uint8Ar
 describe(".bookclub archives", () => {
   it("round-trips Markdown bodies, note metadata, and images", async () => {
     const archive = await exportArchive(source());
-    const decoded = await decodeBookclubArchive(archive);
-    expect(decoded.ok).toBe(true);
-    if (!decoded.ok) return;
-    expect(decoded.value.manifest.format).toBe("bookclub-backup");
-    expect(decoded.value.notes).toEqual(source().notes);
-    expect(decoded.value.images[0]?.bytes).toEqual(new Uint8Array([1, 2, 3]));
+    const decoded = await decodeExported({});
+    expect(decoded.manifest.format).toBe("bookclub-backup");
+    expect(decoded.notes).toEqual(source().notes);
+    expect(decoded.images[0]?.bytes).toEqual(new Uint8Array([1, 2, 3]));
     expect(Object.keys(unzipSync(archive)).toSorted()).toEqual([
       `images/${IMAGE_ID}.webp`,
       "manifest.json",
@@ -92,28 +103,21 @@ describe(".bookclub archives", () => {
   });
 
   it("rejects an unsupported format version", async () => {
-    const archive = await exportArchive(source());
-    const files = unzipSync(archive);
-    const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
-    manifest.version = 2;
-    files["manifest.json"] = strToU8(JSON.stringify(manifest));
-    const decoded = await decodeBookclubArchive(zipSync(files));
+    const decoded = await decodeEdited((files) => {
+      const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
+      files["manifest.json"] = strToU8(JSON.stringify({ ...manifest, version: 2 }));
+    });
     expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.UnsupportedVersion });
   });
 
   it("keeps a note whose image is gone, with its reference intact", async () => {
-    const input = { ...source(), images: [] };
-    const decoded = await decodeBookclubArchive(await exportArchive(input));
-    if (!decoded.ok) throw new Error(decoded.error);
-    expect(decoded.value.notes).toEqual(source().notes);
-    expect(decoded.value.images).toEqual([]);
+    const decoded = await decodeExported({ images: [] });
+    expect(decoded.notes).toEqual(source().notes);
+    expect(decoded.images).toEqual([]);
   });
 
   it("keeps a note whose book has been deleted", async () => {
-    const input = { ...source(), books: [] };
-    const decoded = await decodeBookclubArchive(await exportArchive(input));
-    if (!decoded.ok) throw new Error(decoded.error);
-    expect(decoded.value.notes).toEqual(source().notes);
+    expect((await decodeExported({ books: [] })).notes).toEqual(source().notes);
   });
 
   it("rejects an image no note refers to", async () => {
@@ -123,10 +127,7 @@ describe(".bookclub archives", () => {
   });
 
   it("rejects archives missing an image their manifest lists", async () => {
-    const archive = await exportArchive(source());
-    const files = unzipSync(archive);
-    delete files[`images/${IMAGE_ID}.webp`];
-    const decoded = await decodeBookclubArchive(zipSync(files));
+    const decoded = await decodeEdited((files) => delete files[`images/${IMAGE_ID}.webp`]);
     expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.MissingEntry });
   });
 

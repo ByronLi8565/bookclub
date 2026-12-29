@@ -1,3 +1,4 @@
+import * as Record from "effect/Record";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import type { Env } from "../env.ts";
 
@@ -15,7 +16,7 @@ export class GroupRegistry extends ServerOwnedAgent<Env, RegistryState> {
     const publicIds = this.state.publicIds ?? {};
     const existing = publicIds[publicId];
     if (existing !== undefined && existing !== groupId) return false;
-    this.setState({ ...this.state, publicIds: { ...publicIds, [publicId]: groupId } });
+    this.patchState({ publicIds: { ...publicIds, [publicId]: groupId } });
     return true;
   }
 
@@ -24,15 +25,8 @@ export class GroupRegistry extends ServerOwnedAgent<Env, RegistryState> {
   }
 
   releaseGroup(groupId: string): void {
-    this.setState({
-      ...this.state,
-      names: Object.fromEntries(
-        Object.entries(this.state.names ?? {}).filter(([, id]) => id !== groupId),
-      ),
-      publicIds: Object.fromEntries(
-        Object.entries(this.state.publicIds ?? {}).filter(([, id]) => id !== groupId),
-      ),
-    });
+    const others = (ids: Record<string, string> = {}) => Record.filter(ids, (id) => id !== groupId);
+    this.patchState({ names: others(this.state.names), publicIds: others(this.state.publicIds) });
   }
 
   exportState(): RegistryState {

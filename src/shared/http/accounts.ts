@@ -9,32 +9,26 @@ import { FileUpload, MAX_IMAGE_UPLOAD_BYTES, StoredImage } from "./uploads.ts";
 import { ImageId, MemberName } from "./fields.ts";
 import { Authentication } from "./middleware.ts";
 import {
-  BadRequestError,
-  ForbiddenError,
-  InternalErrorSchema,
-  NotFoundError,
-  TooLargeError,
-  UnauthenticatedError,
+  BadRequest,
+  Forbidden,
+  InternalError,
+  NotFound,
+  TooLarge,
+  Unauthenticated,
 } from "./errors.ts";
 
-const BookErrors = [
-  BadRequestError,
-  UnauthenticatedError,
-  ForbiddenError,
-  NotFoundError,
-  InternalErrorSchema,
-] as const;
+const BookErrors = [BadRequest, Unauthenticated, Forbidden, NotFound, InternalError] as const;
 
 export const AccountsHttp = HttpApiGroup.make("accounts")
   .add(
     HttpApiEndpoint.get("prefs", "/me/prefs", {
       success: UserPrefsResponse,
-      error: [UnauthenticatedError, InternalErrorSchema],
+      error: [Unauthenticated, InternalError],
     }),
     HttpApiEndpoint.put("setPrefs", "/me/prefs", {
       payload: SetUserPrefsRequest,
       success: UserPrefsResponse,
-      error: [BadRequestError, UnauthenticatedError, InternalErrorSchema],
+      error: [BadRequest, Unauthenticated, InternalError],
     }),
     HttpApiEndpoint.get("readingPosition", "/me/reading-position", {
       query: { groupId: Schema.String, sourceId: Schema.String },
@@ -49,7 +43,7 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
     HttpApiEndpoint.get("bookmarks", "/me/bookmarks", {
       query: { groupId: Schema.String, sourceId: Schema.String },
       success: BookmarksResponse,
-      error: [UnauthenticatedError, ForbiddenError, NotFoundError, InternalErrorSchema],
+      error: [Unauthenticated, Forbidden, NotFound, InternalError],
     }),
     HttpApiEndpoint.put("setBookmark", "/me/bookmarks", {
       payload: SetBookmarkRequest,
@@ -59,18 +53,18 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
     HttpApiEndpoint.put("uploadAvatar", "/me/avatar", {
       payload: FileUpload(MAX_IMAGE_UPLOAD_BYTES),
       success: Created(StoredImage),
-      error: [BadRequestError, UnauthenticatedError, TooLargeError, InternalErrorSchema],
+      error: [BadRequest, Unauthenticated, TooLarge, InternalError],
     }),
     HttpApiEndpoint.put("setClubProfile", "/me/clubs/:groupRef/profile", {
       params: { groupRef: Schema.String },
       payload: Schema.Struct({ displayName: MemberName }),
       success: Schema.Struct({ profile: ClubProfile }),
-      error: [BadRequestError, UnauthenticatedError, ForbiddenError, InternalErrorSchema],
+      error: [BadRequest, Unauthenticated, Forbidden, InternalError],
     }),
     HttpApiEndpoint.get("avatar", "/users/:userId/avatar/:imageId", {
       params: { userId: Schema.String, imageId: ImageId },
       success: StreamBytes,
-      error: [UnauthenticatedError, NotFoundError, InternalErrorSchema],
+      error: [Unauthenticated, NotFound, InternalError],
     }),
   )
   .middleware(Authentication);

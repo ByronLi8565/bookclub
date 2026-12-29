@@ -7,12 +7,11 @@ import { Authentication } from "./middleware.ts";
 import { Email, LoginCode, NewPassword, Required, emailField } from "./fields.ts";
 import {
   BadRequest,
-  BadRequestError,
-  ForbiddenError,
-  InternalErrorSchema,
-  NotFoundError,
-  RateLimitedError,
-  UnauthenticatedError,
+  Forbidden,
+  InternalError,
+  NotFound,
+  RateLimited,
+  Unauthenticated,
 } from "./errors.ts";
 
 // Sign-in forms have always answered a malformed email with the generic code.
@@ -34,37 +33,37 @@ export const AuthHttp = HttpApiGroup.make("auth").add(
   HttpApiEndpoint.post("start", "/auth/start", {
     payload: Schema.Struct({ email: Email }),
     success: [DevSessionWithCookie, HttpApiSchema.NoContent],
-    error: [BadRequestError, RateLimitedError, InternalErrorSchema],
+    error: [BadRequest, RateLimited, InternalError],
   }),
   HttpApiEndpoint.post("verify", "/auth/verify", {
     payload: Schema.Struct({ email: LoginEmail, code: LoginCode }),
     success: SessionWithCookie,
-    error: [BadRequestError, InternalErrorSchema],
+    error: [BadRequest, InternalError],
   }),
   HttpApiEndpoint.post("signout", "/auth/signout", { success: SignedOut }),
   HttpApiEndpoint.get("me", "/auth/me", {
     success: Schema.Struct({ user: PublicUser }),
-    error: UnauthenticatedError,
+    error: Unauthenticated,
   }).middleware(Authentication),
   HttpApiEndpoint.post("passwordLogin", "/auth/password", {
     payload: Schema.Struct({ email: LoginEmail, password: Required }),
     success: SessionWithCookie,
-    error: [BadRequestError, RateLimitedError, InternalErrorSchema],
+    error: [BadRequest, RateLimited, InternalError],
   }),
   HttpApiEndpoint.put("setPassword", "/me/password", {
     payload: Schema.Struct({
       password: NewPassword,
       currentPassword: Schema.optionalKey(Schema.String),
     }),
-    error: [BadRequestError, UnauthenticatedError, ForbiddenError, RateLimitedError],
+    error: [BadRequest, Unauthenticated, Forbidden, RateLimited],
   }).middleware(Authentication),
   HttpApiEndpoint.delete("removePassword", "/me/password", {
     payload: Schema.Struct({ currentPassword: Schema.String }),
-    error: [BadRequestError, UnauthenticatedError, ForbiddenError, RateLimitedError],
+    error: [BadRequest, Unauthenticated, Forbidden, RateLimited],
   }).middleware(Authentication),
   HttpApiEndpoint.post("passkeyRegistrationOptions", "/auth/passkey/register/options", {
     success: JsonObject,
-    error: UnauthenticatedError,
+    error: Unauthenticated,
   }).middleware(Authentication),
   HttpApiEndpoint.post("verifyPasskeyRegistration", "/auth/passkey/register/verify", {
     payload: Schema.Struct({
@@ -72,24 +71,24 @@ export const AuthHttp = HttpApiGroup.make("auth").add(
       label: Schema.optionalKey(Schema.String),
     }),
     success: Schema.Struct({ ok: Schema.Literal(true) }),
-    error: [BadRequestError, UnauthenticatedError],
+    error: [BadRequest, Unauthenticated],
   }).middleware(Authentication),
   HttpApiEndpoint.post("passkeyLoginOptions", "/auth/passkey/login/options", {
     payload: Schema.Struct({ email: Email }),
     success: JsonObject,
-    error: [BadRequestError, NotFoundError, InternalErrorSchema],
+    error: [BadRequest, NotFound, InternalError],
   }),
   HttpApiEndpoint.post("verifyPasskeyLogin", "/auth/passkey/login/verify", {
     payload: Schema.Struct({ response: AuthenticationResponse }),
     success: Session,
-    error: [BadRequestError, InternalErrorSchema],
+    error: [BadRequest, InternalError],
   }),
   HttpApiEndpoint.get("passkeys", "/me/passkeys", {
     success: Schema.Struct({ passkeys: Schema.Array(PasskeyInfo), hasPassword: Schema.Boolean }),
-    error: UnauthenticatedError,
+    error: Unauthenticated,
   }).middleware(Authentication),
   HttpApiEndpoint.delete("removePasskey", "/me/passkeys/:id", {
     params: { id: Schema.String },
-    error: [UnauthenticatedError, NotFoundError],
+    error: [Unauthenticated, NotFound],
   }).middleware(Authentication),
 );

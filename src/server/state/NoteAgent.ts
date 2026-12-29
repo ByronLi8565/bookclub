@@ -28,6 +28,7 @@ import {
   type NoteChanges,
   type NoteCursor,
 } from "../../shared/notes/noteSync.ts";
+import { withAvatar } from "../../shared/types/profiles.ts";
 import type { Note } from "../../shared/types/notes.ts";
 import type { Env } from "../env.ts";
 import { socketIdentity } from "../auth/cookies.ts";
@@ -35,18 +36,16 @@ import { deleteImages } from "../services/images.ts";
 
 const ulid = monotonicFactory();
 
-export interface ConnIdentity {
-  userId: string;
-  name: string;
-  role: GroupRole;
-  avatarImageId?: string;
-}
-
 export interface OnlinePeer {
   id: string;
   name: string;
   role: GroupRole;
   avatarImageId?: string;
+}
+
+/** What `onConnect` stores on each socket it admits. */
+interface ConnIdentity extends Omit<OnlinePeer, "id"> {
+  userId: string;
 }
 
 /** The notes as held in memory, and where their stored history stands. */
@@ -57,6 +56,19 @@ interface NoteBook {
 }
 
 type NoteRow = { readonly note: string };
+
+const TABLES = `
+  CREATE TABLE IF NOT EXISTS note_rows (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, note TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS note_rows_by_rev ON note_rows (rev);
+  CREATE TABLE IF NOT EXISTS note_removals (id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS note_applied_ops (op_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS note_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+function withPendingDeletes(state: NoteState, imageIds: string[]): NoteState {
+  const { pendingImageDeletes: _, ...rest } = state;
+  return imageIds.length > 0 ? { ...rest, pendingImageDeletes: imageIds } : rest;
+}
 
 /**
  * The notes live one row per note, each stamped with the revision that last
@@ -79,23 +91,12 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
 
   private load(): NoteBook {
     if (this.book !== null) return this.book;
-    const sql = this.ctx.storage.sql;
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS note_rows (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, note TEXT NOT NULL)",
-    );
-    sql.exec("CREATE INDEX IF NOT EXISTS note_rows_by_rev ON note_rows (rev)");
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS note_removals (id TEXT PRIMARY KEY, rev INTEGER NOT NULL)",
-    );
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS note_applied_ops (op_id TEXT PRIMARY KEY, rev INTEGER NOT NULL)",
-    );
-    sql.exec("CREATE TABLE IF NOT EXISTS note_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    this.ctx.storage.sql.exec(TABLES);
     const meta = new Map(
-      sql
-        .exec<{ key: string; value: string }>("SELECT key, value FROM note_meta")
-        .toArray()
-        .map((row) => [row.key, row.value]),
+      this.rows<{ key: string; value: string }>("SELECT key, value FROM note_meta").map((row) => [
+        row.key,
+        row.value,
+      ]),
     );
     const epoch = meta.get("epoch");
     this.book =
@@ -106,20 +107,24 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     return this.book;
   }
 
+  private rows<Row extends Record<string, SqlStorageValue>>(
+    query: string,
+    ...bindings: SqlStorageValue[]
+  ): Row[] {
+    return this.ctx.storage.sql.exec<Row>(query, ...bindings).toArray();
+  }
+
   private storedState(meta: ReadonlyMap<string, string>): NoteState {
-    const sql = this.ctx.storage.sql;
-    const stored: NoteState = {
-      notes: sql.exec<NoteRow>("SELECT note FROM note_rows ORDER BY seq").toArray().map(parseNote),
+    const stored = {
+      notes: this.rows<NoteRow>("SELECT note FROM note_rows ORDER BY seq").map(parseNote),
       nextSeq: Number(meta.get("nextSeq") ?? 1),
-      appliedOpIds: sql
-        .exec<{ op_id: string }>("SELECT op_id FROM note_applied_ops ORDER BY rowid")
-        .toArray()
-        .map((row) => row.op_id),
+      appliedOpIds: this.rows<{ op_id: string }>(
+        "SELECT op_id FROM note_applied_ops ORDER BY rowid",
+      ).map((row) => row.op_id),
     };
-    const pending = meta.get("pendingImageDeletes");
     // SAFETY: only `putMeta` stores this key, always as a JSON array of image ids.
-    const pendingImageDeletes = pending === undefined ? [] : (JSON.parse(pending) as string[]);
-    return pendingImageDeletes.length > 0 ? { ...stored, pendingImageDeletes } : stored;
+    const pending = JSON.parse(meta.get("pendingImageDeletes") ?? "[]") as string[];
+    return withPendingDeletes(stored, pending);
   }
 
   /** Starts a new history holding `state`. Readers on the old one start over. */
@@ -131,13 +136,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
       sql.exec("DELETE FROM note_removals");
       sql.exec("DELETE FROM note_applied_ops");
       for (const note of state.notes) this.putNote(note, book.rev);
-      for (const opId of state.appliedOpIds ?? []) {
-        sql.exec(
-          "INSERT OR IGNORE INTO note_applied_ops (op_id, rev) VALUES (?, ?)",
-          opId,
-          book.rev,
-        );
-      }
+      this.putAppliedOps(state.appliedOpIds ?? [], book.rev);
       this.putMeta(book);
     });
     return book;
@@ -151,6 +150,16 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
       rev,
       JSON.stringify(note),
     );
+  }
+
+  private putAppliedOps(opIds: string[], rev: number): void {
+    for (const opId of opIds) {
+      this.ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO note_applied_ops (op_id, rev) VALUES (?, ?)",
+        opId,
+        rev,
+      );
+    }
   }
 
   private putMeta(book: NoteBook): void {
@@ -185,13 +194,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
         sql.exec("DELETE FROM note_rows WHERE id = ?", id);
         sql.exec("INSERT OR REPLACE INTO note_removals (id, rev) VALUES (?, ?)", id, written.rev);
       }
-      for (const opId of appliedOpIds) {
-        sql.exec(
-          "INSERT OR IGNORE INTO note_applied_ops (op_id, rev) VALUES (?, ?)",
-          opId,
-          written.rev,
-        );
-      }
+      this.putAppliedOps(appliedOpIds, written.rev);
       if (appliedOpIds.length > 0) {
         sql.exec(
           "DELETE FROM note_applied_ops WHERE rowid NOT IN (SELECT rowid FROM note_applied_ops ORDER BY rowid DESC LIMIT ?)",
@@ -247,46 +250,42 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
       return this.everything(book);
     }
     const since = cursor.rev;
-    const sql = this.ctx.storage.sql;
     return {
       epoch: book.epoch,
       baseRev: since,
       rev: book.rev,
-      notes: sql
-        .exec<NoteRow>("SELECT note FROM note_rows WHERE rev > ? ORDER BY seq", since)
-        .toArray()
-        .map(parseNote),
-      removedIds: sql
-        .exec<{ id: string }>("SELECT id FROM note_removals WHERE rev > ?", since)
-        .toArray()
-        .map((row) => row.id),
-      appliedOpIds: sql
-        .exec<{ op_id: string }>(
-          "SELECT op_id FROM note_applied_ops WHERE rev > ? ORDER BY rowid",
-          since,
-        )
-        .toArray()
-        .map((row) => row.op_id),
+      notes: this.rows<NoteRow>("SELECT note FROM note_rows WHERE rev > ? ORDER BY seq", since).map(
+        parseNote,
+      ),
+      removedIds: this.rows<{ id: string }>(
+        "SELECT id FROM note_removals WHERE rev > ?",
+        since,
+      ).map((row) => row.id),
+      appliedOpIds: this.rows<{ op_id: string }>(
+        "SELECT op_id FROM note_applied_ops WHERE rev > ? ORDER BY rowid",
+        since,
+      ).map((row) => row.op_id),
       nextSeq: book.state.nextSeq,
     };
   }
 
   private async commit(next: NoteState, forcedImageDeletes: string[] = []): Promise<void> {
     const current = this.notes;
-    const removed = [
-      ...new Set([...unreferencedImageIds(current.notes, next.notes), ...forcedImageDeletes]),
+    const pending = [
+      ...new Set([
+        ...(current.pendingImageDeletes ?? []),
+        ...unreferencedImageIds(current.notes, next.notes),
+        ...forcedImageDeletes,
+      ]),
     ];
-    const pending = [...new Set([...(current.pendingImageDeletes ?? []), ...removed])];
-    const { pendingImageDeletes: _, ...rest } = next;
-    this.write(pending.length > 0 ? { ...rest, pendingImageDeletes: pending } : rest);
+    this.write(withPendingDeletes(next, pending));
     if (pending.length === 0) return;
 
     await deleteImages(this.env, this.name, pending);
     const deleted = new Set(pending);
     const after = this.notes;
     const remaining = (after.pendingImageDeletes ?? []).filter((id) => !deleted.has(id));
-    const { pendingImageDeletes: __, ...settled } = after;
-    this.write(remaining.length > 0 ? { ...settled, pendingImageDeletes: remaining } : settled);
+    this.write(withPendingDeletes(after, remaining));
   }
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
@@ -294,14 +293,8 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     if (!me) return connection.close(1008, "unauthenticated");
     const profile = await this.currentMember(me.id);
     if (!profile) return connection.close(1008, "forbidden");
-    const identity = {
-      userId: me.id,
-      name: profile.name,
-      role: profile.role,
-    } satisfies ConnIdentity;
-    connection.setState(
-      profile.avatarImageId ? { ...identity, avatarImageId: profile.avatarImageId } : identity,
-    );
+    const { name, role, avatarImageId } = profile;
+    connection.setState(withAvatar({ userId: me.id, name, role }, avatarImageId));
     this.broadcastPresence();
   }
 
@@ -313,11 +306,9 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     const seen = new Map<string, OnlinePeer>();
     for (const conn of this.getConnections<ConnIdentity>()) {
       if (conn.id === excludeId) continue;
-      const s = conn.state;
-      if (s?.userId) {
-        const peer = { id: s.userId, name: s.name, role: s.role } satisfies OnlinePeer;
-        seen.set(s.userId, s.avatarImageId ? { ...peer, avatarImageId: s.avatarImageId } : peer);
-      }
+      if (!conn.state?.userId) continue;
+      const { userId, name, role, avatarImageId } = conn.state;
+      seen.set(userId, withAvatar({ id: userId, name, role }, avatarImageId));
     }
     this.broadcast(JSON.stringify({ type: "presence", users: [...seen.values()] }));
   }
@@ -406,24 +397,18 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
 
   updateMember(userId: string, name: string, role: GroupRole, avatarImageId?: string): void {
     const held = this.notes;
-    const needsNoteUpdate = held.notes.some(
-      (note) => note.author.id === userId && note.author.name !== name,
-    );
-    if (needsNoteUpdate) {
+    const outdated = (note: Note) => note.author.id === userId && note.author.name !== name;
+    if (held.notes.some(outdated)) {
       this.write({
         ...held,
         notes: held.notes.map((note) =>
-          note.author.id === userId && note.author.name !== name
-            ? { ...note, author: { ...note.author, name } }
-            : note,
+          outdated(note) ? { ...note, author: { ...note.author, name } } : note,
         ),
       });
     }
     for (const connection of this.getConnections<ConnIdentity>()) {
       if (connection.state?.userId === userId) {
-        const { avatarImageId: _oldAvatar, ...current } = connection.state;
-        const next = { ...current, name, role };
-        connection.setState(avatarImageId ? { ...next, avatarImageId } : next);
+        connection.setState(withAvatar({ userId, name, role }, avatarImageId));
       }
     }
     this.broadcastPresence();

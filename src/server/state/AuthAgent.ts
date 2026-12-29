@@ -1,5 +1,6 @@
 import { getAgentByName } from "agents";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
+import * as Record from "effect/Record";
 import { monotonicFactory } from "ulidx";
 import { constantTimeEqual, sha256Hex } from "../../shared/crypto.ts";
 import type { StoredReadingPosition } from "../../shared/types/readingPositions.ts";
@@ -8,6 +9,7 @@ import {
   type BookmarkColor,
   type StoredBookmark,
 } from "../../shared/types/bookmarks.ts";
+import { withAvatar } from "../../shared/types/profiles.ts";
 import { mergeUserPrefs, type UserPrefs } from "../../shared/types/userPrefs.ts";
 import type { Env } from "../env.ts";
 import { hashPassword, verifyPassword, type PasswordHash } from "../auth/password.ts";
@@ -36,7 +38,7 @@ interface ClubProfile {
 
 function clubProfile(user: User, groupId: string): ClubProfile {
   const name = user.clubDisplayNames?.[groupId] ?? user.displayName;
-  return user.avatarImageId ? { name, avatarImageId: user.avatarImageId } : { name };
+  return withAvatar({ name }, user.avatarImageId);
 }
 
 function positionKey(groupId: string, sourceId: string): string {
@@ -80,46 +82,21 @@ export interface AuthState {
   usedLoginChallenges?: Record<string, number>;
 }
 
-export const AuthFailureReason = {
-  NoPending: "no_pending",
-  Expired: "expired",
-  TooManyAttempts: "too_many_attempts",
-  BadCode: "bad_code",
-  NoPassword: "no_password",
-  RateLimited: "rate_limited",
-  BadPassword: "bad_password",
-  NoUser: "no_user",
-  BadCurrent: "bad_current",
-} as const;
-
-export type AuthFailureReason = (typeof AuthFailureReason)[keyof typeof AuthFailureReason];
+export type AuthFailureReason =
+  | "no_pending"
+  | "expired"
+  | "too_many_attempts"
+  | "bad_code"
+  | "no_password"
+  | "rate_limited"
+  | "bad_password"
+  | "no_user"
+  | "bad_current";
 
 type AuthFailure<R extends AuthFailureReason> = { ok: false; reason: R };
-
-export type VerifyResult =
-  | { ok: true; user: User }
-  | AuthFailure<
-      | typeof AuthFailureReason.NoPending
-      | typeof AuthFailureReason.Expired
-      | typeof AuthFailureReason.TooManyAttempts
-      | typeof AuthFailureReason.BadCode
-    >;
-
-export type PasswordLoginResult =
-  | { ok: true; user: User }
-  | AuthFailure<
-      | typeof AuthFailureReason.NoPassword
-      | typeof AuthFailureReason.RateLimited
-      | typeof AuthFailureReason.BadPassword
-    >;
-
-export type SetPasswordResult =
-  | { ok: true }
-  | AuthFailure<
-      | typeof AuthFailureReason.NoUser
-      | typeof AuthFailureReason.BadCurrent
-      | typeof AuthFailureReason.RateLimited
-    >;
+type SignInResult<R extends AuthFailureReason> = { ok: true; user: User } | AuthFailure<R>;
+type PasswordResult<R extends AuthFailureReason> = { ok: true } | AuthFailure<R>;
+type CurrentPasswordResult = PasswordResult<"no_user" | "bad_current" | "rate_limited">;
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -129,6 +106,9 @@ const MAX_PW_ATTEMPTS_PER_WINDOW = 10;
 const REG_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 // Groups may still show a replaced avatar until their projection converges.
 const AVATAR_GRACE_SECONDS = 7 * 24 * 60 * 60;
+
+const openWindow = (rate: RateWindow | null | undefined, now: number): RateWindow =>
+  rate && now - rate.windowStart < RATE_WINDOW_MS ? rate : { windowStart: now, sends: 0 };
 
 function hashCode(email: string, code: string): Promise<string> {
   return sha256Hex(encoder.encode(`${email}:${code}`).buffer);
@@ -152,50 +132,49 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   async startLogin(email: string): Promise<boolean> {
     const now = Date.now();
-    const rate =
-      this.state.rate && now - this.state.rate.windowStart < RATE_WINDOW_MS
-        ? this.state.rate
-        : { windowStart: now, sends: 0 };
+    const rate = openWindow(this.state.rate, now);
     if (rate.sends >= MAX_SENDS_PER_WINDOW) return false;
 
     const code = generateCode();
     const hash = await hashCode(email, code);
-    this.setState({
-      ...this.state,
+    this.patchState({
       pending: { hash, expiresAt: now + CODE_TTL_MS, attempts: 0 },
-      rate: { windowStart: rate.windowStart, sends: rate.sends + 1 },
+      rate: { ...rate, sends: rate.sends + 1 },
     });
     await sendLoginCode(this.env, email, code);
     return true;
   }
 
-  async verifyLogin(email: string, code: string): Promise<VerifyResult> {
+  async verifyLogin(
+    email: string,
+    code: string,
+  ): Promise<SignInResult<"no_pending" | "expired" | "too_many_attempts" | "bad_code">> {
     const pending = this.state.pending;
-    if (!pending) return { ok: false, reason: AuthFailureReason.NoPending };
+    if (!pending) return { ok: false, reason: "no_pending" };
     if (Date.now() > pending.expiresAt) {
-      this.setState({ ...this.state, pending: null });
-      return { ok: false, reason: AuthFailureReason.Expired };
+      this.patchState({ pending: null });
+      return { ok: false, reason: "expired" };
     }
     if (pending.attempts >= MAX_ATTEMPTS) {
-      this.setState({ ...this.state, pending: null });
-      return { ok: false, reason: AuthFailureReason.TooManyAttempts };
+      this.patchState({ pending: null });
+      return { ok: false, reason: "too_many_attempts" };
     }
 
     // Counted before the hash is awaited, so guesses sent at once cannot share an attempt.
-    this.setState({ ...this.state, pending: { ...pending, attempts: pending.attempts + 1 } });
+    this.patchState({ pending: { ...pending, attempts: pending.attempts + 1 } });
     const hash = await hashCode(email, code);
     if (!constantTimeEqual(hash, pending.hash)) {
-      return { ok: false, reason: AuthFailureReason.BadCode };
+      return { ok: false, reason: "bad_code" };
     }
 
     const user = this.upsertUser(email);
-    this.setState({ ...this.state, user, pending: null });
+    this.patchState({ user, pending: null });
     return { ok: true, user };
   }
 
   devLogin(email: string): User {
     const user = this.upsertUser(email);
-    this.setState({ ...this.state, user, pending: null });
+    this.patchState({ user, pending: null });
     return user;
   }
 
@@ -211,14 +190,13 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     const user = { ...current, avatarImageId: imageId };
     const retiring = current.avatarImageId === imageId ? undefined : current.avatarImageId;
     if (retiring) {
-      this.setState({
-        ...this.state,
+      this.patchState({
         user,
         retiredAvatars: { ...this.state.retiredAvatars, [retiring]: Date.now() },
       });
       await this.schedule(AVATAR_GRACE_SECONDS, "purgeRetiredAvatars");
     } else {
-      this.setState({ ...this.state, user });
+      this.patchState({ user });
     }
     await this.projectProfile(user.groupIds);
     return user;
@@ -236,11 +214,8 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     await this.reconcile("purgeRetiredAvatars", undefined, async () => {
       await deleteImages(this.env, avatarScope(user.id), due);
       const purged = new Set(due);
-      this.setState({
-        ...this.state,
-        retiredAvatars: Object.fromEntries(
-          Object.entries(this.state.retiredAvatars ?? {}).filter(([id]) => !purged.has(id)),
-        ),
+      this.patchState({
+        retiredAvatars: Record.filter(this.state.retiredAvatars ?? {}, (_, id) => !purged.has(id)),
       });
     });
   }
@@ -252,7 +227,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       ...user,
       clubDisplayNames: { ...user.clubDisplayNames, [groupId]: displayName },
     };
-    this.setState({ ...this.state, user: next });
+    this.patchState({ user: next });
     await this.projectProfile([groupId]);
     return next;
   }
@@ -274,59 +249,53 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   // Every password guess, at sign-in or when changing it, draws on one window,
   // so a stolen session cannot brute-force the current password either.
-  private async checkPassword(
+  private async checkPassword<R extends AuthFailureReason>(
     candidate: string,
     stored: PasswordHash,
-  ): Promise<"ok" | typeof AuthFailureReason.RateLimited | "wrong"> {
-    const now = Date.now();
-    const rate =
-      this.state.pwRate && now - this.state.pwRate.windowStart < RATE_WINDOW_MS
-        ? this.state.pwRate
-        : { windowStart: now, sends: 0 };
-    if (rate.sends >= MAX_PW_ATTEMPTS_PER_WINDOW) return AuthFailureReason.RateLimited;
-    this.setState({
-      ...this.state,
-      pwRate: { windowStart: rate.windowStart, sends: rate.sends + 1 },
-    });
-    if (!(await verifyPassword(candidate, stored))) return "wrong";
-    this.setState({ ...this.state, pwRate: null });
-    return "ok";
+    wrong: R,
+  ): Promise<PasswordResult<R | "rate_limited">> {
+    const rate = openWindow(this.state.pwRate, Date.now());
+    if (rate.sends >= MAX_PW_ATTEMPTS_PER_WINDOW) return { ok: false, reason: "rate_limited" };
+    this.patchState({ pwRate: { ...rate, sends: rate.sends + 1 } });
+    if (!(await verifyPassword(candidate, stored))) return { ok: false, reason: wrong };
+    this.patchState({ pwRate: null });
+    return { ok: true };
   }
 
-  async loginWithPassword(email: string, password: string): Promise<PasswordLoginResult> {
+  async loginWithPassword(
+    email: string,
+    password: string,
+  ): Promise<SignInResult<"no_password" | "rate_limited" | "bad_password">> {
     const stored = this.state.password;
-    if (!stored) return { ok: false, reason: AuthFailureReason.NoPassword };
-    const checked = await this.checkPassword(password, stored);
-    if (checked === AuthFailureReason.RateLimited) return { ok: false, reason: checked };
-    if (checked === "wrong") return { ok: false, reason: AuthFailureReason.BadPassword };
+    if (!stored) return { ok: false, reason: "no_password" };
+    const checked = await this.checkPassword(password, stored, "bad_password");
+    if (!checked.ok) return checked;
     const user = this.upsertUser(email);
-    this.setState({ ...this.state, user });
+    this.patchState({ user });
     return { ok: true, user };
   }
 
   // An account without a password needs no current one to set the first.
-  private async checkCurrentPassword(current: string | undefined): Promise<SetPasswordResult> {
-    if (!this.state.user) return { ok: false, reason: AuthFailureReason.NoUser };
+  private async checkCurrentPassword(current: string | undefined): Promise<CurrentPasswordResult> {
+    if (!this.state.user) return { ok: false, reason: "no_user" };
     const stored = this.state.password;
     if (!stored) return { ok: true };
-    if (!current) return { ok: false, reason: AuthFailureReason.BadCurrent };
-    const checked = await this.checkPassword(current, stored);
-    if (checked === AuthFailureReason.RateLimited) return { ok: false, reason: checked };
-    return checked === "ok" ? { ok: true } : { ok: false, reason: AuthFailureReason.BadCurrent };
+    if (!current) return { ok: false, reason: "bad_current" };
+    return await this.checkPassword(current, stored, "bad_current");
   }
 
-  async setPassword(next: string, current?: string): Promise<SetPasswordResult> {
+  async setPassword(next: string, current?: string): Promise<CurrentPasswordResult> {
     const checked = await this.checkCurrentPassword(current);
     if (!checked.ok) return checked;
     const password = await hashPassword(next);
-    this.setState({ ...this.state, password, pwRate: null });
+    this.patchState({ password, pwRate: null });
     return { ok: true };
   }
 
-  async removePassword(current: string): Promise<SetPasswordResult> {
+  async removePassword(current: string): Promise<CurrentPasswordResult> {
     const checked = await this.checkCurrentPassword(current);
     if (!checked.ok) return checked;
-    this.setState({ ...this.state, password: null });
+    this.patchState({ password: null });
     return { ok: true };
   }
 
@@ -336,29 +305,26 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   getAccountSecurity() {
     return {
-      passkeys: (this.state.credentials ?? []).map((credential) => ({
-        id: credential.id,
-        label: credential.label,
-        createdAt: credential.createdAt,
+      passkeys: this.listCredentials().map(({ id, label, createdAt }) => ({
+        id,
+        label,
+        createdAt,
       })),
       hasPassword: Boolean(this.state.password),
     };
   }
 
   getCredentialById(id: string): StoredCredential | null {
-    return (this.state.credentials ?? []).find((c) => c.id === id) ?? null;
+    return this.listCredentials().find((c) => c.id === id) ?? null;
   }
 
   startRegistration(challenge: string): void {
-    this.setState({
-      ...this.state,
-      regChallenge: { challenge, expiresAt: Date.now() + REG_CHALLENGE_TTL_MS },
-    });
+    this.patchState({ regChallenge: { challenge, expiresAt: Date.now() + REG_CHALLENGE_TTL_MS } });
   }
 
   takeRegistrationChallenge(): string | null {
     const pending = this.state.regChallenge;
-    this.setState({ ...this.state, regChallenge: null });
+    this.patchState({ regChallenge: null });
     if (!pending || Date.now() > pending.expiresAt) return null;
     return pending.challenge;
   }
@@ -366,31 +332,28 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   /** Accepts a signed login challenge once; a replay before its expiry is refused. */
   consumeLoginChallenge(challenge: string, expiresAt: number): boolean {
     const now = Date.now();
-    const live = Object.fromEntries(
-      Object.entries(this.state.usedLoginChallenges ?? {}).filter(([, exp]) => exp >= now),
-    );
+    const live = Record.filter(this.state.usedLoginChallenges ?? {}, (exp) => exp >= now);
     if (Object.hasOwn(live, challenge)) return false;
-    this.setState({ ...this.state, usedLoginChallenges: { ...live, [challenge]: expiresAt } });
+    this.patchState({ usedLoginChallenges: { ...live, [challenge]: expiresAt } });
     return true;
   }
 
   addCredential(credential: StoredCredential): void {
-    const existing = (this.state.credentials ?? []).filter((c) => c.id !== credential.id);
-    this.setState({ ...this.state, credentials: [...existing, credential] });
+    const existing = this.listCredentials().filter((c) => c.id !== credential.id);
+    this.patchState({ credentials: [...existing, credential] });
   }
 
   bumpCounter(id: string, counter: number): void {
-    this.setState({
-      ...this.state,
-      credentials: (this.state.credentials ?? []).map((c) => (c.id === id ? { ...c, counter } : c)),
+    this.patchState({
+      credentials: this.listCredentials().map((c) => (c.id === id ? { ...c, counter } : c)),
     });
   }
 
   removeCredential(id: string): boolean {
-    const before = this.state.credentials ?? [];
+    const before = this.listCredentials();
     const after = before.filter((c) => c.id !== id);
     if (after.length === before.length) return false;
-    this.setState({ ...this.state, credentials: after });
+    this.patchState({ credentials: after });
     return true;
   }
 
@@ -399,7 +362,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   }
 
   setPrefs(prefs: UserPrefs): UserPrefs {
-    this.setState({ ...this.state, prefs });
+    this.patchState({ prefs });
     return prefs;
   }
 
@@ -413,10 +376,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     if (existing && Date.parse(existing.updatedAt) > Date.parse(position.updatedAt)) {
       return existing;
     }
-    this.setState({
-      ...this.state,
-      readingPositions: { ...this.state.readingPositions, [key]: position },
-    });
+    this.patchState({ readingPositions: { ...this.state.readingPositions, [key]: position } });
     return position;
   }
 
@@ -435,7 +395,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       (Date.parse(existing.updatedAt) <= Date.parse(bookmark.updatedAt) &&
         !sameBookmark(existing, bookmark))
     ) {
-      this.setState({ ...this.state, bookmarks: { ...this.state.bookmarks, [key]: bookmark } });
+      this.patchState({ bookmarks: { ...this.state.bookmarks, [key]: bookmark } });
     }
     return this.getBookmarks(bookmark.groupId, bookmark.sourceId);
   }
@@ -451,7 +411,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       groupIds: [],
     };
     if (!user.groupIds.includes(groupId)) {
-      this.setState({ ...this.state, user: { ...user, groupIds: [...user.groupIds, groupId] } });
+      this.patchState({ user: { ...user, groupIds: [...user.groupIds, groupId] } });
     }
     return clubProfile(user, groupId);
   }
@@ -459,19 +419,13 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   removeGroup(groupId: string): void {
     const user = this.state.user;
     if (!user || !user.groupIds.includes(groupId)) return;
-    const prefix = `${groupId}:`;
+    const others = <A>(byKey: Record<string, A> = {}) =>
+      Record.filter(byKey, (_, key) => !key.startsWith(`${groupId}:`));
     const { [groupId]: _removedName, ...clubDisplayNames } = user.clubDisplayNames ?? {};
-    this.setState({
-      ...this.state,
+    this.patchState({
       user: { ...user, groupIds: user.groupIds.filter((id) => id !== groupId), clubDisplayNames },
-      readingPositions: Object.fromEntries(
-        Object.entries(this.state.readingPositions ?? {}).filter(
-          ([key]) => !key.startsWith(prefix),
-        ),
-      ),
-      bookmarks: Object.fromEntries(
-        Object.entries(this.state.bookmarks ?? {}).filter(([key]) => !key.startsWith(prefix)),
-      ),
+      readingPositions: others(this.state.readingPositions),
+      bookmarks: others(this.state.bookmarks),
     });
   }
 

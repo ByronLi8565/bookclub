@@ -9,8 +9,6 @@ import { startWorker, type RunningWorker } from "../e2e/src/worker.ts";
 interface Stage {
   readonly name: string;
   readonly ok: boolean;
-  readonly seconds: number;
-  readonly output: string;
 }
 
 const started = Date.now();
@@ -28,34 +26,25 @@ function run(name: string, command: string, env: Record<string, string> = {}): P
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     child.on("close", (code) => {
-      const stage = { name, ok: code === 0, seconds: elapsed(since), output };
-      report(stage);
-      resolve(stage);
+      resolve(finish(name, since, code === 0, output));
     });
   });
 }
 
-function report(stage: Stage): void {
-  if (!stage.ok) process.stdout.write(`\n── ${stage.name} output ──\n${stage.output}\n`);
-  console.log(`${stage.ok ? "✓" : "✗"} ${stage.name} (${stage.seconds.toFixed(1)}s)`);
+function finish(name: string, since: number, ok: boolean, output = ""): Stage {
+  if (!ok) process.stdout.write(`\n── ${name} output ──\n${output}\n`);
+  console.log(`${ok ? "✓" : "✗"} ${name} (${elapsed(since).toFixed(1)}s)`);
+  return { name, ok };
 }
 
 async function boot(): Promise<{ stage: Stage; worker: RunningWorker | null }> {
+  const name = "build + boot worker";
   const since = Date.now();
   try {
     const worker = await startWorker("browser");
-    const stage = { name: "build + boot worker", ok: true, seconds: elapsed(since), output: "" };
-    report(stage);
-    return { stage, worker };
+    return { stage: finish(name, since, true), worker };
   } catch (error) {
-    const stage = {
-      name: "build + boot worker",
-      ok: false,
-      seconds: elapsed(since),
-      output: String(error),
-    };
-    report(stage);
-    return { stage, worker: null };
+    return { stage: finish(name, since, false, String(error)), worker: null };
   }
 }
 

@@ -2,6 +2,7 @@ import { monotonicFactory } from "ulidx";
 import type { GroupImage } from "../../shared/http/groups.ts";
 import { IMAGE_CONTENT_TYPES, type StoredImage } from "../../shared/http/uploads.ts";
 import type { Env } from "../env.ts";
+import { listObjects } from "./r2.ts";
 
 const ulid = monotonicFactory();
 
@@ -66,25 +67,17 @@ export function putImage(
 
 export async function listImages(env: Env, groupId: string): Promise<GroupImageObject[]> {
   const prefix = `${groupId}/`;
-  const images: GroupImageObject[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await env.IMAGES.list({
-      prefix,
-      cursor,
-      include: ["httpMetadata", "customMetadata"],
-    });
-    for (const object of page.objects) {
-      images.push({
-        id: object.key.slice(prefix.length),
-        size: object.size,
-        contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
-        uploadedAt: object.uploaded.toISOString(),
-        uploadedBy: object.customMetadata?.uploadedBy ?? null,
-      });
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  const objects = await listObjects(env.IMAGES, {
+    prefix,
+    include: ["httpMetadata", "customMetadata"],
+  });
+  const images = objects.map((object) => ({
+    id: object.key.slice(prefix.length),
+    size: object.size,
+    contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
+    uploadedAt: object.uploaded.toISOString(),
+    uploadedBy: object.customMetadata?.uploadedBy ?? null,
+  }));
   return images.toSorted((a, b) => a.uploadedAt.localeCompare(b.uploadedAt));
 }
 
