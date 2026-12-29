@@ -38,9 +38,8 @@ const defineNoteImageElement = (): CustomElementConstructor =>
     #width = DEFAULT_NOTE_IMAGE_WIDTH;
     #status: NoteImageStatus = "ready";
     #readOnly = false;
-    /** The width being dragged, which is shown but not yet reported. */
-    #draggingWidth: number | null = null;
-    #drag: { startX: number; startWidth: number; trackWidth: number } | null = null;
+    /** `width` follows the pointer, which is shown but not yet reported. */
+    #drag: { startX: number; startWidth: number; trackWidth: number; width: number } | null = null;
     #built = false;
 
     #picture = document.createElement("img");
@@ -154,7 +153,7 @@ const defineNoteImageElement = (): CustomElementConstructor =>
 
     #render(): void {
       if (!this.#built) return;
-      const width = this.#draggingWidth ?? this.#width;
+      const width = this.#drag?.width ?? this.#width;
       this.className = `note-editor-image note-editor-image--${this.#status}`;
       this.style.width = `${width}%`;
 
@@ -175,7 +174,7 @@ const defineNoteImageElement = (): CustomElementConstructor =>
         this.#status === "uploading" ? "uploading image..." : "upload failed";
       this.#retry.hidden = this.#status !== "failed";
 
-      this.#size.hidden = this.#readOnly || this.#draggingWidth === null;
+      this.#size.hidden = this.#readOnly || this.#drag === null;
       this.#size.textContent = `${width}%`;
       this.#resize.title = `Resize image (${width}%)`;
     }
@@ -190,8 +189,8 @@ const defineNoteImageElement = (): CustomElementConstructor =>
         startX: event.clientX,
         startWidth: this.#width,
         trackWidth: this.parentElement?.clientWidth || 1,
+        width: this.#width,
       };
-      this.#draggingWidth = this.#width;
       this.#render();
     }
 
@@ -199,22 +198,20 @@ const defineNoteImageElement = (): CustomElementConstructor =>
       const drag = this.#drag;
       if (drag === null) return;
       const delta = ((event.clientX - drag.startX) / drag.trackWidth) * 100;
-      this.#draggingWidth = clampNoteImageWidth(drag.startWidth + delta);
+      drag.width = clampNoteImageWidth(drag.startWidth + delta);
       this.#render();
     }
 
     #endDrag(event: PointerEvent): void {
       if (this.#drag === null) return;
-      const width = this.#draggingWidth ?? this.#width;
+      const { width } = this.#drag;
       this.#drag = null;
-      this.#draggingWidth = null;
       event.preventDefault();
       this.#commitWidth(width);
     }
 
     #cancelDrag(): void {
       this.#drag = null;
-      this.#draggingWidth = null;
       this.#render();
     }
 

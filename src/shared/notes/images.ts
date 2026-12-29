@@ -31,12 +31,7 @@ export function noteImageBlock(image: NoteImageBlock): string {
 }
 
 export function noteImageIds(body: string): Set<string> {
-  const ids = new Set<string>();
-  for (const raw of body.split(/\n{2,}/u)) {
-    const image = parseNoteImageBlock(raw);
-    if (image) ids.add(image.id);
-  }
-  return ids;
+  return new Set(body.split(/\n{2,}/u).flatMap((block) => parseNoteImageBlock(block)?.id ?? []));
 }
 
 export function removeNoteImageReferences(body: string, imageId: string): string {

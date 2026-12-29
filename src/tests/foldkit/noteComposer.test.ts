@@ -15,32 +15,19 @@ import {
 } from "../../client/foldkit/notes.ts";
 import { NOTE_IMAGE_REMOVED, NOTE_IMAGE_TAG } from "../../client/logic/notes/noteImageElement.ts";
 import { nextFrames } from "../../client/logic/mountSupport.ts";
-import type { Highlight, Note } from "../../shared/types/notes.ts";
-import { attachedEditor, writeBody } from "./noteEditorSupport.ts";
+import { makeHighlight, makeNote } from "../fixtures/notes.ts";
+import { attachedEditor, stubAnimationFrames, writeBody } from "./noteEditorSupport.ts";
 
 const IMAGE = "[[image:01ARZ3NDEKTSV4RRFFQ69G5FAV]]";
 
-const note: Note = {
+const note = makeNote({
   id: "note-1",
-  seq: 1,
   sourceId: "source-1",
   author: { id: "reader-1", name: "Reader" },
-  parent: null,
   body: `the posted words\n\n${IMAGE}`,
-  highlights: [],
-  createdAt: "2026-08-15T00:00:00.000Z",
-  editedAt: null,
-  deletedAt: null,
-  version: 1,
-};
+});
 
-const highlight: Highlight = {
-  id: "highlight-1",
-  sourceId: "source-1",
-  anchor: { kind: "epub-cfi", value: "epubcfi(/6/2)" },
-  quote: { type: "TextQuoteSelector", exact: "passage", prefix: "", suffix: "" },
-  createdAt: "2026-08-15T00:00:00.000Z",
-};
+const highlight = makeHighlight();
 
 describe("the note composer", () => {
   let dispose = (): void => {};
@@ -48,9 +35,7 @@ describe("the note composer", () => {
   let commands: NotesCommand[];
 
   beforeEach(() => {
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
-      setTimeout(() => callback(performance.now()), 0),
-    );
+    stubAnimationFrames();
     commands = [];
   });
 
@@ -95,10 +80,13 @@ describe("the note composer", () => {
     await vi.waitFor(() => expect(document.querySelector(".note-panel")).not.toBeNull());
   };
 
-  const press = (label: string): void => {
-    const button = [...document.querySelectorAll("button")].find(
+  const buttonCalled = (label: string) =>
+    [...document.querySelectorAll("button")].find(
       (candidate) => candidate.textContent === label || candidate.title === label,
     );
+
+  const press = (label: string): void => {
+    const button = buttonCalled(label);
     if (!button) throw new Error(`no ${label} button: ${document.body.innerHTML}`);
     button.click();
   };
@@ -185,9 +173,27 @@ describe("the note composer", () => {
     expect(posted()[0]).toMatchObject({ kind: "edit", body: `${note.body}\n\n> passage` });
   });
 
+  const filterInput = () =>
+    document.querySelector<HTMLInputElement>('input[aria-label="Filter notes"]');
+
+  it("keeps the filter input in place when the filters are cleared, so typing goes on", async () => {
+    await openPanel(true, { filterTerms: [{ kind: "tag", value: "answer", negated: false }] });
+    const before = filterInput();
+
+    press("Clear");
+    before?.focus();
+    await vi.waitFor(() => expect(buttonCalled("Clear")).toBeUndefined());
+
+    expect(before?.isConnected, "the input the reader is typing into is not replaced").toBe(true);
+    expect(filterInput()).toBe(before);
+    expect(document.activeElement, "moving the input in the page would drop its focus").toBe(
+      before,
+    );
+  });
+
   it("adds no filter when Enter is pressed in an empty filter box", async () => {
     await openPanel();
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Filter notes"]')!;
+    const input = filterInput()!;
     const enter = () =>
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 

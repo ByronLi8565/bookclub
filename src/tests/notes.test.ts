@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { epubAnchor, HIGHLIGHT_TAG } from "../shared/types/notes.ts";
+import { HIGHLIGHT_TAG } from "../shared/types/notes.ts";
 import { blockquote, highlightMark, noteSnippet, noteTitle } from "../client/logic/notes/format.ts";
-import { makeNote as note } from "./fixtures/notes.ts";
+import { makeHighlight, makeNote as note } from "./fixtures/notes.ts";
 
 describe("noteSnippet", () => {
   it("renders references as #n and strips markdown", () => {
@@ -9,18 +9,9 @@ describe("noteSnippet", () => {
   });
 
   it("falls back to the anchored quote, then the bare seq", () => {
-    const highlight = {
-      id: "h1",
-      sourceId: "book",
-      anchor: epubAnchor("cfi"),
-      quote: {
-        type: "TextQuoteSelector" as const,
-        exact: "Call me Ishmael.",
-        prefix: "",
-        suffix: "",
-      },
-      createdAt: "2026-01-01T00:00:00.000Z",
-    };
+    const highlight = makeHighlight({
+      quote: { type: "TextQuoteSelector", exact: "Call me Ishmael.", prefix: "", suffix: "" },
+    });
     expect(noteSnippet(note({ seq: 5, highlights: [highlight] }))).toBe("Call me Ishmael.");
     expect(noteSnippet(note({ seq: 5 }))).toBe("#5");
   });

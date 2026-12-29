@@ -1,20 +1,42 @@
+import * as Schema from "effect/Schema";
 import type { Note } from "../../../shared/types/notes.ts";
 import { isHiddenTag } from "../../../shared/notes/tags.ts";
 import { buildConversation, type Conversation } from "./conversation.ts";
 
-export type NoteFilterTerm =
-  | { kind: "tag"; value: string; negated: boolean }
-  | { kind: "property"; property: "book"; value: string; negated: boolean }
-  | { kind: "property"; property: "author"; value: string; negated: boolean }
-  | { kind: "property"; property: "type"; value: "note" | "reply"; negated: boolean };
+const PropertyTerm = { kind: Schema.tag("property"), negated: Schema.Boolean };
+
+export const NoteFilterTerm = Schema.Union([
+  Schema.Struct({ kind: Schema.tag("tag"), value: Schema.String, negated: Schema.Boolean }),
+  Schema.Struct({
+    ...PropertyTerm,
+    property: Schema.Literals(["book", "author"]),
+    value: Schema.String,
+  }),
+  Schema.Struct({
+    ...PropertyTerm,
+    property: Schema.tag("type"),
+    value: Schema.Literals(["note", "reply"]),
+  }),
+]);
+export type NoteFilterTerm = typeof NoteFilterTerm.Type;
+
+export const NoteFilterMode = Schema.Literals(["all", "any"]);
 
 export interface NoteQuery {
   terms: readonly NoteFilterTerm[];
-  mode: "all" | "any";
+  mode: typeof NoteFilterMode.Type;
 }
 
-export type NotesScope = { kind: "current-book"; sourceId: string } | { kind: "all-books" };
+export const tagTerm = (value: string): NoteFilterTerm => ({ kind: "tag", value, negated: false });
 
+export const bookTerm = (value: string): NoteFilterTerm => ({
+  kind: "property",
+  property: "book",
+  value,
+  negated: false,
+});
+
+/** Filter labels need names for the ids notes carry. */
 export interface NoteQueryContext {
   sources: ReadonlyMap<string, string>;
   authors: ReadonlyMap<string, string>;
@@ -54,15 +76,13 @@ export function matchesNoteQuery(note: Note, query: NoteQuery): boolean {
     : included.some((term) => matchesPositiveTerm(note, term));
 }
 
+/** Threads the notes of one book, or of every book when `sourceId` is null. */
 export function filterConversation(
   notes: readonly Note[],
-  scope: NotesScope,
+  sourceId: string | null,
   query: NoteQuery,
 ): FilteredConversation {
-  const scoped =
-    scope.kind === "all-books"
-      ? [...notes]
-      : notes.filter((note) => note.sourceId === scope.sourceId);
+  const scoped = notes.filter((note) => sourceId === null || note.sourceId === sourceId);
   const full = buildConversation(scoped);
   if (query.terms.length === 0) return { conversation: full, contextIds: new Set() };
 
@@ -97,6 +117,20 @@ export function filterConversation(
   return { conversation: buildConversation(visible), contextIds };
 }
 
+const PROPERTY_NAMES = { book: "Book", author: "Author", type: "Type" } as const;
+
+function termName(term: NoteFilterTerm, context: NoteQueryContext): string {
+  if (term.kind === "tag") return term.value;
+  switch (term.property) {
+    case "book":
+      return context.sources.get(term.value) ?? "Untitled book";
+    case "author":
+      return context.authors.get(term.value) ?? "Unknown author";
+    case "type":
+      return term.value === "note" ? "Note" : "Reply";
+  }
+}
+
 export function noteFilterSuggestions(
   notes: readonly Note[],
   context: NoteQueryContext,
@@ -104,8 +138,7 @@ export function noteFilterSuggestions(
   const tags = new Map<string, number>();
   const books = new Map<string, number>();
   const authors = new Map<string, number>();
-  let roots = 0;
-  let replies = 0;
+  const types = { note: 0, reply: 0 };
   for (const note of notes) {
     if (note.deletedAt !== null) continue;
     for (const tag of note.tags ?? []) {
@@ -113,45 +146,25 @@ export function noteFilterSuggestions(
     }
     books.set(note.sourceId, (books.get(note.sourceId) ?? 0) + 1);
     authors.set(note.author.id, (authors.get(note.author.id) ?? 0) + 1);
-    if (note.parent === null) roots += 1;
-    else replies += 1;
+    types[note.parent === null ? "note" : "reply"] += 1;
   }
 
-  const suggestions: NoteFilterSuggestion[] = [
-    ...[...tags].map(([value, count]) => ({
-      term: { kind: "tag", value, negated: false } as const,
-      label: value,
-      group: "Tags" as const,
-      count,
-    })),
-    ...[...books].map(([value, count]) => ({
-      term: { kind: "property", property: "book", value, negated: false } as const,
-      label: context.sources.get(value) ?? "Untitled book",
-      group: "Books" as const,
-      count,
-    })),
-    ...[...authors].map(([value, count]) => ({
-      term: { kind: "property", property: "author", value, negated: false } as const,
-      label: context.authors.get(value) ?? "Unknown author",
-      group: "Authors" as const,
-      count,
-    })),
-    {
-      term: { kind: "property", property: "type", value: "note", negated: false },
-      label: "Note",
-      group: "Type",
-      count: roots,
-    },
-    {
-      term: { kind: "property", property: "type", value: "reply", negated: false },
-      label: "Reply",
-      group: "Type",
-      count: replies,
-    },
-  ];
-  return suggestions.toSorted(
-    (a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label),
-  );
+  const suggest = (
+    group: NoteFilterSuggestion["group"],
+    term: NoteFilterTerm,
+    count: number,
+  ): NoteFilterSuggestion => ({ group, term, count, label: termName(term, context) });
+  const property = { kind: "property", negated: false } as const;
+  return [
+    ...Array.from(tags, ([value, count]) => suggest("Tags", tagTerm(value), count)),
+    ...Array.from(books, ([value, count]) => suggest("Books", bookTerm(value), count)),
+    ...Array.from(authors, ([value, count]) =>
+      suggest("Authors", { ...property, property: "author", value }, count),
+    ),
+    ...(["note", "reply"] as const).map((value) =>
+      suggest("Type", { ...property, property: "type", value }, types[value]),
+    ),
+  ].toSorted((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label));
 }
 
 export function filterTermKey(term: NoteFilterTerm): string {
@@ -159,13 +172,6 @@ export function filterTermKey(term: NoteFilterTerm): string {
 }
 
 export function filterTermLabel(term: NoteFilterTerm, context: NoteQueryContext): string {
-  if (term.kind === "tag") return term.value;
-  switch (term.property) {
-    case "book":
-      return `Book: ${context.sources.get(term.value) ?? "Untitled book"}`;
-    case "author":
-      return `Author: ${context.authors.get(term.value) ?? "Unknown author"}`;
-    case "type":
-      return `Type: ${term.value === "note" ? "Note" : "Reply"}`;
-  }
+  const name = termName(term, context);
+  return term.kind === "tag" ? name : `${PROPERTY_NAMES[term.property]}: ${name}`;
 }

@@ -5,22 +5,18 @@ const ulid = monotonicFactory();
 
 const now = (): string => new Date().toISOString();
 
+function newNote(sourceId: string, body: string, tags: string[]) {
+  const note = { opId: ulid(), noteId: ulid(), sourceId, body, createdAt: now() };
+  return tags.length > 0 ? { ...note, tags } : note;
+}
+
 export function addNoteOp(
   sourceId: string,
   body: string,
   highlights: Highlight[],
   tags: string[] = [],
 ): NoteOp {
-  const op = {
-    opId: ulid(),
-    kind: "add",
-    noteId: ulid(),
-    sourceId,
-    body,
-    highlights,
-    createdAt: now(),
-  } satisfies Extract<NoteOp, { kind: "add" }>;
-  return tags.length > 0 ? { ...op, tags } : op;
+  return { ...newNote(sourceId, body, tags), kind: "add", highlights };
 }
 
 export function addReplyOp(
@@ -29,16 +25,7 @@ export function addReplyOp(
   body: string,
   tags: string[] = [],
 ): NoteOp {
-  const op = {
-    opId: ulid(),
-    kind: "reply",
-    noteId: ulid(),
-    sourceId,
-    parent,
-    body,
-    createdAt: now(),
-  } satisfies Extract<NoteOp, { kind: "reply" }>;
-  return tags.length > 0 ? { ...op, tags } : op;
+  return { ...newNote(sourceId, body, tags), kind: "reply", parent };
 }
 
 export function editNoteOp(

@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  bookTerm,
   filterConversation,
   matchesNoteQuery,
+  tagTerm,
   type NoteQuery,
 } from "../client/logic/notes/noteQuery.ts";
 import type { Note } from "../shared/types/notes.ts";
 import { makeNote } from "./fixtures/notes.ts";
 
 const note = (over: Partial<Note>) => makeNote({ author: { id: "alice", name: "Alice" }, ...over });
-
-const all = { kind: "all-books" } as const;
 
 function query(terms: NoteQuery["terms"], mode: NoteQuery["mode"] = "all"): NoteQuery {
   return { terms, mode };
@@ -22,8 +22,8 @@ describe("note queries", () => {
       matchesNoteQuery(
         candidate,
         query([
-          { kind: "tag", value: "question", negated: false },
-          { kind: "property", property: "book", value: "book-2", negated: false },
+          tagTerm("question"),
+          bookTerm("book-2"),
           { kind: "property", property: "author", value: "alice", negated: false },
           { kind: "property", property: "type", value: "note", negated: false },
         ]),
@@ -34,16 +34,7 @@ describe("note queries", () => {
   it("supports any matching and exclusions", () => {
     const candidate = note({ id: "n", tags: ["thought", "resolved"] });
     expect(
-      matchesNoteQuery(
-        candidate,
-        query(
-          [
-            { kind: "tag", value: "question", negated: false },
-            { kind: "tag", value: "thought", negated: false },
-          ],
-          "any",
-        ),
-      ),
+      matchesNoteQuery(candidate, query([tagTerm("question"), tagTerm("thought")], "any")),
     ).toBe(true);
     expect(
       matchesNoteQuery(candidate, query([{ kind: "tag", value: "resolved", negated: true }])),
@@ -57,11 +48,7 @@ describe("note queries", () => {
       note({ id: "child", parent: "match" }),
       note({ id: "sibling", parent: "root" }),
     ];
-    const result = filterConversation(
-      notes,
-      all,
-      query([{ kind: "tag", value: "question", negated: false }]),
-    );
+    const result = filterConversation(notes, null, query([tagTerm("question")]));
 
     expect([...result.conversation.byId.keys()]).toEqual(["root", "match", "child"]);
     expect(result.contextIds).toEqual(new Set(["root", "child"]));
@@ -70,7 +57,7 @@ describe("note queries", () => {
   it("uses source identity for current-book scope", () => {
     const result = filterConversation(
       [note({ id: "one" }), note({ id: "two", sourceId: "book-2" })],
-      { kind: "current-book", sourceId: "book-2" },
+      "book-2",
       query([]),
     );
     expect([...result.conversation.byId.keys()]).toEqual(["two"]);

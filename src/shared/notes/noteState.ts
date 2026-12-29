@@ -1,14 +1,12 @@
 import * as Schema from "effect/Schema";
 import {
   Note,
+  NoteRejectionReason,
   type ApplyOpsResult,
-  type Highlight,
-  type HighlightAnchor,
   type NoteAuthor,
   type NoteOp,
   type RejectedOp,
 } from "../types/notes.ts";
-import { NoteRejectionReason } from "../types/notes.ts";
 import { extractReferences } from "../references.ts";
 import { isReservedTag, normalizeTags } from "./tags.ts";
 
@@ -35,151 +33,73 @@ export function emptyNoteState(): NoteState {
   return { notes: [], nextSeq: 1, appliedOpIds: [] };
 }
 
-function updateNoteTags(
-  state: NoteState,
-  id: string,
-  delta: { add: readonly string[]; remove: readonly string[] },
-  callerId: string,
-  bumpVersion = true,
-): NoteState {
-  const additions = normalizeTags(delta.add).filter((tag) => !isReservedTag(tag));
-  const removals = new Set(normalizeTags(delta.remove).filter((tag) => !isReservedTag(tag)));
-  return setNotes(
-    state,
-    state.notes.map((note) => {
-      if (note.id !== id || note.deletedAt !== null || note.author.id !== callerId) return note;
-      const current = normalizeTags(note.tags ?? []);
-      const next = normalizeTags([...current.filter((tag) => !removals.has(tag)), ...additions]);
-      if (current.length === next.length && current.every((tag, index) => tag === next[index])) {
-        return note;
-      }
-      const { tags: _tags, ...withoutTags } = note;
-      const updated = { ...withoutTags, version: bumpVersion ? note.version + 1 : note.version };
-      return next.length > 0 ? { ...updated, tags: next } : updated;
-    }),
-  );
-}
-
-function editNote(
-  state: NoteState,
-  id: string,
-  body: string,
-  now: string,
-  callerId: string,
-): NoteState {
-  return setNotes(
-    state,
-    state.notes.map((note) =>
-      note.id === id && note.deletedAt === null && note.author.id === callerId
-        ? { ...note, body, editedAt: now, version: note.version + 1 }
-        : note,
-    ),
-  );
-}
-
-function removeNote(
-  state: NoteState,
-  id: string,
-  now: string,
-  callerId: string,
-  isOwner: boolean,
-): NoteState {
-  const target = state.notes.find((note) => note.id === id);
-  if (!target) return state;
-  if (target.author.id !== callerId && !isOwner) return state;
-
-  const hasChildren = state.notes.some((note) => note.parent === id);
-  const isReferenced = state.notes.some(
-    (note) => note.id !== id && extractReferences(note.body).some((seq) => seq === target.seq),
-  );
-  if (!hasChildren && !isReferenced) {
-    return setNotes(
-      state,
-      state.notes.filter((note) => note.id !== id),
-    );
+/** The note itself when its tags end up as they were, since a commit sends
+ *  only the notes that are no longer the same object. */
+function retagNote(note: Note, add: readonly string[], remove: readonly string[]): Note {
+  const additions = normalizeTags(add).filter((tag) => !isReservedTag(tag));
+  const removals = new Set(normalizeTags(remove).filter((tag) => !isReservedTag(tag)));
+  const current = normalizeTags(note.tags ?? []);
+  const next = normalizeTags([...current.filter((tag) => !removals.has(tag)), ...additions]);
+  if (current.length === next.length && current.every((tag, index) => tag === next[index])) {
+    return note;
   }
+  const { tags: _tags, ...untagged } = note;
+  return next.length > 0 ? { ...untagged, tags: next } : untagged;
+}
 
-  return setNotes(
-    state,
-    state.notes.map((note) =>
-      note.id === id
-        ? {
-            ...note,
-            // Without the time: this runs in the server's zone, and each
-            // reader's client words it from `deletedAt` in their own.
-            body: "*This note was deleted*",
-            highlights: [],
-            editedAt: now,
-            deletedAt: now,
-            version: note.version + 1,
-          }
-        : note,
-    ),
+const replaceNote = (state: NoteState, next: Note): NoteState => ({
+  ...state,
+  notes: state.notes.map((note) => (note.id === next.id ? next : note)),
+});
+
+function removeNote(state: NoteState, target: Note, now: string): NoteState {
+  const isNeeded = state.notes.some(
+    (note) =>
+      note.parent === target.id ||
+      (note.id !== target.id && extractReferences(note.body).includes(target.seq)),
   );
+  if (!isNeeded) return { ...state, notes: state.notes.filter((note) => note.id !== target.id) };
+  return replaceNote(state, {
+    ...target,
+    // Without the time: this runs in the server's zone, and each
+    // reader's client words it from `deletedAt` in their own.
+    body: "*This note was deleted*",
+    highlights: [],
+    editedAt: now,
+    deletedAt: now,
+    version: target.version + 1,
+  });
 }
 
 export function removeSourceNotes(state: NoteState, sourceId: string): NoteState {
   return { ...state, notes: state.notes.filter((note) => note.sourceId !== sourceId) };
 }
 
-function rebindHighlight(
+function appendNote(
   state: NoteState,
-  noteId: string,
-  highlightId: string,
-  anchor: HighlightAnchor,
-): NoteState {
-  return setNotes(
-    state,
-    state.notes.map((note) =>
-      note.id === noteId
-        ? {
-            ...note,
-            highlights: note.highlights.map((h) => (h.id === highlightId ? { ...h, anchor } : h)),
-          }
-        : note,
-    ),
-  );
-}
-
-function setNotes(state: NoteState, notes: Note[]): NoteState {
-  return { ...state, notes, nextSeq: state.nextSeq ?? 1, appliedOpIds: state.appliedOpIds ?? [] };
-}
-
-function append(
-  state: NoteState,
-  id: string,
-  sourceId: string,
+  op: Extract<NoteOp, { kind: "add" | "reply" }>,
   author: NoteAuthor,
-  parent: string | null,
-  body: string,
-  highlights: Highlight[],
-  createdAt: string,
-  tags: string[],
 ): NoteState {
-  const seq = state.nextSeq ?? 1;
-  const noteWithoutTags = {
-    id,
-    seq,
-    sourceId,
+  const note: Note = {
+    id: op.noteId,
+    seq: state.nextSeq,
+    sourceId: op.sourceId,
     author,
-    parent,
-    body,
-    highlights,
-    createdAt,
+    parent: op.kind === "reply" ? op.parent : null,
+    body: op.body,
+    highlights: op.kind === "add" ? op.highlights : [],
+    createdAt: op.createdAt,
     editedAt: null,
     deletedAt: null,
     version: 1,
   };
   // Only carry the field when there's something to say, so untagged notes
   // stay byte-for-byte identical to their pre-tags shape.
-  const normalizedTags = normalizeTags(tags);
-  const note: Note =
-    normalizedTags.length > 0 ? { ...noteWithoutTags, tags: normalizedTags } : noteWithoutTags;
+  const tags = normalizeTags(op.tags ?? []);
   return {
     ...state,
-    notes: [...state.notes, note],
-    nextSeq: seq + 1,
-    appliedOpIds: state.appliedOpIds ?? [],
+    notes: [...state.notes, tags.length > 0 ? { ...note, tags } : note],
+    nextSeq: state.nextSeq + 1,
   };
 }
 
@@ -188,101 +108,54 @@ export interface ApplyContext {
   isOwner: boolean;
 }
 
-type OpOutcome =
-  | { kind: "applied"; state: NoteState }
-  | { kind: "noop" } // idempotent / superseded: prune on the client, no change
-  | { kind: "rejected"; reason: RejectedOp["reason"] };
+/** The next state, or why the op was refused. The same state back means it was
+ *  idempotent or superseded: the client prunes it and nothing changes. */
+type OpOutcome = NoteState | RejectedOp["reason"];
 
-// Apply a single op against state. Pure and total — never throws. The returned
-// outcome tells the caller whether the op changed state, was a safe no-op
-// (already applied / superseded by a newer write), or must be reported back to
-// its author as rejected (lost-on-conflict or unauthorized).
-function applyOp(state: NoteState, op: NoteOp, ctx: ApplyContext): OpOutcome {
+// Apply a single op against state. Pure and total — never throws.
+function applyOp(state: NoteState, op: NoteOp, { author, isOwner }: ApplyContext): OpOutcome {
+  const note = state.notes.find((candidate) => candidate.id === op.noteId);
+  const isAuthor = note?.author.id === author.id;
   switch (op.kind) {
     case "add":
-    case "reply": {
+    case "reply":
       // Structural idempotency: a stable client-generated id means a replayed
       // add is recognised and skipped, so retries never duplicate a note and
       // never consume a fresh seq.
-      if (state.notes.some((n) => n.id === op.noteId)) return { kind: "noop" };
-      const parent = op.kind === "reply" ? op.parent : null;
+      if (note) return state;
       // A reply can be authored offline against a parent that was hard-deleted
       // meanwhile; landing it would leave a thread pointing at nothing.
-      if (parent !== null && !state.notes.some((n) => n.id === parent)) {
-        return { kind: "rejected", reason: NoteRejectionReason.Gone };
+      if (op.kind === "reply" && !state.notes.some(({ id }) => id === op.parent)) {
+        return NoteRejectionReason.Gone;
       }
-      return {
-        kind: "applied",
-        state: append(
-          state,
-          op.noteId,
-          op.sourceId,
-          ctx.author,
-          parent,
-          op.body,
-          op.kind === "add" ? op.highlights : [],
-          op.createdAt,
-          op.tags ?? [],
-        ),
-      };
-    }
+      return appendNote(state, op, author);
     case "edit": {
-      const note = state.notes.find((n) => n.id === op.noteId);
-      if (!note) return { kind: "rejected", reason: NoteRejectionReason.Gone };
-      if (note.deletedAt !== null) return { kind: "rejected", reason: NoteRejectionReason.Gone };
-      if (note.author.id !== ctx.author.id) {
-        return { kind: "rejected", reason: NoteRejectionReason.Forbidden };
-      }
+      if (!note || note.deletedAt !== null) return NoteRejectionReason.Gone;
+      if (!isAuthor) return NoteRejectionReason.Forbidden;
       // Last-write-wins: an edit older than the note's current revision is
       // silently superseded (a no-op to prune), never an error.
-      const current = note.editedAt ?? note.createdAt;
-      if (op.at <= current) return { kind: "noop" };
-      const edited = editNote(state, op.noteId, op.body, op.at, ctx.author.id);
-      return {
-        kind: "applied",
-        state:
-          (op.addTags?.length ?? 0) > 0 || (op.removeTags?.length ?? 0) > 0
-            ? updateNoteTags(
-                edited,
-                op.noteId,
-                { add: op.addTags ?? [], remove: op.removeTags ?? [] },
-                ctx.author.id,
-                false,
-              )
-            : edited,
-      };
+      if (op.at <= (note.editedAt ?? note.createdAt)) return state;
+      const edited = { ...note, body: op.body, editedAt: op.at, version: note.version + 1 };
+      return replaceNote(state, retagNote(edited, op.addTags ?? [], op.removeTags ?? []));
     }
     case "update-tags": {
-      const note = state.notes.find((n) => n.id === op.noteId);
-      if (!note || note.deletedAt !== null) {
-        return { kind: "rejected", reason: NoteRejectionReason.Gone };
-      }
-      if (note.author.id !== ctx.author.id) {
-        return { kind: "rejected", reason: NoteRejectionReason.Forbidden };
-      }
-      return { kind: "applied", state: updateNoteTags(state, op.noteId, op, ctx.author.id) };
+      if (!note || note.deletedAt !== null) return NoteRejectionReason.Gone;
+      if (!isAuthor) return NoteRejectionReason.Forbidden;
+      const retagged = retagNote(note, op.add, op.remove);
+      return retagged === note
+        ? state
+        : replaceNote(state, { ...retagged, version: note.version + 1 });
     }
-    case "remove": {
-      const note = state.notes.find((n) => n.id === op.noteId);
-      if (!note) return { kind: "noop" }; // already gone
-      if (note.author.id !== ctx.author.id && !ctx.isOwner) {
-        return { kind: "rejected", reason: NoteRejectionReason.Forbidden };
-      }
-      return {
-        kind: "applied",
-        state: removeNote(state, op.noteId, op.at, ctx.author.id, ctx.isOwner),
-      };
-    }
+    case "remove":
+      if (!note) return state; // already gone
+      return isAuthor || isOwner ? removeNote(state, note, op.at) : NoteRejectionReason.Forbidden;
     case "rebind": {
-      const note = state.notes.find((n) => n.id === op.noteId);
-      if (!note || !note.highlights.some((h) => h.id === op.highlightId)) return { kind: "noop" };
-      if (note.author.id !== ctx.author.id && !ctx.isOwner) {
-        return { kind: "rejected", reason: NoteRejectionReason.Forbidden };
-      }
-      return {
-        kind: "applied",
-        state: rebindHighlight(state, op.noteId, op.highlightId, op.anchor),
-      };
+      if (!note?.highlights.some(({ id }) => id === op.highlightId)) return state;
+      if (!isAuthor && !isOwner) return NoteRejectionReason.Forbidden;
+      const highlights = note.highlights.map((highlight) =>
+        highlight.id === op.highlightId ? { ...highlight, anchor: op.anchor } : highlight,
+      );
+      return replaceNote(state, { ...note, highlights });
     }
   }
 }
@@ -308,11 +181,11 @@ export function applyOperations(
       continue;
     }
     const outcome = applyOp(next, op, ctx);
-    if (outcome.kind === "rejected") {
-      rejectedOps.push({ opId: op.opId, reason: outcome.reason });
+    if (typeof outcome === "string") {
+      rejectedOps.push({ opId: op.opId, reason: outcome });
       continue;
     }
-    if (outcome.kind === "applied") next = outcome.state;
+    next = outcome;
     knownOpIds.add(op.opId);
     appliedOpIds.push(op.opId);
   }

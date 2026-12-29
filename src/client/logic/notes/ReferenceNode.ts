@@ -1,14 +1,15 @@
 // oxlint-disable no-underscore-dangle
+import type { TextMatchTransformer } from "@lexical/markdown";
 import {
   $applyNodeReplacement,
   TextNode,
   type EditorConfig,
-  type LexicalNode,
   type NodeKey,
   type SerializedTextNode,
 } from "lexical";
+import { REFERENCE_IMPORT, REFERENCE_TYPING } from "../../../shared/references.ts";
 
-export type SerializedReferenceNode = SerializedTextNode & { seq: number };
+type SerializedReferenceNode = SerializedTextNode & { seq: number };
 
 export class ReferenceNode extends TextNode {
   __seq: number;
@@ -45,12 +46,21 @@ export class ReferenceNode extends TextNode {
   }
 }
 
-export function $createReferenceNode(seq: number): ReferenceNode {
+function $createReferenceNode(seq: number): ReferenceNode {
   const node = new ReferenceNode(seq);
   node.setMode("token");
   return $applyNodeReplacement(node);
 }
 
-export function $isReferenceNode(node: LexicalNode | null | undefined): node is ReferenceNode {
-  return node instanceof ReferenceNode;
-}
+export const referenceTransformer = (validSeqs: ReadonlySet<number>): TextMatchTransformer => ({
+  dependencies: [ReferenceNode],
+  export: (node) => (node instanceof ReferenceNode ? `[[${node.getSeq()}]]` : null),
+  importRegExp: REFERENCE_IMPORT,
+  regExp: REFERENCE_TYPING,
+  replace: (textNode, match) => {
+    const seq = Number(match[1]);
+    if (validSeqs.has(seq)) textNode.replace($createReferenceNode(seq));
+  },
+  trigger: "]",
+  type: "text-match",
+});

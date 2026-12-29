@@ -32,29 +32,29 @@ import {
 } from "../../client/foldkit/notes.ts";
 import { addNoteOp } from "../../client/logic/notes/noteOps.ts";
 import type { Highlight, Note } from "../../shared/types/notes.ts";
+import { makeHighlight, makeNote } from "../fixtures/notes.ts";
 
-const highlight: Highlight = {
-  id: "highlight-1",
-  sourceId: "source-1",
-  anchor: { kind: "epub-cfi", value: "epubcfi(/6/2)" },
-  quote: { type: "TextQuoteSelector", exact: "passage", prefix: "", suffix: "" },
-  createdAt: "2026-08-15T00:00:00.000Z",
-};
+const highlight = makeHighlight();
 
-const note: Note = {
+const note = makeNote({
   id: "note-1",
-  seq: 1,
   sourceId: "source-1",
-  author: { id: "reader-1", name: "Reader" },
-  parent: null,
   body: "passage",
   highlights: [highlight],
   tags: ["theme"],
-  createdAt: "2026-08-15T00:00:00.000Z",
-  editedAt: null,
-  deletedAt: null,
-  version: 1,
-};
+});
+
+const editNote = StartedNoteEdit({
+  noteId: note.id,
+  body: note.body,
+  tags: note.tags ?? [],
+  highlights: note.highlights,
+});
+
+const notesChanged = (notes: Note[]) =>
+  ChangedNotes({ ready: true, notes, pendingNoteIds: [], failedNoteIds: [] });
+
+const imageFile = () => new File([Uint8Array.from([1, 2, 3])], "shot.png", { type: "image/png" });
 
 const asked = ({ name, args }: NotesCommand) => ({ name, args });
 
@@ -86,14 +86,7 @@ describe("Foldkit notes stories", () => {
       Story.message(
         ChangedNoteDraft({ groupRef: "club-alpha", body: "half a thought", unresolvedImages: 0 }),
       ),
-      Story.message(
-        StartedNoteEdit({
-          noteId: note.id,
-          body: note.body,
-          tags: note.tags ?? [],
-          highlights: note.highlights,
-        }),
-      ),
+      Story.message(editNote),
       Story.model((model) => {
         expect(model.draft).toBe(note.body);
         expect(model.composerGeneration).toBe(1);
@@ -161,7 +154,7 @@ describe("Foldkit notes stories", () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(token);
 
   it("shows a pasted image while it uploads, then settles it in the editor", () => {
-    const file = new File([Uint8Array.from([1, 2, 3])], "shot.png", { type: "image/png" });
+    const file = imageFile();
     const token = "11111111-1111-4111-8111-111111111111" as const;
     withToken(token);
 
@@ -213,7 +206,7 @@ describe("Foldkit notes stories", () => {
   });
 
   it("marks a failed upload in the editor so it can be retried", () => {
-    const file = new File([Uint8Array.from([1])], "shot.png", { type: "image/png" });
+    const file = imageFile();
     const token = "33333333-3333-4333-8333-333333333333" as const;
     withToken(token);
 
@@ -243,12 +236,11 @@ describe("Foldkit notes stories", () => {
     draft: "words",
     uploadedImageIds: [imageId],
   };
-  const edit = StartedNoteEdit({ noteId: note.id, body: note.body, tags: [], highlights: [] });
 
   it.each([
     ["cancelling", CancelledNoteComposer()],
     ["starting a reply", StartedNoteReply({ noteId: note.id })],
-    ["starting an edit", edit],
+    ["starting an edit", editNote],
     ["posting without it", SubmittedNoteDraft({ op: addNoteOp("source-1", "words", []) })],
   ])("deletes an upload the abandoned draft no longer shows when %s", (_name, message) => {
     const [next, commands] = updateNotes(uploaded, message);
@@ -289,14 +281,7 @@ describe("Foldkit notes stories", () => {
         // The reply composer is the note's, so the panel's own one closes.
         expect(model.composing).toBe(false);
       }),
-      Story.message(
-        StartedNoteEdit({
-          noteId: note.id,
-          body: note.body,
-          tags: note.tags ?? [],
-          highlights: note.highlights,
-        }),
-      ),
+      Story.message(editNote),
       Story.model((model) => {
         expect(model.editingNoteId).toBe(note.id);
         expect(model.replyingToNoteId).toBeNull();
@@ -311,23 +296,21 @@ describe("Foldkit notes stories", () => {
   });
 
   it.each([
-    ["editing", edit],
+    ["editing", editNote],
     ["answering", StartedNoteReply({ noteId: note.id })],
   ])("keeps the draft as a new note when the note it is %s is deleted", (_verb, started) => {
-    const changed = (notes: Note[]) =>
-      ChangedNotes({ ready: true, notes, pendingNoteIds: [], failedNoteIds: [] });
     const [open] = updateNotes({ ...initialNotesModel(), notes: [note] }, started);
-    const [written] = updateNotes({ ...open, draft: "my words" }, changed([note]));
+    const [written] = updateNotes({ ...open, draft: "my words" }, notesChanged([note]));
     expect(written.composing).toBe(false);
 
-    const [kept] = updateNotes(written, changed([]));
+    const [kept] = updateNotes(written, notesChanged([]));
     expect(kept).toMatchObject({
       draft: "my words",
       composing: true,
       editingNoteId: null,
       replyingToNoteId: null,
     });
-    const [untouched] = updateNotes(open, changed([]));
+    const [untouched] = updateNotes(open, notesChanged([]));
     expect(untouched).toMatchObject({ draft: "", composing: false, editingNoteId: null });
   });
 
@@ -351,9 +334,7 @@ describe("Foldkit notes stories", () => {
     Story.story(
       updateNotes,
       Story.given(initialNotesModel()),
-      Story.message(
-        ChangedNotes({ ready: true, notes: [note], pendingNoteIds: [], failedNoteIds: [] }),
-      ),
+      Story.message(notesChanged([note])),
       Story.message(FollowedNoteReference({ seq: note.seq })),
       Story.Command.resolve(ScrollToNote({ seq: note.seq }), CompletedNoteScroll()),
       Story.model((model) => expect(model.focusedNoteId).toBe(note.id)),

@@ -1,5 +1,13 @@
 // oxlint-disable no-underscore-dangle
 import { $createParagraphNode, $createTextNode, $getRoot, type LexicalEditor } from "lexical";
+import { vi } from "vitest";
+
+/** jsdom only runs frames when asked to pretend it is visual. */
+export const stubAnimationFrames = (): void => {
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    setTimeout(() => callback(performance.now()), 0),
+  );
+};
 
 export interface LexicalHost {
   __lexicalEditor?: LexicalEditor;

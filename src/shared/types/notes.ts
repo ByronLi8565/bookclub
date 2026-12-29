@@ -81,25 +81,20 @@ export function pdfAnchor(page: number, rects: PdfRect[]): HighlightAnchor {
 // replay while disconnected. `seq` is never carried here: it stays
 // server-authoritative and is assigned when the op is first applied.
 const NoteOpFields = { opId: Schema.String, noteId: Schema.String };
+const NewNoteFields = {
+  ...NoteOpFields,
+  sourceId: Schema.String,
+  body: Schema.String,
+  createdAt: Schema.String,
+  tags: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+};
 export const NoteOp = Schema.Union([
   Schema.Struct({
-    ...NoteOpFields,
+    ...NewNoteFields,
     kind: Schema.tag("add"),
-    sourceId: Schema.String,
-    body: Schema.String,
     highlights: Schema.mutable(Schema.Array(Highlight)),
-    createdAt: Schema.String,
-    tags: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   }),
-  Schema.Struct({
-    ...NoteOpFields,
-    kind: Schema.tag("reply"),
-    sourceId: Schema.String,
-    parent: Schema.String,
-    body: Schema.String,
-    createdAt: Schema.String,
-    tags: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-  }),
+  Schema.Struct({ ...NewNoteFields, kind: Schema.tag("reply"), parent: Schema.String }),
   Schema.Struct({
     ...NoteOpFields,
     kind: Schema.tag("edit"),

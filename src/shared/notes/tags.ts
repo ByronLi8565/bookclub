@@ -42,46 +42,36 @@ const INLINE_TAG_PATTERN = /(^|[\s([{])##([\p{Letter}\p{Number}_][\p{Letter}\p{N
 const COMPLETED_INLINE_TAG_PATTERN =
   /(^|[\s([{])##([\p{Letter}\p{Number}_][\p{Letter}\p{Number}_/-]*)(?=[\s.,!?;:)])/gu;
 
-export function noteTagsInBody(body: string): string[] {
-  return normalizeTags([...body.matchAll(INLINE_TAG_PATTERN)].map((match) => match[2] ?? ""));
+interface ExtractedTags {
+  body: string;
+  tags: string[];
 }
 
-function withoutHashtags(body: string, pattern: RegExp): string {
-  return body
-    .replaceAll(pattern, (_match, prefix: string) => prefix)
-    .replaceAll(/[ \t]{2,}/gu, " ")
-    .replaceAll(/[ \t]+([.,!?;:)])/gu, "$1")
-    .replaceAll(/[ \t]+$/gmu, "")
-    .replaceAll(/\n{3,}/gu, "\n\n")
-    .trim();
+function takeHashtags(body: string, pattern: RegExp): ExtractedTags {
+  const tags = normalizeTags([...body.matchAll(pattern)].map((match) => match[2] ?? ""));
+  if (tags.length === 0) return { body, tags };
+  return {
+    body: body
+      .replaceAll(pattern, (_match, prefix: string) => prefix)
+      .replaceAll(/[ \t]{2,}/gu, " ")
+      .replaceAll(/[ \t]+([.,!?;:)])/gu, "$1"),
+    tags,
+  };
 }
 
-export function processNoteHashtags(body: string): { body: string; tags: string[] } {
-  const tags = noteTagsInBody(body);
-  return tags.length === 0
-    ? { body, tags }
-    : { body: withoutHashtags(body, INLINE_TAG_PATTERN), tags };
+export function processNoteHashtags(note: string): ExtractedTags {
+  const { body, tags } = takeHashtags(note, INLINE_TAG_PATTERN);
+  if (tags.length === 0) return { body, tags };
+  const tidied = body.replaceAll(/[ \t]+$/gmu, "").replaceAll(/\n{3,}/gu, "\n\n");
+  return { body: tidied.trim(), tags };
 }
 
-export function processCompletedNoteHashtags(body: string): { body: string; tags: string[] } {
-  const tags = normalizeTags(
-    [...body.matchAll(COMPLETED_INLINE_TAG_PATTERN)].map((match) => match[2] ?? ""),
-  );
-  return tags.length === 0
-    ? { body, tags }
-    : {
-        body: body
-          .replaceAll(COMPLETED_INLINE_TAG_PATTERN, (_match, prefix: string) => prefix)
-          .replaceAll(/[ \t]{2,}/gu, " ")
-          .replaceAll(/[ \t]+([.,!?;:)])/gu, "$1"),
-        tags,
-      };
-}
+export const processCompletedNoteHashtags = (body: string): ExtractedTags =>
+  takeHashtags(body, COMPLETED_INLINE_TAG_PATTERN);
 
 export function completedNoteHashtagCursor(body: string): number | null {
-  const matches = [...body.matchAll(COMPLETED_INLINE_TAG_PATTERN)];
-  const match = matches.at(-1);
-  if (!match || match.index === undefined) return null;
+  const match = [...body.matchAll(COMPLETED_INLINE_TAG_PATTERN)].at(-1);
+  if (!match) return null;
   const beforeTag = body.slice(0, match.index + (match[1]?.length ?? 0));
   return processCompletedNoteHashtags(beforeTag).body.length;
 }

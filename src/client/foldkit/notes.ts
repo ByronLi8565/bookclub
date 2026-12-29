@@ -23,15 +23,20 @@ import {
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
 import { keepUnchangedNotes } from "../logic/notes/stableNotes.ts";
 import { blockquote, highlightMark, noteSnippet, noteTitle } from "../logic/notes/format.ts";
-import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { requestApi } from "../logic/net/bookclubClient.ts";
 import {
+  NoteFilterMode,
+  NoteFilterTerm,
+  bookTerm,
   filterConversation,
   filterTermKey,
   filterTermLabel,
   noteFilterSuggestions,
+  tagTerm,
 } from "../logic/notes/noteQuery.ts";
 import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
 import { canDeleteNote, canEditNote, type NoteViewer } from "../logic/notes/permissions.ts";
+import { buttonView } from "./button.ts";
 import { confirmRowView } from "./confirmRow.ts";
 import { editIconView } from "./icons.ts";
 import { loadingView } from "./loading.ts";
@@ -39,13 +44,6 @@ import { tagGuard } from "./messageGuard.ts";
 import type { UserCommand } from "./userCommands.ts";
 import { noteBodyView } from "./noteBody.ts";
 import { sessionImageView } from "./sessionImage.ts";
-import {
-  NoteFilterMode,
-  NoteFilterTerm,
-  NotesScopeKind,
-  noteQueryContextOf,
-  notesScopeOf,
-} from "./notesFilters.ts";
 import {
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
@@ -68,6 +66,8 @@ import {
 } from "./resources/noteAgent.ts";
 
 const OnlinePeer = ChangedNoteAgentPresence.fields.peers;
+
+const NotesScope = Schema.Literals(["current-book", "all-books"]);
 
 export const NotesModel = Schema.Struct({
   ready: Schema.Boolean,
@@ -113,7 +113,7 @@ export const NotesModel = Schema.Struct({
   replyingToNoteId: Schema.NullOr(Schema.String),
   /** The note whose delete confirmation is showing; only ever one. */
   confirmingDeleteNoteId: Schema.NullOr(Schema.String),
-  scope: NotesScopeKind,
+  scope: NotesScope,
   filterTerms: Schema.Array(NoteFilterTerm),
   filterMode: NoteFilterMode,
   filterInput: Schema.String,
@@ -149,7 +149,7 @@ export const DismissedNoteDelete = m("DismissedNoteDelete");
 export const ConfirmedNoteDelete = m("ConfirmedNoteDelete", { noteId: Schema.String });
 /** A `[[n]]` reference in a posted note, followed to the note it names. */
 export const FollowedNoteReference = m("FollowedNoteReference", { seq: Schema.Number });
-export const ChangedNotesScope = m("ChangedNotesScope", { scope: NotesScopeKind });
+export const ChangedNotesScope = m("ChangedNotesScope", { scope: NotesScope });
 export const ChangedNoteFilterInput = m("ChangedNoteFilterInput", { value: Schema.String });
 export const AddedNoteFilterTerm = m("AddedNoteFilterTerm", { term: NoteFilterTerm });
 export const ToggledNoteFilterTerm = m("ToggledNoteFilterTerm", { key: Schema.String });
@@ -254,10 +254,10 @@ export const UploadNoteImage = Command.define("UploadNoteImage", {
   execute: ({ groupRef, token, file }) => {
     const payload = new FormData();
     payload.append(UPLOAD_FILE_FIELD, file);
-    return bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.uploadImage({ params: { groupRef }, payload })),
-      Effect.map(({ id }) => UploadedNoteImage({ token, imageId: id })),
-      Effect.catch(() => Effect.succeed(FailedNoteImageUpload({ token }))),
+    return requestApi(
+      (client) => client.groups.uploadImage({ params: { groupRef }, payload }),
+      ({ id }) => UploadedNoteImage({ token, imageId: id }),
+      () => FailedNoteImageUpload({ token }),
     );
   },
 });
@@ -291,10 +291,10 @@ export const DiscardNoteImage = Command.define("DiscardNoteImage", {
   args: { groupRef: Schema.String, imageId: Schema.String },
   messages: [CompletedImageAction],
   execute: ({ groupRef, imageId }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.deleteImage({ params: { groupRef, imageId } })),
-      Effect.as(CompletedImageAction()),
-      Effect.catch(() => Effect.succeed(CompletedImageAction())),
+    requestApi(
+      (client) => client.groups.deleteImage({ params: { groupRef, imageId } }),
+      () => CompletedImageAction(),
+      () => CompletedImageAction(),
     ),
 });
 
@@ -322,6 +322,18 @@ export const ScrollToNote = Command.define("ScrollToNote", {
     ),
 });
 
+const emptyComposer = {
+  draft: "",
+  draftTags: [],
+  draftHighlights: [],
+  uploadedImageIds: [],
+  uploadingImageTokens: [],
+  unresolvedImages: 0,
+  editingNoteId: null,
+  replyingToNoteId: null,
+  composing: false,
+} satisfies Partial<NotesModel>;
+
 export const initialNotesModel = (): NotesModel => ({
   ready: false,
   connectionKey: null,
@@ -329,18 +341,10 @@ export const initialNotesModel = (): NotesModel => ({
   pendingNoteIds: [],
   failedNoteIds: [],
   peers: [],
-  draft: "",
-  draftTags: [],
-  draftHighlights: [],
+  ...emptyComposer,
   focusedNoteId: null,
-  uploadedImageIds: [],
-  unresolvedImages: 0,
   groupRef: null,
-  uploadingImageTokens: [],
   composerGeneration: 0,
-  editingNoteId: null,
-  composing: false,
-  replyingToNoteId: null,
   confirmingDeleteNoteId: null,
   scope: "current-book",
   filterTerms: [],
@@ -368,17 +372,15 @@ const discardDraftUploads = (model: NotesModel, keptBody: string): readonly Note
 
 const clearComposer = (model: NotesModel): NotesModel => ({
   ...model,
-  draft: "",
-  draftTags: [],
-  draftHighlights: [],
-  uploadedImageIds: [],
-  uploadingImageTokens: [],
-  unresolvedImages: 0,
+  ...emptyComposer,
   composerGeneration: model.composerGeneration + 1,
-  editingNoteId: null,
-  replyingToNoteId: null,
-  composing: false,
 });
+
+/** Puts the open draft away, uploads and all, and opens the composer on `opened`. */
+const reopenComposer = (model: NotesModel, opened: Partial<NotesModel>): NotesUpdate => [
+  { ...clearComposer(model), ...opened },
+  discardDraftUploads(model, ""),
+];
 
 /** The composer sits on the note it edits or answers. When someone deletes that
  *  note, what the reader wrote goes on as a new note instead of vanishing. */
@@ -460,18 +462,14 @@ export type NotesCommand =
   | ReturnType<typeof DiscardNoteImage>
   | ReturnType<typeof ScrollToNote>;
 
-export const updateNotes = (
-  model: NotesModel,
-  message: NotesMessage,
-): readonly [NotesModel, readonly NotesCommand[]] => {
+type NotesUpdate = readonly [NotesModel, readonly NotesCommand[]];
+
+export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpdate => {
   switch (message._tag) {
     case "CancelledNoteComposer":
-      return [clearComposer(model), discardDraftUploads(model, "")];
+      return reopenComposer(model, {});
     case "StartedNoteReply":
-      return [
-        { ...clearComposer(model), replyingToNoteId: message.noteId },
-        discardDraftUploads(model, ""),
-      ];
+      return reopenComposer(model, { replyingToNoteId: message.noteId });
     case "RemovedNoteDraftTag":
       return [{ ...model, draftTags: model.draftTags.filter((tag) => tag !== message.tag) }, []];
     case "AskedNoteDelete":
@@ -529,16 +527,12 @@ export const updateNotes = (
     case "ClearedNoteFilters":
       return [{ ...model, filterTerms: [] }, []];
     case "StartedNoteEdit":
-      return [
-        {
-          ...clearComposer(model),
-          draft: message.body,
-          draftTags: message.tags,
-          draftHighlights: message.highlights,
-          editingNoteId: message.noteId,
-        },
-        discardDraftUploads(model, ""),
-      ];
+      return reopenComposer(model, {
+        draft: message.body,
+        draftTags: message.tags,
+        draftHighlights: message.highlights,
+        editingNoteId: message.noteId,
+      });
     case "ChangedNoteDraft":
       return [
         {
@@ -593,9 +587,6 @@ export const updateNotes = (
         { ...model, uploadingImageTokens: withoutUpload(model, message.token) },
         [MarkNoteImageFailed({ token: message.token })],
       ];
-    case "CompletedImageAction":
-    case "CompletedNoteScroll":
-      return [model, []];
     case "AttachedNoteHighlight":
       return [attachHighlight(model, message.highlight), []];
     case "FocusedNoteHighlight": {
@@ -644,6 +635,8 @@ export const updateNotes = (
       return [{ ...model, connectionKey: message.groupId }, []];
     // The panel shows each note's own sync state, and the host raises a toast
     // for a rejection; nothing here keeps a connection-wide status line.
+    case "CompletedImageAction":
+    case "CompletedNoteScroll":
     case "DroppedNoteOperation":
     case "RejectedNoteOperations":
     case "FailedNoteEditor":
@@ -723,31 +716,28 @@ const visibleTags = (tags: readonly string[] | undefined): readonly string[] =>
 
 const EMPTY_BOOK_TITLES: ReadonlyMap<string, string> = new Map();
 
-type NoteSyncMark = "pending" | "failed" | null;
-
 const NO_REFERENCES: ReadonlyMap<number, string> = new Map();
+
+/** Remembers one answer per object, for as long as the object itself is kept. */
+const memoized = <Key extends object, Value>(compute: (key: Key) => Value) => {
+  const known = new WeakMap<Key, Value>();
+  return (key: Key): Value => {
+    const held = known.get(key);
+    if (held !== undefined) return held;
+    const value = compute(key);
+    known.set(key, value);
+    return value;
+  };
+};
+
+const snippetOf = memoized((note: Note) => noteSnippet(note));
 
 // One snippet map per notes array: unchanged notes keep it, and with it the
 // rows that cite other notes keep their memo.
-const snippetsByNotes = new WeakMap<readonly Note[], ReadonlyMap<number, string>>();
-
-const snippetByNote = new WeakMap<Note, string>();
-
-const snippetOf = (note: Note): string => {
-  const known = snippetByNote.get(note);
-  if (known !== undefined) return known;
-  const snippet = noteSnippet(note);
-  snippetByNote.set(note, snippet);
-  return snippet;
-};
-
-const referenceSnippets = (notes: readonly Note[]): ReadonlyMap<number, string> => {
-  const known = snippetsByNotes.get(notes);
-  if (known !== undefined) return known;
-  const snippets = new Map(notes.map((note) => [note.seq, snippetOf(note)] as const));
-  snippetsByNotes.set(notes, snippets);
-  return snippets;
-};
+const referenceSnippets = memoized(
+  (notes: readonly Note[]): ReadonlyMap<number, string> =>
+    new Map(notes.map((note) => [note.seq, snippetOf(note)])),
+);
 
 const noteTagsHtml = <Message>(
   tags: readonly string[],
@@ -761,35 +751,28 @@ const noteTagsHtml = <Message>(
     shown.map((tag) =>
       h.span(
         [h.Key(tag), h.Class("note-tag")],
-        [
-          h.button(
-            [
-              h.Type("button"),
-              h.Title(`Filter by ${tag}`),
-              ...(editable
-                ? []
-                : [
-                    h.OnClick(
-                      AddedNoteFilterTerm({ term: { kind: "tag", value: tag, negated: false } }),
-                    ),
-                  ]),
+        editable
+          ? [
+              h.button([h.Type("button"), h.Title(`Filter by ${tag}`)], [tag]),
+              isReservedTag(tag)
+                ? null
+                : buttonView(
+                    h,
+                    {
+                      className: "note-tag-remove",
+                      ariaLabel: `Remove #${tag}`,
+                      onClick: RemovedNoteDraftTag({ tag }),
+                    },
+                    ["×"],
+                  ),
+            ]
+          : [
+              buttonView(
+                h,
+                { title: `Filter by ${tag}`, onClick: AddedNoteFilterTerm({ term: tagTerm(tag) }) },
+                [tag],
+              ),
             ],
-            [tag],
-          ),
-          ...(editable && !isReservedTag(tag)
-            ? [
-                h.button(
-                  [
-                    h.Type("button"),
-                    h.Class("note-tag-remove"),
-                    h.AriaLabel(`Remove #${tag}`),
-                    h.OnClick(RemovedNoteDraftTag({ tag })),
-                  ],
-                  ["×"],
-                ),
-              ]
-            : []),
-        ],
       ),
     ),
   );
@@ -830,153 +813,38 @@ const deleteControlHtml = <Message>(
   h.div(
     [h.Class("delete-wrap")],
     [
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("delete"),
-          h.AriaLabel("delete"),
-          h.Title("Delete"),
-          h.AriaExpanded(confirming),
-          h.Disabled(!canWrite),
-          h.OnClick(AskedNoteDelete({ noteId })),
-        ],
+      buttonView(
+        h,
+        {
+          className: "delete",
+          ariaLabel: "delete",
+          title: "Delete",
+          disabled: !canWrite,
+          onClick: AskedNoteDelete({ noteId }),
+          attributes: [h.AriaExpanded(confirming)],
+        },
         ["✕"],
       ),
-      ...(confirming
-        ? [
-            confirmRowView<Message | NotesMessage>(h, {
-              className: "delete-confirm",
-              ariaLabel: "Confirm delete",
-              prompt: ["Really delete?"],
-              cancel: {
-                ariaLabel: "cancel delete",
-                title: "Keep note",
-                message: DismissedNoteDelete(),
-              },
-              confirm: {
-                ariaLabel: "confirm delete",
-                title: "Delete note",
-                message: ConfirmedNoteDelete({ noteId }),
-                disabled: !canWrite,
-              },
-            }),
-          ]
-        : []),
+      confirming
+        ? confirmRowView<Message | NotesMessage>(h, {
+            className: "delete-confirm",
+            ariaLabel: "Confirm delete",
+            prompt: ["Really delete?"],
+            cancel: {
+              ariaLabel: "cancel delete",
+              title: "Keep note",
+              message: DismissedNoteDelete(),
+            },
+            confirm: {
+              ariaLabel: "confirm delete",
+              title: "Delete note",
+              message: ConfirmedNoteDelete({ noteId }),
+              disabled: !canWrite,
+            },
+          })
+        : null,
     ],
   );
-
-const noteCardHtml = <Message>(
-  note: Note,
-  deleted: boolean,
-  highlight: Highlight | null,
-  jumpToHighlight: ((highlight: Highlight) => Message) | undefined,
-  sync: NoteSyncMark,
-  canEdit: boolean,
-  canDelete: boolean,
-  confirmingDelete: boolean,
-  canWrite: boolean,
-  showTags: boolean,
-  refs: ReadonlyMap<number, string>,
-  imageUrlBase: string,
-  h: HtmlBuilder<Message | NotesMessage>,
-): Html => {
-  const anchored = highlight !== null && jumpToHighlight !== undefined;
-  const tags = showTags ? noteTagsHtml(note.tags ?? [], false, h) : null;
-  return h.div(
-    [h.Class(deleted ? "note note--deleted" : "note"), h.Id(`note-${note.seq}`)],
-    [
-      h.div(
-        [h.Class("note-header")],
-        [
-          h.div(
-            [h.Class("note-head")],
-            [
-              h.span([h.Class("note-seq")], [String(note.seq)]),
-              h.button(
-                [
-                  h.Type("button"),
-                  h.Class("quote truncate"),
-                  h.Disabled(!anchored),
-                  ...(anchored
-                    ? [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]
-                    : []),
-                ],
-                [noteTitle(note)],
-              ),
-              ...(sync === null
-                ? []
-                : [
-                    h.span(
-                      [
-                        h.Class(
-                          sync === "failed"
-                            ? "note-sync note-sync--failed"
-                            : "note-sync note-sync--pending",
-                        ),
-                        h.Title(
-                          sync === "failed"
-                            ? "This couldn't sync, so others can't see it"
-                            : "Not yet synced — will send when you reconnect",
-                        ),
-                      ],
-                      [sync === "failed" ? "⚠ unsynced" : "• syncing"],
-                    ),
-                  ]),
-              ...(deleted
-                ? []
-                : [
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.Class("reply"),
-                        h.AriaLabel("reply"),
-                        h.Title("Reply"),
-                        h.OnClick(StartedNoteReply({ noteId: note.id })),
-                      ],
-                      ["↩"],
-                    ),
-                  ]),
-              ...(!deleted && canEdit
-                ? [
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.Class("edit"),
-                        h.AriaLabel("edit"),
-                        h.Title("Edit"),
-                        h.OnClick(
-                          StartedNoteEdit({
-                            noteId: note.id,
-                            body: note.body,
-                            tags: note.tags ?? [],
-                            highlights: note.highlights,
-                          }),
-                        ),
-                      ],
-                      [editIconView(h)],
-                    ),
-                  ]
-                : []),
-              ...(!deleted && canDelete
-                ? [deleteControlHtml(note.id, confirmingDelete, canWrite, h)]
-                : []),
-            ],
-          ),
-        ],
-      ),
-      ...(tags === null ? [] : [h.div([h.Class("note-card-tags")], [tags])]),
-      ...(note.body === ""
-        ? []
-        : [
-            noteBodyView(
-              note.body,
-              { refs, onReference: (seq: number) => FollowedNoteReference({ seq }), imageUrlBase },
-              h,
-            ),
-          ]),
-    ],
-  );
-};
 
 /** Whatever a row shows beside its card: the book it belongs to, in the
  *  all-books scope. */
@@ -988,21 +856,24 @@ const bookPropertyHtml = <Message>(
   h.div(
     [h.Class("note-metadata")],
     [
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("note-book-property"),
-          h.Title("Filter by book"),
-          h.OnClick(
-            AddedNoteFilterTerm({
-              term: { kind: "property", property: "book", value: note.sourceId, negated: false },
-            }),
-          ),
-        ],
+      buttonView(
+        h,
+        {
+          className: "note-book-property",
+          title: "Filter by book",
+          onClick: AddedNoteFilterTerm({ term: bookTerm(note.sourceId) }),
+        },
         [bookTitle],
       ),
     ],
   );
+
+const SYNC_MARKS = {
+  pending: { title: "Not yet synced — will send when you reconnect", label: "• syncing" },
+  failed: { title: "This couldn't sync, so others can't see it", label: "⚠ unsynced" },
+} as const;
+
+type NoteSyncMark = keyof typeof SYNC_MARKS | null;
 
 // A long history re-renders on every keystroke in the filter and on every note
 // that arrives. Rows that changed nothing come back as the same VNode, which
@@ -1014,7 +885,6 @@ const noteRowLazy = createKeyedLazy();
  *  row carrying it misses the memo. */
 const noteRowHtml = <Message>(
   note: Note,
-  deleted: boolean,
   highlight: Highlight | null,
   jumpToHighlight: ((highlight: Highlight) => Message) | undefined,
   sync: NoteSyncMark,
@@ -1033,8 +903,78 @@ const noteRowHtml = <Message>(
   avatarName: string | null,
   replyComposer: Html | null,
   h: HtmlBuilder<Message | NotesMessage>,
-): Html =>
-  withAvatarHtml(
+): Html => {
+  const deleted = note.deletedAt !== null;
+  const anchored = highlight !== null && jumpToHighlight !== undefined;
+  const tags = showTags ? noteTagsHtml(note.tags ?? [], false, h) : null;
+  const head = h.div(
+    [h.Class("note-head")],
+    [
+      h.span([h.Class("note-seq")], [String(note.seq)]),
+      h.button(
+        [
+          h.Type("button"),
+          h.Class("quote truncate"),
+          h.Disabled(!anchored),
+          ...(anchored
+            ? [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]
+            : []),
+        ],
+        [noteTitle(note)],
+      ),
+      sync === null
+        ? null
+        : h.span(
+            [h.Class(`note-sync note-sync--${sync}`), h.Title(SYNC_MARKS[sync].title)],
+            [SYNC_MARKS[sync].label],
+          ),
+      deleted
+        ? null
+        : buttonView(
+            h,
+            {
+              className: "reply",
+              ariaLabel: "reply",
+              title: "Reply",
+              onClick: StartedNoteReply({ noteId: note.id }),
+            },
+            ["↩"],
+          ),
+      !deleted && canEdit
+        ? buttonView(
+            h,
+            {
+              className: "edit",
+              ariaLabel: "edit",
+              title: "Edit",
+              onClick: StartedNoteEdit({
+                noteId: note.id,
+                body: note.body,
+                tags: note.tags ?? [],
+                highlights: note.highlights,
+              }),
+            },
+            [editIconView(h)],
+          )
+        : null,
+      !deleted && canDelete ? deleteControlHtml(note.id, confirmingDelete, canWrite, h) : null,
+    ],
+  );
+  const card = h.div(
+    [h.Class(deleted ? "note note--deleted" : "note"), h.Id(`note-${note.seq}`)],
+    [
+      h.div([h.Class("note-header")], [head]),
+      tags === null ? null : h.div([h.Class("note-card-tags")], [tags]),
+      note.body === ""
+        ? null
+        : noteBodyView(
+            note.body,
+            { refs, onReference: (seq: number) => FollowedNoteReference({ seq }), imageUrlBase },
+            h,
+          ),
+    ],
+  );
+  return withAvatarHtml(
     note.id,
     avatarInitials === null || avatarName === null
       ? null
@@ -1046,29 +986,14 @@ const noteRowHtml = <Message>(
         ...(focused ? [h.AriaCurrent("true")] : []),
       ],
       [
-        noteCardHtml(
-          note,
-          deleted,
-          highlight,
-          jumpToHighlight,
-          sync,
-          canEdit,
-          canDelete,
-          confirmingDelete,
-          canWrite,
-          showTags,
-          refs,
-          imageUrlBase,
-          h,
-        ),
-        ...(bookTitle === null ? [] : [bookPropertyHtml(note, bookTitle, h)]),
-        ...(replyComposer === null
-          ? []
-          : [h.div([h.Class("note reply-compose")], [replyComposer])]),
+        card,
+        bookTitle === null ? null : bookPropertyHtml(note, bookTitle, h),
+        replyComposer === null ? null : h.div([h.Class("note reply-compose")], [replyComposer]),
       ],
     ),
     h,
   );
+};
 
 export const notesView = <Message>(
   model: NotesModel,
@@ -1081,13 +1006,16 @@ export const notesView = <Message>(
   const extractTags = context.extractTags ?? true;
   const bookTitles = context.bookTitles ?? EMPTY_BOOK_TITLES;
   const imageUrlBase = `/groups/${groupRef}/images`;
-  const query = { terms: model.filterTerms, mode: model.filterMode };
   const { conversation, contextIds } = filterConversation(
     model.notes,
-    notesScopeOf(model.scope, sourceId),
-    query,
+    model.scope === "all-books" ? null : sourceId,
+    { terms: model.filterTerms, mode: model.filterMode },
   );
-  const queryContext = noteQueryContextOf(model.notes, bookTitles);
+  // Authors are in the notes themselves; only book titles come from the host.
+  const queryContext = {
+    sources: bookTitles,
+    authors: new Map(model.notes.map(({ author }) => [author.id, author.name] as const)),
+  };
   const references = referenceSnippets(model.notes);
   // Most bodies cite no other note; handing those the shared map would tie
   // every row's memo to every edit anywhere in the club.
@@ -1110,12 +1038,11 @@ export const notesView = <Message>(
     const { body, tags } = extractTags
       ? processNoteHashtags(model.draft)
       : { body: model.draft, tags: [] };
+    const draftTags = showTags ? noteTagsHtml(model.draftTags, true, h) : null;
     return h.div(
       [h.Class("note-editor")],
       [
-        ...(!showTags || visibleTags(model.draftTags).length === 0
-          ? []
-          : [h.div([h.Class("note-editor-header")], [noteTagsHtml(model.draftTags, true, h)])]),
+        draftTags === null ? null : h.div([h.Class("note-editor-header")], [draftTags]),
         h.div([
           h.Id("note-body"),
           // The Mount is re-seeded from the Model only on the transitions that
@@ -1131,55 +1058,49 @@ export const notesView = <Message>(
             }),
           ),
         ]),
-        ...(model.unresolvedImages === 0
-          ? []
-          : [
-              h.p(
-                [h.Class("note-editor-hint"), h.Role("status")],
-                ["Finish or remove image uploads before saving."],
-              ),
-            ]),
+        model.unresolvedImages === 0
+          ? null
+          : h.p(
+              [h.Class("note-editor-hint"), h.Role("status")],
+              ["Finish or remove image uploads before saving."],
+            ),
         h.div(
           [h.Class("note-editor-actions")],
           [
-            ...(model.uploadingImageTokens.length > 0
-              ? [h.span([h.Class("note-editor-hint"), h.Role("status")], ["Uploading image"])]
-              : []),
-            h.button(
-              [
-                h.Type("button"),
-                h.Class("primary"),
-                h.Title(`${label} (⌘↵)`),
+            model.uploadingImageTokens.length > 0
+              ? h.span([h.Class("note-editor-hint"), h.Role("status")], ["Uploading image"])
+              : null,
+            buttonView(
+              h,
+              {
+                className: "primary",
+                title: `${label} (⌘↵)`,
                 // An image that has not settled carries no id to write into the
                 // note, so the draft waits for it either way.
-                h.Disabled(!canWrite || body.trim() === "" || model.unresolvedImages > 0),
-                h.OnClick(
-                  SubmittedNoteDraft({ op: operation(body, withTags(model.draftTags, tags)) }),
-                ),
-              ],
+                disabled: !canWrite || body.trim() === "" || model.unresolvedImages > 0,
+                onClick: SubmittedNoteDraft({
+                  op: operation(body, withTags(model.draftTags, tags)),
+                }),
+              },
               [label],
             ),
-            h.button(
-              [h.Type("button"), h.Title("Cancel"), h.OnClick(CancelledNoteComposer())],
-              ["Cancel"],
-            ),
+            buttonView(h, { title: "Cancel", onClick: CancelledNoteComposer() }, ["Cancel"]),
           ],
         ),
       ],
     );
   };
 
-  const withAvatar = (note: Note, content: Html): Html =>
-    withAvatarHtml(note.id, avatarFor?.(note.author) ?? null, content, h);
-
   const syncOf = (note: Note): NoteSyncMark =>
     failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null;
 
   const noteRowView = (note: Note): Html => {
     const deleted = note.deletedAt !== null;
+    const avatar = avatarFor?.(note.author) ?? null;
     if (!deleted && model.editingNoteId === note.id) {
-      return withAvatar(
-        note,
+      return withAvatarHtml(
+        note.id,
+        avatar,
         h.div(
           [h.Key(note.id), h.Class("note editing"), h.Id(`note-${note.seq}`)],
           [
@@ -1200,12 +1121,11 @@ export const notesView = <Message>(
             ),
           ],
         ),
+        h,
       );
     }
-    const avatar = avatarFor?.(note.author) ?? null;
     return noteRowLazy(note.id, noteRowHtml<Message>, [
       note,
-      deleted,
       effectiveHighlight(note, conversation.byId),
       jumpToHighlight,
       syncOf(note),
@@ -1262,46 +1182,33 @@ export const notesView = <Message>(
     if (first !== undefined) return Option.some(AddedNoteFilterTerm({ term: first.term }));
     return freeformTag === null
       ? Option.none()
-      : Option.some(
-          AddedNoteFilterTerm({ term: { kind: "tag", value: freeformTag, negated: false } }),
-        );
+      : Option.some(AddedNoteFilterTerm({ term: tagTerm(freeformTag) }));
   };
 
   const suggestionsView = (): Html =>
     h.div(
       [h.Class("note-filter-suggestions")],
       [
-        ...suggestions.map((suggestion) =>
-          h.button(
-            [
-              h.Key(`${suggestion.group}:${filterTermKey(suggestion.term)}`),
-              h.Type("button"),
-              h.OnClick(AddedNoteFilterTerm({ term: suggestion.term })),
-            ],
-            [
-              h.span([], [suggestion.group]),
-              `${suggestion.label} `,
-              h.small([], [String(suggestion.count)]),
-            ],
+        ...suggestions.map(({ group, term, label, count }) =>
+          buttonView(
+            h,
+            {
+              onClick: AddedNoteFilterTerm({ term }),
+              attributes: [h.Key(`${group}:${filterTermKey(term)}`)],
+            },
+            [h.span([], [group]), `${label} `, h.small([], [String(count)])],
           ),
         ),
-        ...(freeformTag !== null &&
-        !suggestions.some((suggestion) => suggestion.label === freeformTag)
-          ? [
-              h.button(
-                [
-                  h.Key("create"),
-                  h.Type("button"),
-                  h.OnClick(
-                    AddedNoteFilterTerm({
-                      term: { kind: "tag", value: freeformTag, negated: false },
-                    }),
-                  ),
-                ],
-                [h.span([], ["Tags"]), `Create ${freeformTag} filter`],
-              ),
-            ]
-          : []),
+        freeformTag === null || suggestions.some(({ label }) => label === freeformTag)
+          ? null
+          : buttonView(
+              h,
+              {
+                onClick: AddedNoteFilterTerm({ term: tagTerm(freeformTag) }),
+                attributes: [h.Key("create")],
+              },
+              [h.span([], ["Tags"]), `Create ${freeformTag} filter`],
+            ),
       ],
     );
 
@@ -1317,24 +1224,21 @@ export const notesView = <Message>(
       [
         h.div(
           [h.Class("note-scope"), h.AriaLabel("Notes scope")],
-          [
-            h.button(
-              [
-                h.Type("button"),
-                h.Class(model.scope === "current-book" ? "active" : ""),
-                h.OnClick(ChangedNotesScope({ scope: "current-book" })),
-              ],
-              ["This book"],
+          (
+            [
+              ["current-book", "This book"],
+              ["all-books", "All books"],
+            ] as const
+          ).map(([scope, label]) =>
+            buttonView(
+              h,
+              {
+                className: model.scope === scope ? "active" : "",
+                onClick: ChangedNotesScope({ scope }),
+              },
+              [label],
             ),
-            h.button(
-              [
-                h.Type("button"),
-                h.Class(model.scope === "all-books" ? "active" : ""),
-                h.OnClick(ChangedNotesScope({ scope: "all-books" })),
-              ],
-              ["All books"],
-            ),
-          ],
+          ),
         ),
         h.div(
           [h.Class("note-filter-terms")],
@@ -1348,20 +1252,17 @@ export const notesView = <Message>(
                   h.Class(term.negated ? "note-filter-chip excluded" : "note-filter-chip"),
                 ],
                 [
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.Title("Include or exclude"),
-                      h.OnClick(ToggledNoteFilterTerm({ key })),
-                    ],
+                  buttonView(
+                    h,
+                    { title: "Include or exclude", onClick: ToggledNoteFilterTerm({ key }) },
                     [`${term.negated ? "Not " : ""}${label}`],
                   ),
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.AriaLabel(`Remove ${label} filter`),
-                      h.OnClick(RemovedNoteFilterTerm({ key })),
-                    ],
+                  buttonView(
+                    h,
+                    {
+                      ariaLabel: `Remove ${label} filter`,
+                      onClick: RemovedNoteFilterTerm({ key }),
+                    },
                     ["×"],
                   ),
                 ],
@@ -1380,7 +1281,7 @@ export const notesView = <Message>(
                   h.OnInput((value) => ChangedNoteFilterInput({ value })),
                   h.OnKeyDownPreventDefault(enteredFilter),
                 ]),
-                ...(model.filterInput === "" ? [] : [suggestionsView()]),
+                model.filterInput === "" ? null : suggestionsView(),
               ],
             ),
             h.div(
@@ -1388,15 +1289,12 @@ export const notesView = <Message>(
               model.filterTerms.length === 0
                 ? []
                 : [
-                    ...(model.filterTerms.filter((term) => !term.negated).length > 1
-                      ? [
-                          h.button(
-                            [h.Type("button"), h.OnClick(ToggledNoteFilterMode())],
-                            [`Match ${model.filterMode}`],
-                          ),
-                        ]
-                      : []),
-                    h.button([h.Type("button"), h.OnClick(ClearedNoteFilters())], ["Clear"]),
+                    model.filterTerms.filter((term) => !term.negated).length > 1
+                      ? buttonView(h, { onClick: ToggledNoteFilterMode() }, [
+                          `Match ${model.filterMode}`,
+                        ])
+                      : null,
+                    buttonView(h, { onClick: ClearedNoteFilters() }, ["Clear"]),
                   ],
             ),
           ],
@@ -1412,19 +1310,17 @@ export const notesView = <Message>(
         [h.Class("note-panel-toolbar")],
         [h.h2([h.Class("label")], ["Notes"]), filterBarView()],
       ),
-      ...(loading && !composing ? [loadingView(h, "loading--note-panel")] : []),
-      ...(!loading && roots.length === 0 && !composing
-        ? [
-            h.p(
-              [h.Class("empty")],
-              [
-                model.filterTerms.length > 0
-                  ? "No notes match these filters."
-                  : "Select text to add a note.",
-              ],
-            ),
-          ]
-        : []),
+      loading && !composing ? loadingView(h, "loading--note-panel") : null,
+      !loading && roots.length === 0 && !composing
+        ? h.p(
+            [h.Class("empty")],
+            [
+              model.filterTerms.length > 0
+                ? "No notes match these filters."
+                : "Select text to add a note.",
+            ],
+          )
+        : null,
       h.ul(
         [],
         [
@@ -1436,20 +1332,18 @@ export const notesView = <Message>(
                   [noteRowView(root), ...repliesView(root, 1)],
                 ),
               )),
-          ...(composing
-            ? [
-                h.li(
-                  [h.Key("compose"), h.Class("note compose")],
-                  [
-                    composerView(
-                      "Publish",
-                      (body, tags) => addNoteOp(sourceId, body, [...model.draftHighlights], tags),
-                      "compose",
-                    ),
-                  ],
-                ),
-              ]
-            : []),
+          composing
+            ? h.li(
+                [h.Key("compose"), h.Class("note compose")],
+                [
+                  composerView(
+                    "Publish",
+                    (body, tags) => addNoteOp(sourceId, body, [...model.draftHighlights], tags),
+                    "compose",
+                  ),
+                ],
+              )
+            : null,
         ],
       ),
     ],

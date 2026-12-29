@@ -5,9 +5,5 @@ export const REFERENCE_IMPORT = new RegExp(REFERENCE_SOURCE, "u");
 export const REFERENCE_TYPING = new RegExp(`${REFERENCE_SOURCE}$`, "u");
 
 export function extractReferences(body: string): number[] {
-  const seqs: number[] = [];
-  for (const match of body.matchAll(REFERENCE_PATTERN)) {
-    seqs.push(Number(match[1]));
-  }
-  return seqs;
+  return Array.from(body.matchAll(REFERENCE_PATTERN), (match) => Number(match[1]));
 }

@@ -14,31 +14,7 @@ import { noteImage } from "./noteImage.ts";
 const INLINE_PATTERN =
   /`([^`]+)`|\[\[key:([^\]]+)\]\]|\[\[(\d+)\]\]|==(.+?)==|\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_/gu;
 
-interface BodyBlock {
-  readonly key: string;
-  readonly quote: boolean;
-  readonly text: string;
-  readonly imageId: string | null;
-  readonly imageWidth?: number;
-}
-
-export const noteBodyBlocks = (body: string): readonly BodyBlock[] =>
-  body.split(/\n{2,}/u).flatMap((raw): BodyBlock[] => {
-    const block = raw.trim();
-    if (block === "") return [];
-    const image = parseNoteImageBlock(block);
-    if (image !== null) {
-      return [{ key: block, quote: false, text: "", imageId: image.id, imageWidth: image.width }];
-    }
-    const lines = block.split("\n");
-    const quote = lines.every((line) => line.startsWith(">"));
-    const text = quote
-      ? lines.map((line) => line.replace(/^>\s?/u, "")).join(" ")
-      : lines.join(" ");
-    return [{ key: block, quote, text, imageId: null }];
-  });
-
-export interface NoteBodyContext<Message> {
+interface NoteBodyContext<Message> {
   /** Numbered references resolve to the note they point at; one with no entry
    *  here stays literal text, exactly as React leaves it. */
   readonly refs: ReadonlyMap<number, string>;
@@ -106,25 +82,33 @@ export const noteBodyView = <Message>(
   h: HtmlBuilder<Message>,
 ): Html => {
   const image = noteImage.withMessage(h);
+  const blocks = body
+    .split(/\n{2,}/u)
+    .map((block) => block.trim())
+    .filter((block) => block !== "");
   return h.div(
     [h.Class("note-body")],
-    noteBodyBlocks(body).map((block, index) => {
-      if (block.imageId !== null) {
+    blocks.map((block, index) => {
+      const picture = parseNoteImageBlock(block);
+      if (picture !== null) {
         return context.imageUrlBase === undefined
-          ? h.p([h.Key(block.key)], ["[image unavailable]"])
+          ? h.p([h.Key(block)], ["[image unavailable]"])
           : image([
-              h.Key(block.key),
-              image.ImageId(block.imageId),
-              image.Src(`${context.imageUrlBase}/${block.imageId}`),
-              image.Width(block.imageWidth ?? 100),
+              h.Key(block),
+              image.ImageId(picture.id),
+              image.Src(`${context.imageUrlBase}/${picture.id}`),
+              image.Width(picture.width),
               image.Status("ready"),
               image.ReadOnly(true),
             ]);
       }
-      const inline = inlineNodes(block.text, context, h, `${index}`);
-      return block.quote
-        ? h.blockquote([h.Key(block.key)], inline)
-        : h.p([h.Key(block.key)], inline);
+      const lines = block.split("\n");
+      const quoted = lines.every((line) => line.startsWith(">"));
+      const text = lines.map((line) => (quoted ? line.replace(/^>\s?/u, "") : line)).join(" ");
+      return (quoted ? h.blockquote : h.p)(
+        [h.Key(block)],
+        inlineNodes(text, context, h, `${index}`),
+      );
     }),
   );
 };

@@ -14,7 +14,9 @@ import {
   acquireNoteAgent,
   makeNoteAgentResources,
   makeNoteAgentSubscriptions,
+  type NoteAgentAcquireOptions,
   type NoteAgentConnect,
+  type NoteAgentConnection,
   type NoteAgentConnectOptions,
   type NoteAgentMessage,
   type NoteAgentRequirements,
@@ -28,7 +30,8 @@ import type { StoredNotes } from "../../client/logic/notes/notesCache.ts";
 import { applyOperations, emptyNoteState } from "../../shared/notes/noteState.ts";
 import type { NoteChanges, NoteCursor } from "../../shared/notes/noteSync.ts";
 import { NoteRejectionReason, type ApplyOpsResult, type NoteOp } from "../../shared/types/notes.ts";
-import { everything } from "../fixtures/notes.ts";
+import { everything, makeStored, memoryDisk } from "../fixtures/notes.ts";
+import { stubAnimationFrames } from "./noteEditorSupport.ts";
 
 const author = { id: "reader-1", name: "Reader One" };
 
@@ -38,15 +41,6 @@ const requirementsFor = (groupId: string): NoteAgentRequirements => ({
   isOwner: false,
   sessionMode: "web",
 });
-
-const memoryPersistence = (): NotePersistence & { readonly saved: StoredNotes[] } => {
-  const saved: StoredNotes[] = [];
-  return {
-    saved,
-    load: () => Effect.succeed(null),
-    save: (_groupId, value) => Effect.sync(() => void saved.push(value)),
-  };
-};
 
 const appliedResult = (ops: NoteOp[]): ApplyOpsResult => ({
   appliedOpIds: ops.map((op) => op.opId),
@@ -112,28 +106,39 @@ const makeTransport = (
   return { connect, connections };
 };
 
+const eventually = (assertion: () => void) => Effect.promise(() => vi.waitFor(assertion));
+
+/** Runs `use` against a live connection to one club, then releases it. */
+const withConnection = <A>(
+  options: NoteAgentAcquireOptions,
+  use: (connection: NoteAgentConnection) => Effect.fn.Return<A>,
+): Promise<A> =>
+  Effect.runPromise(
+    Effect.scoped(
+      acquireNoteAgent(requirementsFor("club-alpha"), {
+        persistence: memoryDisk(),
+        ...options,
+      }).pipe(Effect.flatMap((connection) => Effect.gen(() => use(connection)))),
+    ),
+  );
+
+/** The notes a club holds once this reader's `ops` have landed. */
+const stateAfter = (ops: NoteOp[], from = emptyNoteState()) =>
+  applyOperations(from, ops, { author, isOwner: false }).state;
+
 describe("NoteAgent managed resource", () => {
   it("acquires on the notes already stored, without waiting for a handshake", async () => {
     // The offline case: the socket never completes its handshake, and the panel
     // still opens on the notes this device is holding. Waiting here is what left
     // a reader with no connection staring at a loading pane.
     const transport = makeTransport({ hangHandshake: true });
-    const persistence = memoryPersistence();
 
-    const observed = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence,
-          });
-          return {
-            groupId: connection.groupId,
-            socket: connection.socket.state(),
-            ready: connection.store.getView().ready,
-          };
-        }),
-      ),
+    const observed = await withConnection(
+      { connect: transport.connect },
+      // oxlint-disable-next-line require-yield
+      function* ({ groupId, socket, store }) {
+        return { groupId, socket: socket.state(), ready: store.getView().ready };
+      },
     );
 
     expect(observed).toEqual({ groupId: "club-alpha", socket: "connecting", ready: true });
@@ -149,7 +154,7 @@ describe("NoteAgent managed resource", () => {
       Effect.scoped(
         acquireNoteAgent(requirementsFor("club-alpha"), {
           connect: transport.connect,
-          persistence: memoryPersistence(),
+          persistence: memoryDisk(),
         }).pipe(Effect.andThen(Effect.never)),
       ),
     );
@@ -164,34 +169,25 @@ describe("NoteAgent managed resource", () => {
 
   it("flushes pending operations and settles them against the op log", async () => {
     const transport = makeTransport();
-    const persistence = memoryPersistence();
+    const persistence = memoryDisk();
     const op = addNoteOp("source-1", "a note", []);
 
-    const notesAfterSnapshot = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence,
-          });
-          yield* connection.enqueue(op);
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(connection.store.hasPending()).toBe(false)),
-          );
-          // The applied op only becomes a note when the agent broadcasts the
-          // committed change back, exactly as the server does.
-          const { state } = applyOperations(emptyNoteState(), [op], { author, isOwner: false });
-          transport.connections[0]?.options.onChanges(everything(state));
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(connection.store.getView().notes).toHaveLength(1)),
-          );
-          // The server's copy is saved a moment later, coalesced with any that follow.
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(persistence.saved).toHaveLength(3), { timeout: 3000 }),
-          );
-          return connection.store.getView().notes.map((note) => note.body);
-        }),
-      ),
+    const notesAfterSnapshot = await withConnection(
+      { connect: transport.connect, persistence },
+      function* (connection) {
+        yield* connection.enqueue(op);
+        yield* eventually(() => expect(connection.store.hasPending()).toBe(false));
+        // The applied op only becomes a note when the agent broadcasts the
+        // committed change back, exactly as the server does.
+        const state = stateAfter([op]);
+        transport.connections[0]?.options.onChanges(everything(state));
+        yield* eventually(() => expect(connection.store.getView().notes).toHaveLength(1));
+        // The server's copy is saved a moment later, coalesced with any that follow.
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(persistence.saved).toHaveLength(3), { timeout: 3000 }),
+        );
+        return connection.store.getView().notes.map((note) => note.body);
+      },
     );
 
     expect(transport.connections[0]?.applied).toEqual([[op]]);
@@ -212,25 +208,16 @@ describe("NoteAgent managed resource", () => {
     });
     const op = addNoteOp("source-1", "a doomed note", []);
 
-    const messages = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence: memoryPersistence(),
-          });
-          yield* connection.enqueue(op);
-          const events = yield* Effect.promise(() =>
-            vi.waitFor(async () => {
-              const drained = await Effect.runPromise(Queue.takeAll(connection.events));
-              expect(drained.some((event) => event._tag === "RejectedNoteOperations")).toBe(true);
-              return drained;
-            }),
-          );
-          return events;
+    const messages = await withConnection({ connect: transport.connect }, function* (connection) {
+      yield* connection.enqueue(op);
+      return yield* Effect.promise(() =>
+        vi.waitFor(async () => {
+          const drained = await Effect.runPromise(Queue.takeAll(connection.events));
+          expect(drained.some((event) => event._tag === "RejectedNoteOperations")).toBe(true);
+          return drained;
         }),
-      ),
-    );
+      );
+    });
 
     expect(messages).toContainEqual({ _tag: "RejectedNoteOperations", count: 1 });
   });
@@ -244,23 +231,20 @@ describe("NoteAgent managed resource", () => {
       },
     });
 
-    const pending = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence: memoryPersistence(),
-            // The production schedule's bound is four retries; the delays are
-            // what makes it unusable in a unit test, not the bound.
-            retrySchedule: Schedule.upTo({ times: 4 })(Schedule.exponential("1 millis")),
-          });
-          yield* connection.enqueue(addNoteOp("source-1", "a note", []));
-          yield* Effect.promise(() => vi.waitFor(() => expect(attempts).toBe(5)));
-          // Long past any further backoff, so a sixth attempt would have shown.
-          yield* Effect.sleep("100 millis");
-          return connection.store.pending().length;
-        }),
-      ),
+    const pending = await withConnection(
+      {
+        connect: transport.connect,
+        // The production schedule's bound is four retries; the delays are
+        // what makes it unusable in a unit test, not the bound.
+        retrySchedule: Schedule.upTo({ times: 4 })(Schedule.exponential("1 millis")),
+      },
+      function* (connection) {
+        yield* connection.enqueue(addNoteOp("source-1", "a note", []));
+        yield* eventually(() => expect(attempts).toBe(5));
+        // Long past any further backoff, so a sixth attempt would have shown.
+        yield* Effect.sleep("100 millis");
+        return connection.store.pending().length;
+      },
     );
 
     expect(attempts).toBe(5);
@@ -293,12 +277,7 @@ describe("NoteAgent managed resource", () => {
     expect(transport.connections[0]!.applied).toEqual([]);
 
     await Effect.runPromise(
-      Deferred.succeed(stored, {
-        userId: author.id,
-        snapshot: emptyNoteState(),
-        pendingOps: [offline],
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      }),
+      Deferred.succeed(stored, makeStored(author.id, { pendingOps: [offline] })),
     );
 
     await vi.waitFor(() =>
@@ -311,56 +290,38 @@ describe("NoteAgent managed resource", () => {
     const transport = makeTransport();
     const op = addNoteOp("source-1", "a note", []);
 
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence: memoryPersistence(),
-          });
-          const fake = transport.connections[0];
-          // Acquisition no longer waits for the socket, so the drop has to.
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(connection.socket.state()).toBe("open")),
-          );
-          yield* Queue.takeAll(connection.events);
-          fake?.drop();
-          yield* connection.enqueue(op);
-          yield* Effect.sleep("10 millis");
-          expect(fake?.applied).toEqual([]);
-          expect(connection.store.hasPending()).toBe(true);
-          expect(yield* Queue.takeAll(connection.events)).toContainEqual(
-            expect.objectContaining({ _tag: "ChangedNotes", pendingNoteIds: [op.noteId] }),
-          );
+    await withConnection({ connect: transport.connect }, function* (connection) {
+      const fake = transport.connections[0];
+      // Acquisition no longer waits for the socket, so the drop has to.
+      yield* eventually(() => expect(connection.socket.state()).toBe("open"));
+      yield* Queue.takeAll(connection.events);
+      fake?.drop();
+      yield* connection.enqueue(op);
+      yield* Effect.sleep("10 millis");
+      expect(fake?.applied).toEqual([]);
+      expect(connection.store.hasPending()).toBe(true);
+      expect(yield* Queue.takeAll(connection.events)).toContainEqual(
+        expect.objectContaining({ _tag: "ChangedNotes", pendingNoteIds: [op.noteId] }),
+      );
 
-          fake?.completeHandshake();
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(connection.store.hasPending()).toBe(false)),
-          );
-          expect(fake?.applied).toEqual([[op]]);
-          expect(yield* Queue.takeAll(connection.events)).toContainEqual(
-            expect.objectContaining({ _tag: "ChangedNotes", pendingNoteIds: [] }),
-          );
-        }),
-      ),
-    );
+      fake?.completeHandshake();
+      yield* eventually(() => expect(connection.store.hasPending()).toBe(false));
+      expect(fake?.applied).toEqual([[op]]);
+      expect(yield* Queue.takeAll(connection.events)).toContainEqual(
+        expect.objectContaining({ _tag: "ChangedNotes", pendingNoteIds: [] }),
+      );
+    });
   });
 
   it("saves what is due when it is released, and never over the next connection's notes", async () => {
-    const disk: StoredNotes[] = [];
-    const persistence: NotePersistence = {
-      load: () => Effect.sync(() => disk.at(-1) ?? null),
-      save: (_groupId, value) => Effect.sync(() => void disk.push(value)),
-    };
+    const persistence = memoryDisk();
+    const disk = persistence.saved;
     const transport = makeTransport({ hangHandshake: true });
     const acquire = acquireNoteAgent(requirementsFor("club-alpha"), {
       connect: transport.connect,
       persistence,
     });
-    const { state } = applyOperations(emptyNoteState(), [addNoteOp("source-1", "theirs", [])], {
-      author,
-      isOwner: false,
-    });
+    const state = stateAfter([addNoteOp("source-1", "theirs", [])]);
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -387,13 +348,10 @@ describe("NoteAgent managed resource", () => {
   });
 
   it("catches up from the copy on disk, asking only for what changed since it", async () => {
-    const stored = applyOperations(emptyNoteState(), [addNoteOp("source-1", "kept", [])], {
-      author,
-      isOwner: false,
-    }).state;
+    const stored = stateAfter([addNoteOp("source-1", "kept", [])]);
     const asked: (NoteCursor | null)[] = [];
     const later = addNoteOp("source-1", "written while away", []);
-    const { state: server } = applyOperations(stored, [later], { author, isOwner: false });
+    const server = stateAfter([later], stored);
     const transport = makeTransport({
       sync: (cursor) => {
         asked.push(cursor);
@@ -405,31 +363,16 @@ describe("NoteAgent managed resource", () => {
         });
       },
     });
-    const persistence: NotePersistence = {
-      load: () =>
-        Effect.succeed({
-          userId: author.id,
-          snapshot: stored,
-          cursor: { epoch: "history-1", rev: 7 },
-          pendingOps: [],
-          updatedAt: "2026-12-01T10:00:00.000Z",
-        }),
-      save: () => Effect.void,
-    };
+    const persistence = memoryDisk(
+      makeStored(author.id, { snapshot: stored, cursor: { epoch: "history-1", rev: 7 } }),
+    );
 
-    const bodies = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence,
-          });
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(connection.store.getView().notes).toHaveLength(2)),
-          );
-          return connection.store.getView().notes.map((note) => note.body);
-        }),
-      ),
+    const bodies = await withConnection(
+      { connect: transport.connect, persistence },
+      function* (connection) {
+        yield* eventually(() => expect(connection.store.getView().notes).toHaveLength(2));
+        return connection.store.getView().notes.map((note) => note.body);
+      },
     );
 
     expect(asked).toEqual([{ epoch: "history-1", rev: 7 }]);
@@ -446,33 +389,20 @@ describe("NoteAgent managed resource", () => {
       },
     });
 
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* acquireNoteAgent(requirementsFor("club-alpha"), {
-            connect: transport.connect,
-            persistence: memoryPersistence(),
-          });
-          yield* Effect.promise(() => vi.waitFor(() => expect(asked).toHaveLength(1)));
-          yield* Effect.promise(() =>
-            vi.waitFor(() => expect(connection.store.cursor()?.rev).toBe(3)),
-          );
+    await withConnection({ connect: transport.connect }, function* (connection) {
+      yield* eventually(() => expect(asked).toHaveLength(1));
+      yield* eventually(() => expect(connection.store.cursor()?.rev).toBe(3));
 
-          held = applyOperations(held, [addNoteOp("source-1", "missed", [])], {
-            author,
-            isOwner: false,
-          }).state;
-          // Revision 5 builds on 4, which never arrived.
-          transport.connections[0]?.options.onChanges({
-            ...everything(held, 5),
-            baseRev: 4,
-            notes: [],
-          });
-          yield* Effect.promise(() => vi.waitFor(() => expect(asked).toHaveLength(2)));
-          expect(asked[1]).toEqual({ epoch: "history-1", rev: 3 });
-        }),
-      ),
-    );
+      held = stateAfter([addNoteOp("source-1", "missed", [])], held);
+      // Revision 5 builds on 4, which never arrived.
+      transport.connections[0]?.options.onChanges({
+        ...everything(held, 5),
+        baseRev: 4,
+        notes: [],
+      });
+      yield* eventually(() => expect(asked).toHaveLength(2));
+      expect(asked[1]).toEqual({ epoch: "history-1", rev: 3 });
+    });
   });
 });
 
@@ -509,9 +439,7 @@ const update = (model: Model, message: Message): readonly [Model, []] => {
 
 describe("NoteAgent managed resource inside a Foldkit runtime", () => {
   beforeEach(() => {
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
-      setTimeout(() => callback(performance.now()), 0),
-    );
+    stubAnimationFrames();
   });
 
   afterEach(() => {
@@ -528,7 +456,7 @@ describe("NoteAgent managed resource inside a Foldkit runtime", () => {
       modelToRequirements: (model) =>
         model.groupId === null ? Option.none() : Option.some(requirementsFor(model.groupId)),
       connect: transport.connect,
-      persistence: memoryPersistence(),
+      persistence: memoryDisk(),
     });
     const subscriptions = makeNoteAgentSubscriptions<Model>((model) => model.connectionKey);
 

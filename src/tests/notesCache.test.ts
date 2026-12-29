@@ -4,7 +4,7 @@ import { makeNoteCache } from "../client/logic/notes/notesCache.ts";
 import { NoteStore } from "../client/logic/notes/noteStore.ts";
 import { emptyNoteState } from "../shared/notes/noteState.ts";
 import type { NoteOp } from "../shared/types/notes.ts";
-import { everything } from "./fixtures/notes.ts";
+import { addOp, everything, makeStored } from "./fixtures/notes.ts";
 
 const disk = new Map<string, unknown>();
 
@@ -20,34 +20,31 @@ const groupId = "g1";
 const alice = { id: "alice", name: "Alice" };
 const bob = { id: "bob", name: "Bob" };
 
-const add = (body: string): NoteOp => ({
-  opId: body,
-  noteId: body,
-  kind: "add",
-  sourceId: "source-1",
-  body,
-  highlights: [],
-  createdAt: "2026-01-01T00:00:00.000Z",
-});
+const add = (body: string): NoteOp => addOp(body, body, body);
+
+const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
+
+/** Opens the club on this device afresh, as a reload does. */
+const reopened = async (reader = alice): Promise<NoteStore> => {
+  const store = new NoteStore(groupId, reader, false, cache);
+  await run(store.hydrate());
+  return store;
+};
 
 describe("offline note cache", () => {
   beforeEach(() => disk.clear());
 
   it("keeps each account's pending notes when both read the same club on one device", async () => {
-    const storeA = new NoteStore(groupId, alice, false, cache);
-    await Effect.runPromise(storeA.hydrate());
-    await Effect.runPromise(storeA.enqueue(add("Alice's draft")));
+    const storeA = await reopened();
+    await run(storeA.enqueue(add("Alice's draft")));
 
-    const storeB = new NoteStore(groupId, bob, false, cache);
-    await Effect.runPromise(storeB.hydrate());
+    const storeB = await reopened(bob);
     expect(storeB.pending()).toEqual([]);
-    await Effect.runPromise(storeB.enqueue(add("Bob's draft")));
+    await run(storeB.enqueue(add("Bob's draft")));
 
-    const reopenedA = new NoteStore(groupId, alice, false, cache);
-    await Effect.runPromise(reopenedA.hydrate());
+    const reopenedA = await reopened();
     expect(reopenedA.pending().map((op) => op.opId)).toEqual(["Alice's draft"]);
-    const reopenedB = new NoteStore(groupId, bob, false, cache);
-    await Effect.runPromise(reopenedB.hydrate());
+    const reopenedB = await reopened(bob);
     expect(reopenedB.pending().map((op) => op.opId)).toEqual(["Bob's draft"]);
   });
 
@@ -61,14 +58,8 @@ describe("offline note cache", () => {
     createdAt: "2026-01-02T00:00:00.000Z",
   });
 
-  const reopened = async (): Promise<NoteStore> => {
-    const store = new NoteStore(groupId, alice, false, cache);
-    await Effect.runPromise(store.hydrate());
-    return store;
-  };
-
   const refuse = (store: NoteStore, ...opIds: string[]) =>
-    Effect.runPromise(
+    run(
       store.settle({
         appliedOpIds: [],
         rejectedOps: opIds.map((opId) => ({ opId, reason: "gone" as const })),
@@ -79,7 +70,7 @@ describe("offline note cache", () => {
 
   it("keeps a refused reply on screen, marked, across a reload", async () => {
     const store = await reopened();
-    await Effect.runPromise(store.enqueue(reply("My answer", "deleted-parent")));
+    await run(store.enqueue(reply("My answer", "deleted-parent")));
     await refuse(store, "My answer");
 
     for (const held of [store, await reopened()]) {
@@ -91,8 +82,8 @@ describe("offline note cache", () => {
 
   it("applies edits to a refused note on this device, and deletes it for good", async () => {
     const store = await reopened();
-    await Effect.runPromise(store.enqueue(add("Refused")));
-    await Effect.runPromise(store.enqueue(add("Also refused")));
+    await run(store.enqueue(add("Refused")));
+    await run(store.enqueue(add("Also refused")));
     await refuse(store, "Refused", "Also refused");
 
     const edited: NoteOp = {
@@ -102,13 +93,11 @@ describe("offline note cache", () => {
       body: "Reworded",
       at: "2026-01-03T00:00:00.000Z",
     };
-    await Effect.runPromise(store.enqueue(edited));
+    await run(store.enqueue(edited));
     expect(store.pending()).toEqual([]);
     expect(shown(await reopened())).toEqual(["Reworded", "Also refused"]);
 
-    await Effect.runPromise(
-      store.enqueue({ opId: "remove", noteId: "Refused", kind: "remove", at: edited.at }),
-    );
+    await run(store.enqueue({ opId: "remove", noteId: "Refused", kind: "remove", at: edited.at }));
     expect(store.pending()).toEqual([]);
     for (const held of [store, await reopened()]) {
       expect(shown(held)).toEqual(["Also refused"]);
@@ -124,9 +113,9 @@ describe("offline note cache", () => {
       at: "2026-01-03T00:00:00.000Z",
     };
     const answered = await reopened();
-    await Effect.runPromise(answered.enqueue(add("Refused")));
-    await Effect.runPromise(answered.enqueue(removal));
-    await Effect.runPromise(
+    await run(answered.enqueue(add("Refused")));
+    await run(answered.enqueue(removal));
+    await run(
       answered.settle({
         appliedOpIds: ["remove"],
         rejectedOps: [{ opId: "Refused", reason: "gone" }],
@@ -135,9 +124,9 @@ describe("offline note cache", () => {
     expect(shown(answered)).toEqual([]);
 
     const broadcastFirst = await reopened();
-    await Effect.runPromise(broadcastFirst.enqueue(add("Refused")));
-    await Effect.runPromise(broadcastFirst.enqueue(removal));
-    await Effect.runPromise(
+    await run(broadcastFirst.enqueue(add("Refused")));
+    await run(broadcastFirst.enqueue(removal));
+    await run(
       broadcastFirst.ingestChanges({ ...everything(emptyNoteState()), appliedOpIds: ["remove"] }),
     );
     await refuse(broadcastFirst, "Refused");
@@ -146,22 +135,16 @@ describe("offline note cache", () => {
   });
 
   it("recovers a legacy draft only for its owner and prefers that account's next save", async () => {
-    const original = {
-      userId: alice.id,
-      snapshot: emptyNoteState(),
-      pendingOps: [add("Legacy draft")],
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
+    const original = makeStored(alice.id, { pendingOps: [add("Legacy draft")] });
     const legacyKey = groupId;
     disk.set(legacyKey, original);
 
-    expect(await Effect.runPromise(cache.load(groupId, bob.id))).toBeNull();
-    const store = new NoteStore(groupId, alice, false, cache);
-    await Effect.runPromise(store.hydrate());
+    expect(await run(cache.load(groupId, bob.id))).toBeNull();
+    const store = await reopened();
     expect(store.pending()).toEqual(original.pendingOps);
-    await Effect.runPromise(store.enqueue(add("New draft")));
+    await run(store.enqueue(add("New draft")));
 
-    expect(await Effect.runPromise(cache.load(groupId, alice.id))).toMatchObject({
+    expect(await run(cache.load(groupId, alice.id))).toMatchObject({
       pendingOps: [...original.pendingOps, add("New draft")],
     });
     expect(disk.get(legacyKey)).toEqual(original);

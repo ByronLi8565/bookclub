@@ -180,10 +180,6 @@ export class NoteAgentConnectionError extends Schema.TaggedError<NoteAgentConnec
   { groupId: Schema.String, cause: Schema.Defect() },
 ) {}
 
-class NoteFlushError extends Schema.TaggedError<NoteFlushError>()("NoteAgent.FlushError", {
-  cause: Schema.Defect(),
-}) {}
-
 // Same bound as the React reference: at most four retries of a jittered
 // exponential backoff before the operations are parked for the next reconnect.
 const defaultRetrySchedule = Schedule.exponential("300 millis").pipe(
@@ -194,6 +190,22 @@ const defaultRetrySchedule = Schedule.exponential("300 millis").pipe(
 // Every event is a "latest wins" projection, so a slow consumer should drop the
 // oldest rather than block a socket callback.
 const EVENT_BUFFER = 128;
+
+const scopedQueue = <A>(capacity: number) =>
+  Effect.acquireRelease(Queue.sliding<A>(capacity), Queue.shutdown);
+
+/** Asks for `work` to run in the background; asks that arrive while it is
+ *  already due collapse into one. */
+const makeSignal = Effect.gen(function* () {
+  const asks = yield* scopedQueue<true>(1);
+  return {
+    ask: (): void => {
+      Queue.offerUnsafe(asks, true);
+    },
+    serve: (work: Effect.Effect<void>) =>
+      Effect.forkScoped(Stream.fromQueue(asks).pipe(Stream.runForEach(() => work))),
+  };
+});
 
 export interface NoteAgentResourceConfig<Model> extends NoteAgentAcquireOptions {
   readonly modelToRequirements: (model: Model) => Option.Option<NoteAgentRequirements>;
@@ -214,29 +226,12 @@ export const acquireNoteAgent = (
     const connect = options.connect ?? connectNoteAgent;
     const retrySchedule = options.retrySchedule ?? defaultRetrySchedule;
 
-    const events = yield* Queue.sliding<NoteAgentMessage>(EVENT_BUFFER);
-    yield* Effect.addFinalizer(() => Queue.shutdown(events).pipe(Effect.asVoid));
+    const events = yield* scopedQueue<NoteAgentMessage>(EVENT_BUFFER);
     const publish = (event: NoteAgentMessage): void => {
       Queue.offerUnsafe(events, event);
     };
-
-    const flushSignals = yield* Queue.sliding<void>(1);
-    yield* Effect.addFinalizer(() => Queue.shutdown(flushSignals).pipe(Effect.asVoid));
-    // `Queue<void>.offer` requires its message argument; there is no value to
-    // pass but `undefined` itself.
-    // oxlint-disable-next-line unicorn/no-useless-undefined
-    const requestFlush = Queue.offer(flushSignals, undefined).pipe(Effect.asVoid);
-    const requestFlushUnsafe = (): void => {
-      // oxlint-disable-next-line unicorn/no-useless-undefined
-      Queue.offerUnsafe(flushSignals, undefined);
-    };
-
-    const syncSignals = yield* Queue.sliding<void>(1);
-    yield* Effect.addFinalizer(() => Queue.shutdown(syncSignals).pipe(Effect.asVoid));
-    const requestSyncUnsafe = (): void => {
-      // oxlint-disable-next-line unicorn/no-useless-undefined
-      Queue.offerUnsafe(syncSignals, undefined);
-    };
+    const flushSignal = yield* makeSignal;
+    const syncSignal = yield* makeSignal;
 
     const store = new NoteStore(groupId, author, isOwner, options.persistence);
     yield* Effect.addFinalizer(() => store.release());
@@ -244,7 +239,7 @@ export const acquireNoteAgent = (
     const ingest = (changes: NoteChanges) =>
       store
         .ingestChanges(changes)
-        .pipe(Effect.tap((outcome) => Effect.sync(() => outcome === "gap" && requestSyncUnsafe())));
+        .pipe(Effect.tap((outcome) => Effect.sync(() => outcome === "gap" && syncSignal.ask())));
 
     const unsubscribe = store.subscribe(() => {
       const view = store.getView();
@@ -271,8 +266,8 @@ export const acquireNoteAgent = (
           onSocketState: () => {
             // A reconnect re-triggers the flush the previous socket parked, and
             // catches up on whatever changed while it was away.
-            requestFlushUnsafe();
-            requestSyncUnsafe();
+            flushSignal.ask();
+            syncSignal.ask();
           },
         }),
       catch: (cause) => new NoteAgentConnectionError({ groupId, cause }),
@@ -286,23 +281,22 @@ export const acquireNoteAgent = (
       if (live.state() !== "open") return; // park; reconnect re-triggers
       const ops = store.pending();
       if (ops.length === 0) return;
-      const result = yield* Effect.tryPromise({
-        try: () => live.applyOperations(ops),
-        catch: (cause) => new NoteFlushError({ cause }),
-      }).pipe(Effect.retry(retrySchedule));
+      const result = yield* Effect.tryPromise(() => live.applyOperations(ops)).pipe(
+        Effect.retry(retrySchedule),
+      );
       yield* store.settle(result);
       if (result.rejectedOps.length > 0) {
         publish(RejectedNoteOperations({ count: result.rejectedOps.length }));
       }
-      if (store.hasPending()) yield* requestFlush;
+      if (store.hasPending()) flushSignal.ask();
     }).pipe(
       // Pending operations remain persisted and reconnect will retry them.
       Effect.ignore,
     );
 
-    yield* Effect.forkScoped(Stream.fromQueue(flushSignals).pipe(Stream.runForEach(() => flush)));
+    yield* flushSignal.serve(flush);
 
-    if (yield* store.hydrate()) requestFlushUnsafe();
+    if (yield* store.hydrate()) flushSignal.ask();
 
     // Started only once the disk copy is in, so a reopened club asks for what
     // changed since that copy rather than for its whole history.
@@ -310,9 +304,9 @@ export const acquireNoteAgent = (
       if (live.state() !== "open") return; // the next open asks again
       const changes = yield* Effect.tryPromise(() => live.syncNotes(store.cursor()));
       yield* ingest(changes);
-    }).pipe(Effect.catch(() => Effect.void));
-    yield* Effect.forkScoped(Stream.fromQueue(syncSignals).pipe(Stream.runForEach(() => sync)));
-    requestSyncUnsafe();
+    }).pipe(Effect.ignore);
+    yield* syncSignal.serve(sync);
+    syncSignal.ask();
 
     // Acquisition ends at the notes this device already holds, not at the
     // handshake. A reader with no connection has their notes on disk, and
@@ -323,7 +317,7 @@ export const acquireNoteAgent = (
       socket: live,
       store,
       events,
-      enqueue: (op: NoteOp) => store.enqueue(op).pipe(Effect.andThen(requestFlush)),
+      enqueue: (op: NoteOp) => store.enqueue(op).pipe(Effect.andThen(Effect.sync(flushSignal.ask))),
     } satisfies NoteAgentConnection;
   });
 
