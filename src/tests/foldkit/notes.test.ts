@@ -172,7 +172,10 @@ describe("Foldkit notes stories", () => {
         UploadNoteImage({ groupRef: "club-alpha", token, file }),
       ),
       Story.Command.resolve(ShowPendingNoteImage, CompletedImageAction()),
-      Story.Command.resolve(UploadNoteImage, UploadedNoteImage({ token, imageId: "image-1" })),
+      Story.Command.resolve(
+        UploadNoteImage,
+        UploadedNoteImage({ groupRef: "club-alpha", token, imageId: "image-1" }),
+      ),
       Story.Command.resolve(ResolveNoteImage, CompletedImageAction()),
       Story.model((model) => {
         expect(model.uploadedImageIds).toEqual(["image-1"]);
@@ -197,10 +200,16 @@ describe("Foldkit notes stories", () => {
       PastedNoteImage({ groupRef: "club-alpha", file: first }),
     );
     const [both] = updateNotes(one, PastedNoteImage({ groupRef: "club-alpha", file: second }));
-    const [landed] = updateNotes(both, UploadedNoteImage({ token: tokens[0], imageId: "image-1" }));
+    const [landed] = updateNotes(
+      both,
+      UploadedNoteImage({ groupRef: "club-alpha", token: tokens[0], imageId: "image-1" }),
+    );
     // One image is still on its way, so the hint must still say so.
     expect(landed.uploadingImageTokens).toEqual([tokens[1]]);
-    const [done] = updateNotes(landed, UploadedNoteImage({ token: tokens[1], imageId: "image-2" }));
+    const [done] = updateNotes(
+      landed,
+      UploadedNoteImage({ groupRef: "club-alpha", token: tokens[1], imageId: "image-2" }),
+    );
     expect(done.uploadingImageTokens).toEqual([]);
     expect(done.uploadedImageIds).toEqual(["image-1", "image-2"]);
   });
@@ -221,7 +230,10 @@ describe("Foldkit notes stories", () => {
       Story.Command.resolve(MarkNoteImageFailed({ token }), CompletedImageAction()),
       // The editor kept the file, so a retry is the same upload again.
       Story.message(RetriedNoteImage({ groupRef: "club-alpha", token, file })),
-      Story.Command.resolve(UploadNoteImage, UploadedNoteImage({ token, imageId: "image-2" })),
+      Story.Command.resolve(
+        UploadNoteImage,
+        UploadedNoteImage({ groupRef: "club-alpha", token, imageId: "image-2" }),
+      ),
       Story.Command.resolve(ResolveNoteImage, CompletedImageAction()),
       Story.model((model) => expect(model.uploadedImageIds).toEqual(["image-2"])),
     );
@@ -260,7 +272,7 @@ describe("Foldkit notes stories", () => {
         { ...uploaded, uploadedImageIds: [], uploadingImageTokens: ["token-1"] },
         CancelledNoteComposer(),
       )[0],
-      UploadedNoteImage({ token: "token-1", imageId }),
+      UploadedNoteImage({ groupRef: "club-alpha", token: "token-1", imageId }),
     );
     expect(next.uploadedImageIds).toEqual([]);
     expect(commands.map(asked)).toEqual([discard]);

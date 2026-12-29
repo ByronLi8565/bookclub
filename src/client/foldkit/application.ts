@@ -103,6 +103,7 @@ import {
   SubmittedNoteOperation,
   highlightNoteOp,
   initialNotesModel,
+  openNotesFor,
   isNotesMessage,
   notesHighlights,
   notesView,
@@ -1628,6 +1629,7 @@ export const update = (model: Model, message: Message): Next =>
   combine(model, [
     (current) => updateSlices(current, message),
     reconcileGroupCatalog(model),
+    reconcileNotesOwner,
     reconcileReaderPrefs,
     reconcileReaderIdentity,
     reconcilePendingJump,
@@ -1650,6 +1652,15 @@ const reconcileGroupCatalog =
       : [...model.groups, group];
     return [{ ...model, groups }, [RememberGroups({ userId: model.session.user.id, groups })]];
   };
+
+/** A draft, its filters and the notes behind them belong to one reader in one
+ *  club, and must not follow them into another. */
+const reconcileNotesOwner: Step = (model) => {
+  const viewer = viewerOf(model);
+  if (viewer === null || model.currentGroup === null) return [model, []];
+  const [notes, commands] = openNotesFor(model.notes, `${viewer.id}:${model.currentGroup.groupId}`);
+  return notes === model.notes ? [model, []] : [{ ...model, notes }, commands];
+};
 
 /** Replays a jump that was waiting on its book. A reader still loading cannot
  *  resolve an anchor, so this waits for the book to report itself open. */

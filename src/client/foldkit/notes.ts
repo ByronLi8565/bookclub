@@ -70,6 +70,8 @@ const OnlinePeer = ChangedNoteAgentPresence.fields.peers;
 const NotesScope = Schema.Literals(["current-book", "all-books"]);
 
 export const NotesModel = Schema.Struct({
+  /** Whose panel this is: one reader's, in one club. Null until a club opens. */
+  owner: Schema.NullOr(Schema.String),
   ready: Schema.Boolean,
   /**
    * The group whose socket is actually acquired, null until `ConnectedNoteAgent`
@@ -136,6 +138,7 @@ export const FocusedNoteHighlight = m("FocusedNoteHighlight", {
 export const SubmittedNoteOperation = m("SubmittedNoteOperation", { op: NoteOp });
 export const SubmittedNoteDraft = m("SubmittedNoteDraft", { op: NoteOp });
 export const UploadedNoteImage = m("UploadedNoteImage", {
+  groupRef: Schema.String,
   token: Schema.String,
   imageId: Schema.String,
 });
@@ -256,7 +259,7 @@ export const UploadNoteImage = Command.define("UploadNoteImage", {
     payload.append(UPLOAD_FILE_FIELD, file);
     return requestApi(
       (client) => client.groups.uploadImage({ params: { groupRef }, payload }),
-      ({ id }) => UploadedNoteImage({ token, imageId: id }),
+      ({ id }) => UploadedNoteImage({ groupRef, token, imageId: id }),
       () => FailedNoteImageUpload({ token }),
     );
   },
@@ -335,6 +338,7 @@ const emptyComposer = {
 } satisfies Partial<NotesModel>;
 
 export const initialNotesModel = (): NotesModel => ({
+  owner: null,
   ready: false,
   connectionKey: null,
   notes: [],
@@ -375,6 +379,18 @@ const clearComposer = (model: NotesModel): NotesModel => ({
   ...emptyComposer,
   composerGeneration: model.composerGeneration + 1,
 });
+
+/** Starts the panel over for a new owner. The same reader coming back to the same
+ *  club finds their draft and filters where they left them. */
+export const openNotesFor = (model: NotesModel, owner: string): NotesUpdate => {
+  if (model.owner === owner) return [model, []];
+  if (model.owner === null) return [{ ...model, owner }, []];
+  const { connectionKey, composerGeneration } = clearComposer(model);
+  return [
+    { ...initialNotesModel(), owner, connectionKey, composerGeneration },
+    discardDraftUploads(model, ""),
+  ];
+};
 
 /** Puts the open draft away, uploads and all, and opens the composer on `opened`. */
 const reopenComposer = (model: NotesModel, opened: Partial<NotesModel>): NotesUpdate => [
@@ -567,9 +583,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       if (!model.uploadingImageTokens.includes(message.token)) {
         return [
           model,
-          model.groupRef === null
-            ? []
-            : [DiscardNoteImage({ groupRef: model.groupRef, imageId: message.imageId })],
+          [DiscardNoteImage({ groupRef: message.groupRef, imageId: message.imageId })],
         ];
       }
       // The editor holds the image already, so settling the upload is a write
