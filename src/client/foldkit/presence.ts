@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Command } from "foldkit";
+import { Command, type Update } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { formatBytes } from "../../shared/format.ts";
@@ -18,12 +18,15 @@ import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts
 import { downloadFile } from "../logic/files/browserDownload.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { isNative } from "../logic/net/api.ts";
+import { buttonView } from "./button.ts";
 import { confirmRowView } from "./confirmRow.ts";
 import { toolIconView, trashIconView } from "./icons.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
 import { radioMenuView } from "./radioMenu.ts";
 import { sessionImageView } from "./sessionImage.ts";
+import { counted } from "./settings.ts";
+import { textSubmitView } from "./textSubmit.ts";
 import { ChangedNoteAgentPresence } from "./resources/noteAgent.ts";
 
 const OnlinePeers = ChangedNoteAgentPresence.fields.peers;
@@ -181,7 +184,7 @@ export const SetMemberRole = Command.define("SetMemberRole", {
         client.groups.setMemberRole({ params: { groupRef, memberId }, payload: { role } }),
       ),
       Effect.map(({ members }) => ChangedMemberRole({ groupRef, members })),
-      Effect.catch(() => Effect.succeed(FailedRoleChange())),
+      Effect.orElseSucceed(() => FailedRoleChange()),
     ),
 });
 
@@ -192,7 +195,7 @@ export const LoadGroupImages = Command.define("LoadGroupImages", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.images({ params: { groupRef } })),
       Effect.map(({ images }) => LoadedGroupImages({ groupRef, images })),
-      Effect.catch(() => Effect.succeed(FailedGroupImages({ groupRef }))),
+      Effect.orElseSucceed(() => FailedGroupImages({ groupRef })),
     ),
 });
 
@@ -216,7 +219,7 @@ export const DeleteGroupImage = Command.define("DeleteGroupImage", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.deleteImage({ params: { groupRef, imageId } })),
       Effect.as(DeletedGroupImage({ imageId })),
-      Effect.catch(() => Effect.succeed(FailedGroupImageDelete())),
+      Effect.orElseSucceed(() => FailedGroupImageDelete()),
     ),
 });
 
@@ -227,7 +230,7 @@ export const DeleteGroupBook = Command.define("DeleteGroupBook", {
     bookclubClient.pipe(
       Effect.flatMap((client) => client.groups.deleteBook({ params: { groupRef, sourceId } })),
       Effect.map(({ group }) => DeletedBook({ group })),
-      Effect.catch(() => Effect.succeed(FailedBookDelete())),
+      Effect.orElseSucceed(() => FailedBookDelete()),
     ),
 });
 
@@ -240,7 +243,7 @@ export const UpdateBookMetadata = Command.define("UpdateBookMetadata", {
         client.groups.updateBookMetadata({ params: { groupRef, sourceId }, payload: { author } }),
       ),
       Effect.map(({ group }) => SavedBookMetadata({ group })),
-      Effect.catch(() => Effect.succeed(FailedBookMetadata())),
+      Effect.orElseSucceed(() => FailedBookMetadata()),
     ),
 });
 
@@ -264,23 +267,14 @@ export const DownloadBookCopy = Command.define("DownloadBookCopy", {
         if (!isNative) downloadFile(file);
         return CompletedBookDownload();
       }),
-      Effect.catch(() => Effect.succeed(FailedBookDownload())),
+      Effect.orElseSucceed(() => FailedBookDownload()),
     ),
 });
-
-export type PresenceCommand =
-  | ReturnType<typeof SetMemberRole>
-  | ReturnType<typeof LoadGroupImages>
-  | ReturnType<typeof AskToDeleteImage>
-  | ReturnType<typeof DeleteGroupImage>
-  | ReturnType<typeof DeleteGroupBook>
-  | ReturnType<typeof UpdateBookMetadata>
-  | ReturnType<typeof DownloadBookCopy>;
 
 export const updatePresence = (
   model: PresenceModel,
   message: PresenceMessage,
-): readonly [PresenceModel, readonly PresenceCommand[]] => {
+): Update.Return<PresenceModel, PresenceMessage> => {
   switch (message._tag) {
     case "OpenedPresence":
       // Nothing a reader was part way through on the last club survives into this one.
@@ -543,26 +537,24 @@ const roleControlView = <Message>(
         onToggle: ToggledRoleMenu({ memberId: person.id }),
         onSelect: (role) => ChoseMemberRole({ memberId: person.id, role }),
       }),
-      ...(pending === null || pending === person.role
-        ? []
-        : [
-            confirmRowView(h, {
-              className: "delete-confirm role-change-confirm",
-              ariaLabel: "Confirm role change",
-              prompt: [`Really change this user to ${pending.toUpperCase()}?`],
-              cancel: {
-                ariaLabel: "cancel role change",
-                title: "Keep current role",
-                message: CancelledRoleChange(),
-              },
-              confirm: {
-                ariaLabel: "confirm role change",
-                title: `Change role to ${pending}`,
-                message: ConfirmedRoleChange(),
-                disabled: model.savingRole,
-              },
-            }),
-          ]),
+      pending === null || pending === person.role
+        ? null
+        : confirmRowView(h, {
+            className: "delete-confirm role-change-confirm",
+            ariaLabel: "Confirm role change",
+            prompt: [`Really change this user to ${pending.toUpperCase()}?`],
+            cancel: {
+              ariaLabel: "cancel role change",
+              title: "Keep current role",
+              message: CancelledRoleChange(),
+            },
+            confirm: {
+              ariaLabel: "confirm role change",
+              title: `Change role to ${pending}`,
+              message: ConfirmedRoleChange(),
+              disabled: model.savingRole,
+            },
+          }),
     ],
   );
 };
@@ -604,9 +596,9 @@ export const presencePeopleView = <Message>(
                 [h.Class("invite-person-text")],
                 [
                   h.span([h.Class("invite-person-name truncate")], [person.name]),
-                  ...(person.email === ""
-                    ? []
-                    : [h.span([h.Class("invite-person-email truncate")], [person.email])]),
+                  person.email === ""
+                    ? null
+                    : h.span([h.Class("invite-person-email truncate")], [person.email]),
                 ],
               ),
               roleControlView(model, person, context.viewerRole, h),
@@ -630,36 +622,26 @@ const bookMetadataView = <Message>(
       ...(canEdit
         ? [
             h.label([h.For(`book-author-${sourceId}`)], ["Author"]),
-            h.form(
-              [h.Class("settings-text-submit-form"), h.OnSubmit(SubmittedBookAuthor())],
-              [
-                h.input([
-                  h.Id(`book-author-${sourceId}`),
-                  h.Value(model.authorDraft),
-                  h.Placeholder("Author name"),
-                  h.OnInput((author) => ChangedBookAuthor({ author })),
-                ]),
-                h.button(
-                  [
-                    h.Type("submit"),
-                    h.Class("settings-action settings-text-submit-button"),
-                    h.Disabled(model.savingAuthor),
-                    h.AriaLabel("Save author"),
-                    h.Title("Save author (Enter)"),
-                  ],
-                  [h.span([h.AriaHidden(true)], ["↵"])],
-                ),
+            textSubmitView(h, {
+              input: [
+                h.Id(`book-author-${sourceId}`),
+                h.Value(model.authorDraft),
+                h.Placeholder("Author name"),
+                h.OnInput((author) => ChangedBookAuthor({ author })),
               ],
-            ),
+              action: "Save author",
+              disabled: model.savingAuthor,
+              onSubmit: SubmittedBookAuthor(),
+            }),
           ]
         : []),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("settings-action group-book-download"),
-          h.Disabled(model.downloadingBook),
-          h.OnClick(RequestedBookDownload({ sourceId })),
-        ],
+      buttonView(
+        h,
+        {
+          className: "settings-action group-book-download",
+          disabled: model.downloadingBook,
+          onClick: RequestedBookDownload({ sourceId }),
+        },
         [
           model.downloadingBook
             ? "downloading…"
@@ -681,20 +663,10 @@ const bookRowView = <Message>(
   const title = context.group.bookTitles[sourceId] ?? meta?.title ?? "Untitled book";
   const wordCount = meta?.wordCount;
   const ownBook = meta?.addedBy === context.viewerId;
-  const canDelete =
-    meta === undefined
-      ? false
-      : permits(
-          context.viewerRole,
-          ownBook ? GroupAction.DeleteOwnBook : GroupAction.DeleteAnyBook,
-        );
-  const canEditMetadata =
-    meta === undefined
-      ? false
-      : permits(
-          context.viewerRole,
-          ownBook ? GroupAction.EditOwnBookMetadata : GroupAction.EditAnyBookMetadata,
-        );
+  const may = (own: GroupAction, any: GroupAction): boolean =>
+    meta !== undefined && permits(context.viewerRole, ownBook ? own : any);
+  const canDelete = may(GroupAction.DeleteOwnBook, GroupAction.DeleteAnyBook);
+  const canEditMetadata = may(GroupAction.EditOwnBookMetadata, GroupAction.EditAnyBookMetadata);
   const canUseBookTools = permits(context.viewerRole, GroupAction.ReadBook);
   const metadataOpen = model.editingMetadataSourceId === sourceId;
   const confirming = model.confirmingDeleteSourceId === sourceId;
@@ -709,116 +681,99 @@ const bookRowView = <Message>(
             [h.Class("group-book-info")],
             [
               h.strong([h.Class("group-book-name")], [title]),
-              ...(meta?.author === undefined || meta.author === null || meta.author === ""
-                ? []
-                : [h.span([h.Class("group-book-author")], [meta.author])]),
+              meta?.author ? h.span([h.Class("group-book-author")], [meta.author]) : null,
               h.span(
                 [h.Class("group-book-stats")],
                 [
-                  wordCount === null || wordCount === undefined
-                    ? ""
-                    : `${wordCount.toLocaleString()} words · `,
+                  typeof wordCount === "number" ? `${wordCount.toLocaleString()} words · ` : "",
                   formatBytes(meta?.size ?? 0),
                 ],
               ),
             ],
           ),
-          ...(canUseBookTools || canDelete
-            ? [
-                h.div(
-                  [h.Class("group-book-actions")],
-                  [
-                    ...(canUseBookTools
-                      ? [
+          canUseBookTools || canDelete
+            ? h.div(
+                [h.Class("group-book-actions")],
+                [
+                  canUseBookTools
+                    ? h.button(
+                        [
+                          h.Type("button"),
+                          h.Class("group-book-icon"),
+                          h.OnClick(ToggledBookTools({ sourceId, author: meta?.author ?? null })),
+                          h.AriaExpanded(metadataOpen),
+                          h.AriaLabel(canEditMetadata ? "Edit book metadata" : "Book tools"),
+                          h.Title("Book tools"),
+                        ],
+                        [toolIconView(h)],
+                      )
+                    : null,
+                  canDelete
+                    ? h.div(
+                        [h.Class("group-book-delete")],
+                        [
                           h.button(
                             [
                               h.Type("button"),
                               h.Class("group-book-icon"),
-                              h.OnClick(
-                                ToggledBookTools({ sourceId, author: meta?.author ?? null }),
-                              ),
-                              h.AriaExpanded(metadataOpen),
-                              h.AriaLabel(canEditMetadata ? "Edit book metadata" : "Book tools"),
-                              h.Title("Book tools"),
+                              h.Disabled(model.deletingId !== null),
+                              h.OnClick(StartedBookDeleteConfirm({ sourceId })),
+                              h.AriaLabel(`Delete ${title}`),
+                              h.AriaExpanded(confirming),
+                              h.Title("Delete book"),
                             ],
-                            [toolIconView(h)],
+                            [trashIconView(h)],
                           ),
-                        ]
-                      : []),
-                    ...(canDelete
-                      ? [
-                          h.div(
-                            [h.Class("group-book-delete")],
-                            [
-                              h.button(
-                                [
-                                  h.Type("button"),
-                                  h.Class("group-book-icon"),
-                                  h.Disabled(model.deletingId !== null),
-                                  h.OnClick(StartedBookDeleteConfirm({ sourceId })),
-                                  h.AriaLabel(`Delete ${title}`),
-                                  h.AriaExpanded(confirming),
-                                  h.Title("Delete book"),
-                                ],
-                                [trashIconView(h)],
-                              ),
-                              ...(confirming
-                                ? [
-                                    confirmRowView(h, {
-                                      className: "delete-confirm",
-                                      ariaLabel: "Confirm delete",
-                                      prompt: [
-                                        "This will delete the book for EVERYONE. Really delete?",
-                                      ],
-                                      cancel: {
-                                        ariaLabel: "cancel delete",
-                                        title: "Keep book",
-                                        message: CancelledBookDeleteConfirm(),
-                                      },
-                                      confirm: {
-                                        ariaLabel: "confirm delete",
-                                        title: "Delete book",
-                                        message: ConfirmedBookDeleteConfirm({ sourceId, title }),
-                                        disabled: model.deletingId !== null,
-                                      },
-                                    }),
-                                  ]
-                                : []),
-                            ],
-                          ),
-                        ]
-                      : []),
-                  ],
-                ),
-              ]
-            : []),
+                          confirming
+                            ? confirmRowView(h, {
+                                className: "delete-confirm",
+                                ariaLabel: "Confirm delete",
+                                prompt: ["This will delete the book for EVERYONE. Really delete?"],
+                                cancel: {
+                                  ariaLabel: "cancel delete",
+                                  title: "Keep book",
+                                  message: CancelledBookDeleteConfirm(),
+                                },
+                                confirm: {
+                                  ariaLabel: "confirm delete",
+                                  title: "Delete book",
+                                  message: ConfirmedBookDeleteConfirm({ sourceId, title }),
+                                  disabled: model.deletingId !== null,
+                                },
+                              })
+                            : null,
+                        ],
+                      )
+                    : null,
+                ],
+              )
+            : null,
         ],
       ),
-      ...(metadataOpen ? [bookMetadataView(model, sourceId, canEditMetadata, h)] : []),
+      metadataOpen ? bookMetadataView(model, sourceId, canEditMetadata, h) : null,
     ],
   );
 };
+
+const summaryOf = (noun: string, sizes: readonly number[]): string =>
+  `${counted(sizes.length, noun)} · ${formatBytes(sizes.reduce((total, size) => total + size, 0))} total`;
 
 const booksView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
   h: HtmlBuilder<Message | PresenceMessage>,
-): Html => {
-  const totalSize = context.group.sources.reduce(
-    (total, sourceId) => total + (context.group.sourceMeta[sourceId]?.size ?? 0),
-    0,
-  );
-
-  return h.div(
+): Html =>
+  h.div(
     [h.Class("group-books")],
     [
-      ...(permits(context.viewerRole, GroupAction.ManageBackups)
-        ? [...context.backupControls]
-        : []),
+      ...(permits(context.viewerRole, GroupAction.ManageBackups) ? context.backupControls : []),
       h.p(
         [h.Class("group-books-summary label")],
         [
-          `${context.group.sources.length} ${context.group.sources.length === 1 ? "book" : "books"} · ${formatBytes(totalSize)} total`,
+          summaryOf(
+            "book",
+            context.group.sources.map((sourceId) => context.group.sourceMeta[sourceId]?.size ?? 0),
+          ),
         ],
       ),
       h.ul(
@@ -827,17 +782,13 @@ const booksView = <Message>(
       ),
     ],
   );
-};
 
 const imagesView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
   h: HtmlBuilder<Message | PresenceMessage>,
-): Html => {
-  const count = model.images?.length ?? 0;
-  const totalSize = model.images?.reduce((total, image) => total + image.size, 0) ?? 0;
-
-  return h.div(
+): Html =>
+  h.div(
     [h.Class("group-images")],
     [
       h.p(
@@ -847,88 +798,80 @@ const imagesView = <Message>(
             ? model.imageError === null
               ? "Loading images…"
               : "Images unavailable"
-            : `${count} ${count === 1 ? "image" : "images"} · ${formatBytes(totalSize)} total`,
+            : summaryOf(
+                "image",
+                model.images.map((image) => image.size),
+              ),
         ],
       ),
-      ...(model.imageError === null
-        ? []
-        : [h.p([h.Class("group-images-error")], [model.imageError])]),
-      ...(model.images === null
-        ? []
-        : [
-            h.ul(
-              [h.Class("group-images-list")],
-              model.images.map((image, index) => {
-                const visible = model.visibleImages.includes(image.id);
-                return h.li(
-                  [h.Key(image.id)],
-                  [
-                    h.div(
-                      [h.Class("group-image-row")],
-                      [
-                        h.span(
-                          [h.Class("group-image-info")],
-                          [
-                            h.strong([], [`image ${index + 1}`]),
-                            h.span(
-                              [],
-                              [
-                                `uploaded by ${image.uploaderName} · size ${formatBytes(image.size)}`,
-                              ],
-                            ),
-                          ],
-                        ),
-                        h.div(
-                          [h.Class("group-image-actions")],
-                          [
-                            h.button(
-                              [
-                                h.Type("button"),
-                                h.Class("group-image-view"),
-                                h.OnClick(ToggledImagePreview({ imageId: image.id })),
-                                h.AriaExpanded(visible),
-                              ],
-                              [`[${visible ? "hide" : "view"}]`],
-                            ),
-                            ...(permits(context.viewerRole, GroupAction.DeleteAnyImage)
-                              ? [
-                                  h.button(
-                                    [
-                                      h.Type("button"),
-                                      h.Class("group-book-icon"),
-                                      h.Disabled(model.deletingId !== null),
-                                      h.OnClick(RequestedImageDelete({ imageId: image.id, index })),
-                                      h.AriaLabel(`Delete image ${index + 1}`),
-                                      h.Title("Delete image"),
-                                    ],
-                                    [trashIconView(h)],
-                                  ),
-                                ]
-                              : []),
-                          ],
-                        ),
-                      ],
-                    ),
-                    ...(visible
-                      ? [
-                          sessionImageView(
-                            {
-                              src: `/groups/${model.groupRef}/images/${encodeURIComponent(image.id)}`,
-                              alt: `Upload ${index + 1}`,
-                              imageClass: "group-image-preview",
-                            },
-                            h,
+      model.imageError === null ? null : h.p([h.Class("group-images-error")], [model.imageError]),
+      model.images === null
+        ? null
+        : h.ul(
+            [h.Class("group-images-list")],
+            model.images.map((image, index) => {
+              const visible = model.visibleImages.includes(image.id);
+              return h.li(
+                [h.Key(image.id)],
+                [
+                  h.div(
+                    [h.Class("group-image-row")],
+                    [
+                      h.span(
+                        [h.Class("group-image-info")],
+                        [
+                          h.strong([], [`image ${index + 1}`]),
+                          h.span(
+                            [],
+                            [`uploaded by ${image.uploaderName} · size ${formatBytes(image.size)}`],
                           ),
-                        ]
-                      : []),
-                  ],
-                );
-              }),
-            ),
-          ]),
+                        ],
+                      ),
+                      h.div(
+                        [h.Class("group-image-actions")],
+                        [
+                          h.button(
+                            [
+                              h.Type("button"),
+                              h.Class("group-image-view"),
+                              h.OnClick(ToggledImagePreview({ imageId: image.id })),
+                              h.AriaExpanded(visible),
+                            ],
+                            [`[${visible ? "hide" : "view"}]`],
+                          ),
+                          permits(context.viewerRole, GroupAction.DeleteAnyImage)
+                            ? h.button(
+                                [
+                                  h.Type("button"),
+                                  h.Class("group-book-icon"),
+                                  h.Disabled(model.deletingId !== null),
+                                  h.OnClick(RequestedImageDelete({ imageId: image.id, index })),
+                                  h.AriaLabel(`Delete image ${index + 1}`),
+                                  h.Title("Delete image"),
+                                ],
+                                [trashIconView(h)],
+                              )
+                            : null,
+                        ],
+                      ),
+                    ],
+                  ),
+                  visible
+                    ? sessionImageView(
+                        {
+                          src: `/groups/${model.groupRef}/images/${encodeURIComponent(image.id)}`,
+                          alt: `Upload ${index + 1}`,
+                          imageClass: "group-image-preview",
+                        },
+                        h,
+                      )
+                    : null,
+                ],
+              );
+            }),
+          ),
     ],
   );
-};
 
 const bookDeleteModalView = <Message>(
   model: PresenceModel,
@@ -1006,14 +949,14 @@ export const presenceView = <Message>(
 
   const page =
     model.page === "people"
-      ? [...context.inviteControls]
+      ? context.inviteControls
       : model.page === "books"
         ? [booksView(model, context, h)]
         : [imagesView(model, context, h)];
 
   return modalView({ title: "group", className: "modal--invite", onClose: context.onClose }, h, [
     h.div([h.Class("modal-body group-modal-body")], page),
-    modalTabsView([...PRESENCE_TABS], model.page, (id) => ChangedPresencePage({ page: id }), h),
+    modalTabsView(PRESENCE_TABS, model.page, (id) => ChangedPresencePage({ page: id }), h),
   ]);
 };
 

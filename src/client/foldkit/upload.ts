@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from "effect";
-import { Command, Subscription } from "foldkit";
+import { Command, Subscription, type Update } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
@@ -162,18 +162,13 @@ export type UploadMessage = typeof UploadMessage.Type;
 
 export const isUploadMessage = tagGuard(UploadMessage);
 
-const healthIssue = (issue: { code: string; message: string }): typeof BookHealthIssue.Type => ({
-  code: issue.code,
-  message: issue.message,
-});
-
 const bookHealth = (health: SourceHealth): BookHealth =>
   health.status === "error"
-    ? { status: "error", capabilities: null, issues: health.errors.map(healthIssue) }
+    ? { status: "error", capabilities: null, issues: health.errors }
     : {
         status: health.status,
         capabilities: health.capabilities,
-        issues: health.status === "warn" ? health.warnings.map(healthIssue) : [],
+        issues: health.status === "warn" ? health.warnings : [],
       };
 
 // An open reader can outlive a deployment's hashed assets. Keep inspection in
@@ -193,10 +188,7 @@ export const InspectBook = Command.define("InspectBook", {
                 token,
                 fileName: file.name,
                 fileSize: file.size,
-                title: inspection.metadata.title,
-                author: inspection.metadata.author,
-                wordCount: inspection.metadata.wordCount,
-                cover: inspection.metadata.cover,
+                ...inspection.metadata,
                 health: bookHealth(inspection.health),
               },
             })
@@ -284,8 +276,6 @@ export const UploadBook = Command.define("UploadBook", {
   },
 });
 
-export type UploadCommand = ReturnType<typeof InspectBook> | ReturnType<typeof UploadBook>;
-
 const isBusy = (model: UploadModel): boolean =>
   model.status === "checking" || model.status === "uploading";
 
@@ -296,19 +286,12 @@ export const showsBook = (model: UploadModel, token: string): boolean =>
 export const canUploadBook = (model: UploadModel): boolean =>
   model.inspected !== null && model.inspected.health.status !== "error";
 
-const fieldValue = (book: InspectedBook, field: "title" | "author"): string =>
-  (field === "title" ? book.title : book.author) ?? "";
-
-const withField = (
-  book: InspectedBook,
-  field: "title" | "author",
-  value: string | null,
-): InspectedBook => (field === "title" ? { ...book, title: value } : { ...book, author: value });
+type EditableField = NonNullable<UploadModel["editingField"]>;
 
 export const updateUpload = (
   model: UploadModel,
   message: UploadMessage,
-): readonly [UploadModel, readonly UploadCommand[]] => {
+): Update.Return<UploadModel, UploadMessage> => {
   switch (message._tag) {
     case "DraggedOverBookDrop":
       return [{ ...model, dragging: true }, []];
@@ -318,17 +301,7 @@ export const updateUpload = (
       if (model.status === "uploading") return [model, []];
       const token = crypto.randomUUID();
       return [
-        {
-          ...model,
-          status: "checking",
-          inspectingToken: token,
-          inspectedPercent: 0,
-          inspected: null,
-          error: null,
-          dragging: false,
-          editingField: null,
-          editDraft: "",
-        },
+        { ...initialUploadModel(), status: "checking", inspectingToken: token },
         [InspectBook({ token, file: message.file })],
       ];
     }
@@ -349,7 +322,7 @@ export const updateUpload = (
         {
           ...model,
           editingField: message.field,
-          editDraft: model.inspected === null ? "" : fieldValue(model.inspected, message.field),
+          editDraft: model.inspected === null ? "" : (model.inspected[message.field] ?? ""),
         },
         [],
       ];
@@ -363,13 +336,11 @@ export const updateUpload = (
         return [{ ...model, editingField: null, editDraft: "" }, []];
       }
       const next = model.editDraft.trim();
-      const unchanged = next === fieldValue(inspected, editingField);
+      const unchanged = next === (inspected[editingField] ?? "");
       return [
         {
           ...model,
-          inspected: unchanged
-            ? inspected
-            : withField(inspected, editingField, next === "" ? null : next),
+          inspected: unchanged ? inspected : { ...inspected, [editingField]: next || null },
           editingField: null,
           editDraft: "",
         },
@@ -407,7 +378,7 @@ interface InfoRow {
   readonly key: string;
   readonly label: string;
   readonly value: string;
-  readonly editable?: "title" | "author";
+  readonly editable?: EditableField;
   readonly placeholder?: string;
   readonly status?: "ok" | "warn" | "error";
 }
@@ -509,6 +480,10 @@ export interface UploadViewContext<Message> {
   readonly onClose: Message;
 }
 
+/** Clearing the picker must not throw the inspected book away. */
+const chooseBook = (files: readonly File[]): UploadMessage =>
+  files[0] === undefined ? LeftBookDrop() : SelectedBookFile({ file: files[0] });
+
 export const uploadView = <Message>(
   model: UploadModel,
   { group, onClose }: UploadViewContext<Message>,
@@ -518,7 +493,7 @@ export const uploadView = <Message>(
   const busy = isBusy(model);
   const groupRef = groupUrlName(group);
 
-  const editableCell = (row: InfoRow, field: "title" | "author"): Html =>
+  const editableCell = (row: InfoRow, field: EditableField): Html =>
     model.editingField === field
       ? h.input([
           h.Class("upload-info-edit"),
@@ -567,9 +542,7 @@ export const uploadView = <Message>(
               h.Class(model.dragging ? "upload-drop is-dragging" : "upload-drop"),
               h.OnDragOver(DraggedOverBookDrop()),
               h.OnDragLeave(LeftBookDrop()),
-              h.OnDropFiles((files) =>
-                files[0] === undefined ? LeftBookDrop() : SelectedBookFile({ file: files[0] }),
-              ),
+              h.OnDropFiles(chooseBook),
             ],
             [
               book !== null && book.cover !== null
@@ -585,55 +558,48 @@ export const uploadView = <Message>(
                 h.Accept(ACCEPT),
                 h.Disabled(busy),
                 h.Hidden(true),
-                h.OnFileChange((files) =>
-                  // Clearing the picker must not throw the inspected book away.
-                  files[0] === undefined ? LeftBookDrop() : SelectedBookFile({ file: files[0] }),
-                ),
+                h.OnFileChange(chooseBook),
               ]),
             ],
           ),
-          ...(model.error === null ? [] : [h.p([h.Class("upload-error")], [model.error])]),
-          ...(model.status === "checking"
-            ? [
-                h.div(
-                  [h.Class("upload-checking")],
-                  [
-                    loadingView(h, "loading--inline"),
-                    h.div(
-                      [
-                        h.Class("upload-progress"),
-                        h.Role("progressbar"),
-                        h.AriaLabel("Book checked"),
-                        h.AriaValuemin(0),
-                        h.AriaValuemax(100),
-                        h.AriaValuenow(model.inspectedPercent),
-                      ],
-                      [
-                        h.div(
-                          [
-                            h.Class("upload-progress-fill"),
-                            h.Style({ width: `${model.inspectedPercent}%` }),
-                          ],
-                          [],
-                        ),
-                      ],
-                    ),
-                    h.span([], ["checking whether highlights will work…"]),
-                  ],
-                ),
-              ]
-            : []),
-          ...(book === null
-            ? []
-            : [
-                h.div(
-                  [h.Class("upload-info")],
-                  [
-                    h.h2([h.Class("upload-info-head")], ["upload info"]),
-                    h.dl([h.Class("upload-info-table")], infoRows(book).map(infoRow)),
-                  ],
-                ),
-              ]),
+          model.error === null ? null : h.p([h.Class("upload-error")], [model.error]),
+          model.status === "checking"
+            ? h.div(
+                [h.Class("upload-checking")],
+                [
+                  loadingView(h, "loading--inline"),
+                  h.div(
+                    [
+                      h.Class("upload-progress"),
+                      h.Role("progressbar"),
+                      h.AriaLabel("Book checked"),
+                      h.AriaValuemin(0),
+                      h.AriaValuemax(100),
+                      h.AriaValuenow(model.inspectedPercent),
+                    ],
+                    [
+                      h.div(
+                        [
+                          h.Class("upload-progress-fill"),
+                          h.Style({ width: `${model.inspectedPercent}%` }),
+                        ],
+                        [],
+                      ),
+                    ],
+                  ),
+                  h.span([], ["checking whether highlights will work…"]),
+                ],
+              )
+            : null,
+          book === null
+            ? null
+            : h.div(
+                [h.Class("upload-info")],
+                [
+                  h.h2([h.Class("upload-info-head")], ["upload info"]),
+                  h.dl([h.Class("upload-info-table")], infoRows(book).map(infoRow)),
+                ],
+              ),
           h.div(
             [h.Class("upload-actions")],
             [

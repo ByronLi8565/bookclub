@@ -70,7 +70,7 @@ const infoCardView = <Message>(
           ),
         ],
       ),
-      ...(body === "" ? [] : [noteBodyView(body, { refs: NO_REFS }, h)]),
+      body === "" ? null : noteBodyView(body, { refs: NO_REFS }, h),
     ],
   );
 

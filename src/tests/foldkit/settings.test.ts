@@ -67,6 +67,14 @@ const groupId = "group-1";
 
 const groupRef = "parity-club-abc123";
 
+const restorePreview = {
+  groupId,
+  clubName: "Parity Club",
+  notes: 3,
+  images: 1,
+  createdAt: "2026-08-15T00:00:00.000Z",
+};
+
 /** The generated client resolves `fetch` once and holds it, so one stub that
  *  delegates to a swappable answer is what lets each test choose one. */
 let respond: (request: Request) => Promise<Response> = () =>
@@ -244,16 +252,7 @@ describe("Foldkit settings stories", () => {
       Story.Command.resolve(OpenSettingsFilePicker, CompletedSettingsAction()),
       Story.message(SelectedBackupFile({ groupId, file })),
       Story.Command.expectExact(PreviewBackupArchive),
-      Story.Command.resolve(
-        PreviewBackupArchive,
-        PreviewedBackup({
-          groupId,
-          clubName: "Parity Club",
-          notes: 3,
-          images: 1,
-          createdAt: "2026-08-15T00:00:00.000Z",
-        }),
-      ),
+      Story.Command.resolve(PreviewBackupArchive, PreviewedBackup(restorePreview)),
       Story.model((model) => expect(model.restorePreview?.notes).toBe(3)),
       Story.message(ConfirmedBackupRestore({ groupId, groupRef })),
       Story.Command.expectExact(RestoreGroupBackup({ groupId, groupRef })),
@@ -272,17 +271,7 @@ describe("Foldkit settings stories", () => {
   it("clears every busy flag when an action fails, and says why", () => {
     Story.story(
       updateSettings,
-      Story.given({
-        ...initialSettingsModel(),
-        backupBusy: "restore",
-        restorePreview: {
-          groupId,
-          clubName: "Parity Club",
-          notes: 3,
-          images: 1,
-          createdAt: "2026-08-15T00:00:00.000Z",
-        },
-      }),
+      Story.given({ ...initialSettingsModel(), backupBusy: "restore", restorePreview }),
       Story.message(
         FailedSettingsAction({ title: "Restore failed", body: "No notes were replaced." }),
       ),
@@ -331,13 +320,10 @@ describe("Foldkit settings stories", () => {
   });
 
   it("counts what a restore would bring back in words that agree with the numbers", () => {
-    const createdAt = "2026-08-15T00:00:00.000Z";
-    expect(
-      restorePreviewSummary({ groupId, clubName: "Parity Club", notes: 3, images: 1, createdAt }),
-    ).toContain("Parity Club · 3 notes · 1 image · ");
-    expect(
-      restorePreviewSummary({ groupId, clubName: "Parity Club", notes: 1, images: 0, createdAt }),
-    ).toContain("Parity Club · 1 note · 0 images · ");
+    expect(restorePreviewSummary(restorePreview)).toContain("Parity Club · 3 notes · 1 image · ");
+    expect(restorePreviewSummary({ ...restorePreview, notes: 1, images: 0 })).toContain(
+      "Parity Club · 1 note · 0 images · ",
+    );
   });
 });
 
@@ -518,13 +504,7 @@ describe("a backup belongs to the club it was armed in", () => {
   it("offers a previewed restore only there", async () => {
     const [previewed] = updateSettings(
       initialSettingsModel(),
-      PreviewedBackup({
-        groupId: here.groupId,
-        clubName: "Here",
-        notes: 3,
-        images: 1,
-        createdAt: "2026-08-15T00:00:00.000Z",
-      }),
+      PreviewedBackup({ ...restorePreview, groupId: here.groupId }),
     );
 
     expect((await controls(previewed, here)).textContent).toContain("Restore exactly");

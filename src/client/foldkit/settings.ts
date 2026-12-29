@@ -1,5 +1,5 @@
 import { Effect, Schema, Stream } from "effect";
-import { Command } from "foldkit";
+import { Command, type Update } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
@@ -39,12 +39,14 @@ import { previewGroupBackup, saveGroupBackup } from "../logic/groups/backupAcces
 import { applyTheme } from "../logic/theme.ts";
 import { isNative } from "../logic/net/api.ts";
 import { readLocal, readVersionedLocal, removeLocal, writeLocal } from "../logic/storage.ts";
-import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
+import { buttonView } from "./button.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
 import { cachedSessionUser } from "./offlineCache.ts";
 import { radioMenuView, type RadioMenuOption } from "./radioMenu.ts";
 import { sessionImageView } from "./sessionImage.ts";
+import { textSubmitView } from "./textSubmit.ts";
 import type { UserCommand } from "./userCommands.ts";
 
 /** A Foldkit view has no refs, so a Command opens each hidden file input by id.
@@ -253,60 +255,55 @@ export const SettingsMessage = Schema.Union([
 ]);
 export type SettingsMessage = typeof SettingsMessage.Type;
 
-export const settingsUserCommands = (
-  model: SettingsModel,
-): readonly UserCommand<SettingsMessage>[] => [
-  ...ThemeId.literals
-    .filter((themeId) => themeId !== model.prefs.appearance.themeId)
-    .map((themeId) => ({
-      id: `theme.${themeId}`,
-      title: `Use ${THEME_LABELS[themeId]} theme`,
-      category: "Appearance",
-      message: ChoseTheme({ themeId }),
-    })),
-  {
-    id: "settings.avatars",
-    title: model.prefs.notes.showAvatars ? "Hide profile pictures" : "Show profile pictures",
-    category: "Settings",
-    message: ToggledShowAvatars({ value: !model.prefs.notes.showAvatars }),
-  },
-  {
-    id: "settings.hashtags",
-    title: model.prefs.notes.showHashtags ? "Hide hashtags" : "Show hashtags",
-    category: "Settings",
-    message: ToggledShowHashtags({ value: !model.prefs.notes.showHashtags }),
-  },
-  {
-    id: "settings.hashtag-tags",
-    title: model.prefs.notes.hashtagsAddTags
-      ? "Stop adding tags from hashtags"
-      : "Add tags from hashtags",
-    category: "Settings",
-    message: ToggledHashtagsAddTags({ value: !model.prefs.notes.hashtagsAddTags }),
-  },
-  {
-    id: "settings.opening-position",
-    title:
-      model.prefs.reader.readingPositionOpenPolicy === "prefer-local"
+export const settingsUserCommands = ({
+  prefs: { appearance, notes, reader },
+}: SettingsModel): readonly UserCommand<SettingsMessage>[] => {
+  const opensLocally = reader.readingPositionOpenPolicy === "prefer-local";
+  return [
+    ...ThemeId.literals
+      .filter((themeId) => themeId !== appearance.themeId)
+      .map((themeId) => ({
+        id: `theme.${themeId}`,
+        title: `Use ${THEME_LABELS[themeId]} theme`,
+        category: "Appearance",
+        message: ChoseTheme({ themeId }),
+      })),
+    {
+      id: "settings.avatars",
+      title: notes.showAvatars ? "Hide profile pictures" : "Show profile pictures",
+      category: "Settings",
+      message: ToggledShowAvatars({ value: !notes.showAvatars }),
+    },
+    {
+      id: "settings.hashtags",
+      title: notes.showHashtags ? "Hide hashtags" : "Show hashtags",
+      category: "Settings",
+      message: ToggledShowHashtags({ value: !notes.showHashtags }),
+    },
+    {
+      id: "settings.hashtag-tags",
+      title: notes.hashtagsAddTags ? "Stop adding tags from hashtags" : "Add tags from hashtags",
+      category: "Settings",
+      message: ToggledHashtagsAddTags({ value: !notes.hashtagsAddTags }),
+    },
+    {
+      id: "settings.opening-position",
+      title: opensLocally
         ? "Sync position when opening a book"
         : "Use local position when opening a book",
-    category: "Settings",
-    message: ChoseOpeningPosition({
-      value:
-        model.prefs.reader.readingPositionOpenPolicy === "prefer-local"
-          ? "prefer-sync"
-          : "prefer-local",
-    }),
-  },
-  ...(["off", "smooth", "instant"] as const)
-    .filter((value) => value !== model.prefs.reader.smartArrows)
-    .map((value) => ({
-      id: `settings.smart-arrows.${value}`,
-      title: `Smart arrow keys: ${value}`,
       category: "Settings",
-      message: ChoseSmartArrows({ value }),
-    })),
-];
+      message: ChoseOpeningPosition({ value: opensLocally ? "prefer-sync" : "prefer-local" }),
+    },
+    ...SmartArrows.literals
+      .filter((value) => value !== reader.smartArrows)
+      .map((value) => ({
+        id: `settings.smart-arrows.${value}`,
+        title: `Smart arrow keys: ${value}`,
+        category: "Settings",
+        message: ChoseSmartArrows({ value }),
+      })),
+  ];
+};
 
 export const isSettingsMessage = tagGuard(SettingsMessage);
 
@@ -322,9 +319,12 @@ export const LoadUserPrefs = Command.define("LoadUserPrefs", {
       return LoadedUserPrefs({ prefs, revision });
     }).pipe(
       // The local copy already applies, so a failed round trip stays silent.
-      Effect.catch(() => Effect.succeed(CompletedSettingsAction())),
+      Effect.orElseSucceed(() => CompletedSettingsAction()),
     ),
 });
+
+const failed = (title: string, body: string) => (): typeof FailedSettingsAction.Type =>
+  FailedSettingsAction({ title, body });
 
 /** Only an answer the reader has not since overruled is written down, so the
  *  next cold start paints what they last chose. */
@@ -369,7 +369,7 @@ export const SaveUserPrefs = Command.define("SaveUserPrefs", {
           if (user !== null) removeLocal(unsentPrefsKey(user.id));
           return CompletedSettingsAction();
         }),
-        Effect.catch(() => Effect.succeed(CompletedSettingsAction())),
+        Effect.orElseSucceed(() => CompletedSettingsAction()),
       );
     }),
 });
@@ -383,19 +383,11 @@ export const SaveClubProfile = Command.define("SaveClubProfile", {
   args: { groupId: Schema.String, displayName: Schema.String },
   messages: [SavedClubProfile, FailedSettingsAction],
   execute: ({ groupId, displayName }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
+    requestApi(
+      (client) =>
         client.accounts.setClubProfile({ params: { groupRef: groupId }, payload: { displayName } }),
-      ),
-      Effect.map(({ profile }) => SavedClubProfile({ profile })),
-      Effect.catch(() =>
-        Effect.succeed(
-          FailedSettingsAction({
-            title: "Name update failed",
-            body: "Couldn't update your name for this club.",
-          }),
-        ),
-      ),
+      ({ profile }) => SavedClubProfile({ profile }),
+      failed("Name update failed", "Couldn't update your name for this club."),
     ),
 });
 
@@ -405,17 +397,10 @@ export const UploadAvatarImage = Command.define("UploadAvatarImage", {
   execute: ({ file }) => {
     const payload = new FormData();
     payload.append(UPLOAD_FILE_FIELD, file);
-    return bookclubClient.pipe(
-      Effect.flatMap((client) => client.accounts.uploadAvatar({ payload })),
-      Effect.map(({ id }) => UploadedAvatar({ imageId: id })),
-      Effect.catch(() =>
-        Effect.succeed(
-          FailedSettingsAction({
-            title: "Photo upload failed",
-            body: "Try a smaller image or a different file.",
-          }),
-        ),
-      ),
+    return requestApi(
+      (client) => client.accounts.uploadAvatar({ payload }),
+      ({ id }) => UploadedAvatar({ imageId: id }),
+      failed("Photo upload failed", "Try a smaller image or a different file."),
     );
   },
 });
@@ -437,10 +422,12 @@ export const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
   args: { groupId: Schema.String, groupRef: Schema.String },
   messages: [ArmedBackupDownloadMessage, FailedSettingsAction],
   execute: ({ groupId, groupRef }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.exportBackup({ params: { groupRef } })),
-      Effect.flatMap((stream) => Stream.runCollect(stream)),
-      Effect.map((chunks) => {
+    requestApi(
+      (client) =>
+        client.groups
+          .exportBackup({ params: { groupRef } })
+          .pipe(Effect.flatMap((stream) => Stream.runCollect(stream))),
+      (chunks) => {
         // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
         const parts = [...chunks] as BlobPart[];
         const file = new File(parts, `notes${BOOKCLUB_ARCHIVE_EXTENSION}`, {
@@ -448,15 +435,8 @@ export const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
         });
         armedBackupFiles.set("download", { groupId, file });
         return ArmedBackupDownloadMessage({ groupId, name: file.name, size: file.size });
-      }),
-      Effect.catch(() =>
-        Effect.succeed(
-          FailedSettingsAction({
-            title: "Backup failed",
-            body: "Couldn't create the notes backup.",
-          }),
-        ),
-      ),
+      },
+      failed("Backup failed", "Couldn't create the notes backup."),
     ),
 });
 
@@ -465,20 +445,15 @@ export const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
   messages: [SavedBackupDownload, FailedSettingsAction],
   execute: ({ groupId }) =>
     Effect.suspend(() => {
+      const notSaved = failed("Backup failed", "Couldn't save the notes backup.");
       const file = armedBackupFile("download", groupId);
-      if (file === undefined) {
-        return Effect.succeed(
-          FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
-        );
-      }
+      if (file === undefined) return Effect.succeed(notSaved());
       return Effect.tryPromise(() => saveGroupBackup(file)).pipe(
         Effect.map(() => {
           armedBackupFiles.delete("download");
           return SavedBackupDownload({ name: file.name });
         }),
-        Effect.orElseSucceed(() =>
-          FailedSettingsAction({ title: "Backup failed", body: "Couldn't save the notes backup." }),
-        ),
+        Effect.orElseSucceed(notSaved),
       );
     }),
 });
@@ -492,17 +467,11 @@ export const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
     Effect.promise(() => previewGroupBackup(file)).pipe(
       Effect.map((result) => {
         if (!result.ok) {
-          return FailedSettingsAction({
-            title: "Invalid backup",
-            body: "This file isn't a supported Bookclub backup.",
-          });
+          return failed("Invalid backup", "This file isn't a supported Bookclub backup.")();
         }
         const { manifest } = result.value;
         if (manifest.club.id !== groupId) {
-          return FailedSettingsAction({
-            title: "Different club",
-            body: "This backup belongs to a different club.",
-          });
+          return failed("Different club", "This backup belongs to a different club.")();
         }
         armedBackupFiles.set("restore", { groupId, file });
         return PreviewedBackup({
@@ -521,43 +490,23 @@ export const RestoreGroupBackup = Command.define("RestoreGroupBackup", {
   messages: [RestoredBackup, FailedSettingsAction],
   execute: ({ groupId, groupRef }) =>
     Effect.suspend(() => {
+      const notRestored = failed("Restore failed", "No notes were replaced.");
       const file = armedBackupFile("restore", groupId);
-      if (file === undefined) {
-        return Effect.succeed(
-          FailedSettingsAction({ title: "Restore failed", body: "No notes were replaced." }),
-        );
-      }
+      if (file === undefined) return Effect.succeed(notRestored());
       const payload = new FormData();
       payload.append(UPLOAD_FILE_FIELD, file);
-      return bookclubClient.pipe(
-        Effect.flatMap((client) => client.groups.restoreBackup({ params: { groupRef }, payload })),
-        Effect.map(({ notes, images }) => {
+      return requestApi(
+        (client) => client.groups.restoreBackup({ params: { groupRef }, payload }),
+        ({ notes, images }) => {
           armedBackupFiles.delete("restore");
           return RestoredBackup({ notes, images });
-        }),
-        Effect.catch(() =>
-          Effect.succeed(
-            FailedSettingsAction({ title: "Restore failed", body: "No notes were replaced." }),
-          ),
-        ),
+        },
+        notRestored,
       );
     }),
 });
 
-export type SettingsCommand =
-  | ReturnType<typeof LoadUserPrefs>
-  | ReturnType<typeof RememberUserPrefs>
-  | ReturnType<typeof SaveUserPrefs>
-  | ReturnType<typeof ApplyTheme>
-  | ReturnType<typeof SaveClubProfile>
-  | ReturnType<typeof UploadAvatarImage>
-  | ReturnType<typeof OpenSettingsFilePicker>
-  | ReturnType<typeof PrepareGroupBackup>
-  | ReturnType<typeof SaveGroupBackupFile>
-  | ReturnType<typeof PreviewBackupArchive>
-  | ReturnType<typeof RestoreGroupBackup>;
-
-type Fold = readonly [SettingsModel, readonly SettingsCommand[]];
+type Fold = Update.Return<SettingsModel, SettingsMessage>;
 
 const changedPrefs = (model: SettingsModel, prefs: UserPrefs): SettingsModel => ({
   ...model,
@@ -572,13 +521,13 @@ const withShownPrefs = (model: SettingsModel, prefs: UserPrefs): SettingsModel =
   customThemeErrors: [],
 });
 
-const savedReaderPref = (model: SettingsModel, reader: UserPrefs["reader"]): Fold => {
-  const prefs = { ...model.prefs, reader };
+const savedReaderPref = (model: SettingsModel, change: Partial<UserPrefs["reader"]>): Fold => {
+  const prefs = { ...model.prefs, reader: { ...model.prefs.reader, ...change } };
   return [{ ...changedPrefs(model, prefs), openDropdown: null }, [SaveUserPrefs({ prefs })]];
 };
 
-const savedNotesPref = (model: SettingsModel, notes: UserPrefs["notes"]): Fold => {
-  const prefs = { ...model.prefs, notes };
+const savedNotesPref = (model: SettingsModel, change: Partial<UserPrefs["notes"]>): Fold => {
+  const prefs = { ...model.prefs, notes: { ...model.prefs.notes, ...change } };
   return [changedPrefs(model, prefs), [SaveUserPrefs({ prefs })]];
 };
 
@@ -590,15 +539,17 @@ const savedAppearance = (model: SettingsModel, appearance: UserPrefs["appearance
   ];
 };
 
-const counted = (count: number, noun: string): string =>
+export const counted = (count: number, noun: string): string =>
   `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 const notified = (
   model: SettingsModel,
-  notice: { readonly title: string; readonly body: string; readonly tone?: "info" | "error" },
+  title: string,
+  body: string,
+  tone: "info" | "error" = "info",
 ): SettingsModel => ({
   ...model,
-  notice: { title: notice.title, body: notice.body, tone: notice.tone ?? "info" },
+  notice: { title, body, tone },
   savingName: false,
   uploadingAvatar: false,
   backupBusy: null,
@@ -622,42 +573,33 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
         [],
       ];
     case "LoadedUserPrefs":
-      return message.revision === model.prefsRevision
-        ? [
-            withShownPrefs(model, message.prefs),
-            // The server's copy may differ from what booted from cache (a theme
-            // picked on another device), so the paint has to catch up too.
-            [
-              ApplyTheme({ appearance: message.prefs.appearance }),
-              RememberUserPrefs({ prefs: message.prefs }),
-            ],
-          ]
-        : [model, []];
-    case "FoundUnsentUserPrefs":
-      return message.revision === model.prefsRevision
-        ? [
-            withShownPrefs(model, message.prefs),
-            [
-              ApplyTheme({ appearance: message.prefs.appearance }),
-              SaveUserPrefs({ prefs: message.prefs }),
-            ],
-          ]
-        : [model, []];
+    case "FoundUnsentUserPrefs": {
+      const { prefs, revision } = message;
+      if (revision !== model.prefsRevision) return [model, []];
+      return [
+        withShownPrefs(model, prefs),
+        [
+          // The server's copy may differ from what booted from cache (a theme
+          // picked on another device), so the paint has to catch up too.
+          ApplyTheme({ appearance: prefs.appearance }),
+          message._tag === "LoadedUserPrefs"
+            ? RememberUserPrefs({ prefs })
+            : SaveUserPrefs({ prefs }),
+        ],
+      ];
+    }
     case "ChoseOpeningPosition":
-      return savedReaderPref(model, {
-        ...model.prefs.reader,
-        readingPositionOpenPolicy: message.value,
-      });
+      return savedReaderPref(model, { readingPositionOpenPolicy: message.value });
     case "ChosePdfPageLayout":
-      return savedReaderPref(model, { ...model.prefs.reader, pdfPageLayout: message.value });
+      return savedReaderPref(model, { pdfPageLayout: message.value });
     case "ChoseSmartArrows":
-      return savedReaderPref(model, { ...model.prefs.reader, smartArrows: message.value });
+      return savedReaderPref(model, { smartArrows: message.value });
     case "ToggledShowAvatars":
-      return savedNotesPref(model, { ...model.prefs.notes, showAvatars: message.value });
+      return savedNotesPref(model, { showAvatars: message.value });
     case "ToggledHashtagsAddTags":
-      return savedNotesPref(model, { ...model.prefs.notes, hashtagsAddTags: message.value });
+      return savedNotesPref(model, { hashtagsAddTags: message.value });
     case "ToggledShowHashtags":
-      return savedNotesPref(model, { ...model.prefs.notes, showHashtags: message.value });
+      return savedNotesPref(model, { showHashtags: message.value });
     case "ChoseTheme": {
       const { appearance } = model.prefs;
       if (message.themeId !== "custom") {
@@ -694,10 +636,11 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "SavedClubProfile":
       return [
         {
-          ...notified(model, {
-            title: "Name updated",
-            body: `You'll appear as ${message.profile.displayName} in this club.`,
-          }),
+          ...notified(
+            model,
+            "Name updated",
+            `You'll appear as ${message.profile.displayName} in this club.`,
+          ),
           // The field goes back to following the profile the host now holds.
           displayName: null,
         },
@@ -709,10 +652,7 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
       return [{ ...model, uploadingAvatar: true }, [UploadAvatarImage({ file: message.file })]];
     case "UploadedAvatar":
       return [
-        notified(model, {
-          title: "Photo updated",
-          body: "Your profile picture is now visible in your clubs.",
-        }),
+        notified(model, "Photo updated", "Your profile picture is now visible in your clubs."),
         [],
       ];
     case "RequestedBackupDownload":
@@ -720,15 +660,10 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
         { ...model, backupBusy: "download" },
         [PrepareGroupBackup({ groupId: message.groupId, groupRef: message.groupRef })],
       ];
-    case "ArmedBackupDownloadMessage":
-      return [
-        {
-          ...model,
-          backupBusy: null,
-          armedDownload: { groupId: message.groupId, name: message.name, size: message.size },
-        },
-        [],
-      ];
+    case "ArmedBackupDownloadMessage": {
+      const { _tag, ...armedDownload } = message;
+      return [{ ...model, backupBusy: null, armedDownload }, []];
+    }
     case "CancelledBackupDownload":
       return [{ ...model, armedDownload: null }, []];
     case "ConfirmedBackupDownload":
@@ -739,12 +674,11 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "SavedBackupDownload":
       return [
         {
-          ...notified(model, {
-            title: "Backup created",
-            body: isNative
-              ? `${message.name} was saved to Documents.`
-              : `${message.name} downloaded.`,
-          }),
+          ...notified(
+            model,
+            "Backup created",
+            isNative ? `${message.name} was saved to Documents.` : `${message.name} downloaded.`,
+          ),
           armedDownload: null,
         },
         [],
@@ -753,20 +687,10 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
       return [model, [OpenSettingsFilePicker({ inputId: BACKUP_INPUT_ID })]];
     case "SelectedBackupFile":
       return [model, [PreviewBackupArchive({ groupId: message.groupId, file: message.file })]];
-    case "PreviewedBackup":
-      return [
-        {
-          ...model,
-          restorePreview: {
-            groupId: message.groupId,
-            clubName: message.clubName,
-            notes: message.notes,
-            images: message.images,
-            createdAt: message.createdAt,
-          },
-        },
-        [],
-      ];
+    case "PreviewedBackup": {
+      const { _tag, ...restorePreview } = message;
+      return [{ ...model, restorePreview }, []];
+    }
     case "CancelledBackupRestore":
       return [{ ...model, restorePreview: null }, []];
     case "ConfirmedBackupRestore":
@@ -777,16 +701,17 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "RestoredBackup":
       return [
         {
-          ...notified(model, {
-            title: "Notes restored",
-            body: `Restored ${counted(message.notes, "note")} and ${counted(message.images, "image")}.`,
-          }),
+          ...notified(
+            model,
+            "Notes restored",
+            `Restored ${counted(message.notes, "note")} and ${counted(message.images, "image")}.`,
+          ),
           restorePreview: null,
         },
         [],
       ];
     case "FailedSettingsAction":
-      return [notified(model, { title: message.title, body: message.body, tone: "error" }), []];
+      return [notified(model, message.title, message.body, "error"), []];
     case "CompletedSettingsAction":
       return [model, []];
   }
@@ -843,6 +768,20 @@ const categoriesFor = (
   return signedIn ? [{ id: "account", label: "Account" }, reader] : [reader];
 };
 
+const filePickerView = <Message>(
+  h: HtmlBuilder<Message | typeof CompletedSettingsAction.Type>,
+  id: string,
+  accept: string,
+  onPick: (file: File) => Message,
+): Html =>
+  h.input([
+    h.Id(id),
+    h.Hidden(true),
+    h.Type("file"),
+    h.Accept(accept),
+    h.OnFileChange(([file]) => (file === undefined ? CompletedSettingsAction() : onPick(file))),
+  ]);
+
 export const settingsView = <Message>(
   model: SettingsModel,
   { book, signedIn, onClose, accountSection }: SettingsViewContext<Message>,
@@ -854,37 +793,46 @@ export const settingsView = <Message>(
       ? model.category
       : (categories[0]?.id ?? "account");
 
-  const settingDropdown = <T extends string>(
-    dropdown: string,
-    value: T,
-    options: readonly RadioMenuOption<T>[],
-    ariaLabel: string,
-    toMessage: (value: T) => SettingsMessage,
-  ): Html =>
-    radioMenuView(h, {
-      value,
-      options,
-      open: model.openDropdown === dropdown,
-      label: ariaLabel,
-      onToggle: ToggledSettingsDropdown({ dropdown }),
-      onSelect: toMessage,
-    });
-
   /** A setting explains itself through its heading and its control. `desc` is
    *  for the ones that cannot: a heading whose meaning is not obvious, or a
    *  caveat the control does not show. */
-  const settingRow = (head: string, desc: string | null, control: Html): Html =>
+  const settingText = (head: string, desc: string | null = null): Html =>
+    h.div(
+      [h.Class("settings-item-text")],
+      [
+        h.h2([h.Class("settings-item-head")], [head]),
+        desc === null ? null : h.p([h.Class("settings-item-desc")], [desc]),
+      ],
+    );
+
+  const stackedSetting = (text: Html, ...content: readonly Html[]): Html =>
+    h.section([h.Class("settings-item settings-item--stacked")], [text, ...content]);
+
+  const settingDropdown = <T extends string>(
+    text: Html,
+    dropdown: string,
+    label: string,
+    value: T,
+    options: readonly RadioMenuOption<T>[],
+    onSelect: (value: T) => SettingsMessage,
+  ): Html =>
     h.section(
       [h.Class("settings-item")],
       [
+        text,
         h.div(
-          [h.Class("settings-item-text")],
+          [h.Class("settings-item-control")],
           [
-            h.h2([h.Class("settings-item-head")], [head]),
-            ...(desc === null ? [] : [h.p([h.Class("settings-item-desc")], [desc])]),
+            radioMenuView(h, {
+              value,
+              options,
+              open: model.openDropdown === dropdown,
+              label,
+              onToggle: ToggledSettingsDropdown({ dropdown }),
+              onSelect,
+            }),
           ],
         ),
-        h.div([h.Class("settings-item-control")], [control]),
       ],
     );
 
@@ -896,7 +844,7 @@ export const settingsView = <Message>(
     h.label(
       [h.Class("settings-item settings-item--checkbox")],
       [
-        h.div([h.Class("settings-item-text")], [h.h2([h.Class("settings-item-head")], [label])]),
+        settingText(label),
         h.input([
           h.Type("checkbox"),
           h.Class("settings-checkbox"),
@@ -923,90 +871,54 @@ export const settingsView = <Message>(
               ? [h.span([], [profile.displayName.slice(0, 1).toUpperCase()])]
               : [sessionImageView({ src: avatarUrl, alt: "" }, h)],
           ),
-          h.div(
-            [h.Class("settings-item-text")],
-            [h.h2([h.Class("settings-item-head")], ["Profile picture"])],
-          ),
+          settingText("Profile picture"),
           h.div(
             [h.Class("settings-item-control")],
             [
-              h.input([
-                h.Id(AVATAR_INPUT_ID),
-                h.Hidden(true),
-                h.Type("file"),
-                h.Accept(IMAGE_CONTENT_TYPES.join(",")),
-                h.OnFileChange((files) =>
-                  files[0] === undefined
-                    ? CompletedSettingsAction()
-                    : SelectedAvatarImage({ file: files[0] }),
-                ),
-              ]),
-              h.button(
-                [
-                  h.Type("button"),
-                  h.Class("settings-action"),
-                  h.Disabled(model.uploadingAvatar || model.savingName),
-                  h.OnClick(ChoseAvatarPhoto()),
-                ],
+              filePickerView(h, AVATAR_INPUT_ID, IMAGE_CONTENT_TYPES.join(","), (file) =>
+                SelectedAvatarImage({ file }),
+              ),
+              buttonView(
+                h,
+                {
+                  className: "settings-action",
+                  disabled: model.uploadingAvatar || model.savingName,
+                  onClick: ChoseAvatarPhoto(),
+                },
                 [model.uploadingAvatar ? "Uploading…" : "Choose photo"],
               ),
             ],
           ),
         ],
       ),
-      h.section(
-        [h.Class("settings-item settings-item--stacked")],
-        [
-          h.div(
-            [h.Class("settings-item-text")],
-            [
-              h.h2([h.Class("settings-item-head")], ["Nickname"]),
-              h.p([h.Class("settings-item-desc")], ["Per-club name"]),
-            ],
-          ),
-          h.form(
-            [
-              h.Class("settings-text-submit-form"),
-              h.OnSubmit(SubmittedDisplayName({ groupId: open.groupId, displayName })),
-            ],
-            [
-              h.input([
-                h.Value(displayName),
-                h.Maxlength(MAX_DISPLAY_NAME_LENGTH),
-                h.AriaLabel("Display name"),
-                h.OnInput((value) => ChangedDisplayName({ value })),
-              ]),
-              h.button(
-                [
-                  h.Type("submit"),
-                  h.Class("settings-action settings-text-submit-button"),
-                  h.AriaLabel("Save display name"),
-                  h.Title("Save display name (Enter)"),
-                  h.Disabled(!canSaveDisplayName(model, profile)),
-                ],
-                [h.span([h.AriaHidden(true)], ["↵"])],
-              ),
-            ],
-          ),
-        ],
+      stackedSetting(
+        settingText("Nickname", "Per-club name"),
+        textSubmitView(h, {
+          input: [
+            h.Value(displayName),
+            h.Maxlength(MAX_DISPLAY_NAME_LENGTH),
+            h.AriaLabel("Display name"),
+            h.OnInput((value) => ChangedDisplayName({ value })),
+          ],
+          action: "Save display name",
+          disabled: !canSaveDisplayName(model, profile),
+          onSubmit: SubmittedDisplayName({ groupId: open.groupId, displayName }),
+        }),
       ),
     ];
   };
 
   const generalSection = (): readonly Html[] => [
-    settingRow(
-      "Opening position",
-      "Whether to sync reading position across browsers",
-      settingDropdown(
-        "readingPositionOpenPolicy",
-        model.prefs.reader.readingPositionOpenPolicy,
-        [
-          { value: "prefer-sync", label: "Sync" },
-          { value: "prefer-local", label: "Local" },
-        ],
-        "Opening reading position",
-        (value) => ChoseOpeningPosition({ value }),
-      ),
+    settingDropdown(
+      settingText("Opening position", "Whether to sync reading position across browsers"),
+      "readingPositionOpenPolicy",
+      "Opening reading position",
+      model.prefs.reader.readingPositionOpenPolicy,
+      [
+        { value: "prefer-sync", label: "Sync" },
+        { value: "prefer-local", label: "Local" },
+      ],
+      (value) => ChoseOpeningPosition({ value }),
     ),
     settingCheckbox("Show profile pics", model.prefs.notes.showAvatars, (value) =>
       ToggledShowAvatars({ value }),
@@ -1020,130 +932,90 @@ export const settingsView = <Message>(
   ];
 
   const pdfSection = (): readonly Html[] => [
-    settingRow(
-      "Page layout",
-      null,
-      settingDropdown(
-        "pdfPageLayout",
-        model.prefs.reader.pdfPageLayout,
-        [
-          { value: "single", label: "Single page" },
-          { value: "auto", label: "Two pages" },
-        ],
-        "Reader page layout",
-        (value) => ChosePdfPageLayout({ value }),
-      ),
+    settingDropdown(
+      settingText("Page layout"),
+      "pdfPageLayout",
+      "Reader page layout",
+      model.prefs.reader.pdfPageLayout,
+      [
+        { value: "single", label: "Single page" },
+        { value: "auto", label: "Two pages" },
+      ],
+      (value) => ChosePdfPageLayout({ value }),
     ),
-    settingRow(
-      "Smart arrow keys",
-      "Arrow keys try to scroll before turning page.",
-      settingDropdown(
-        "smartArrows",
-        model.prefs.reader.smartArrows,
-        [
-          { value: "off", label: "Off" },
-          { value: "smooth", label: "Smooth" },
-          { value: "instant", label: "Instant" },
-        ],
-        "Reader smart arrow keys",
-        (value) => ChoseSmartArrows({ value }),
-      ),
+    settingDropdown(
+      settingText("Smart arrow keys", "Arrow keys try to scroll before turning page."),
+      "smartArrows",
+      "Reader smart arrow keys",
+      model.prefs.reader.smartArrows,
+      [
+        { value: "off", label: "Off" },
+        { value: "smooth", label: "Smooth" },
+        { value: "instant", label: "Instant" },
+      ],
+      (value) => ChoseSmartArrows({ value }),
     ),
   ];
 
   const appearanceSection = (): readonly Html[] => {
-    const activeThemeId = model.prefs.appearance.themeId;
-    const swatchTokens = (themeId: ThemeId) =>
-      themeId === "custom"
-        ? (model.prefs.appearance.customColors ?? resolveThemeTokens(model.prefs.appearance))
-        : THEME_PRESETS[themeId];
+    const { appearance } = model.prefs;
     return [
-      h.section(
-        [h.Class("settings-item settings-item--stacked")],
-        [
-          h.div(
-            [h.Class("settings-item-text")],
-            [h.h2([h.Class("settings-item-head")], ["Theme"])],
-          ),
-          h.div(
-            [h.Class("theme-swatch-grid"), h.Role("radiogroup"), h.AriaLabel("Theme")],
-            ThemeId.literals.map((themeId) => {
-              const tokens = swatchTokens(themeId);
-              const active = themeId === activeThemeId;
-              return h.button(
-                [
-                  h.Key(themeId),
-                  h.Type("button"),
-                  h.Class(active ? "theme-swatch is-active" : "theme-swatch"),
-                  h.Role("radio"),
-                  h.AriaChecked(active),
-                  h.Title(THEME_LABELS[themeId]),
-                  h.OnClick(ChoseTheme({ themeId })),
-                ],
-                [
-                  h.span(
-                    [h.Class("theme-swatch-preview"), h.AriaHidden(true)],
-                    [
-                      h.span([
-                        h.Class("theme-swatch-chip"),
-                        h.Style({ background: tokens.background }),
-                      ]),
-                      h.span([h.Class("theme-swatch-chip"), h.Style({ background: tokens.text })]),
-                      h.span([h.Class("theme-swatch-chip"), h.Style({ background: tokens.link })]),
-                      h.span([
-                        h.Class("theme-swatch-chip"),
-                        h.Style({ background: tokens.highlight }),
-                      ]),
-                    ],
-                  ),
-                  h.span([h.Class("theme-swatch-label")], [THEME_LABELS[themeId]]),
-                ],
-              );
-            }),
-          ),
-        ],
-      ),
-      ...(activeThemeId === "custom"
-        ? [
-            h.section(
-              [h.Class("settings-item settings-item--stacked")],
+      stackedSetting(
+        settingText("Theme"),
+        h.div(
+          [h.Class("theme-swatch-grid"), h.Role("radiogroup"), h.AriaLabel("Theme")],
+          ThemeId.literals.map((themeId) => {
+            const tokens =
+              themeId === "custom"
+                ? (appearance.customColors ?? resolveThemeTokens(appearance))
+                : THEME_PRESETS[themeId];
+            const active = themeId === appearance.themeId;
+            return buttonView(
+              h,
+              {
+                className: active ? "theme-swatch is-active" : "theme-swatch",
+                title: THEME_LABELS[themeId],
+                onClick: ChoseTheme({ themeId }),
+                attributes: [h.Key(themeId), h.Role("radio"), h.AriaChecked(active)],
+              },
               [
-                h.div(
-                  [h.Class("settings-item-text")],
-                  [
-                    h.h2([h.Class("settings-item-head")], ["Custom colors"]),
-                    h.p(
-                      [h.Class("settings-item-desc")],
-                      ['One color per line, as "name: #hexvalue".'],
-                    ),
-                  ],
+                h.span(
+                  [h.Class("theme-swatch-preview"), h.AriaHidden(true)],
+                  [tokens.background, tokens.text, tokens.link, tokens.highlight].map(
+                    (background) => h.span([h.Class("theme-swatch-chip"), h.Style({ background })]),
+                  ),
                 ),
-                h.textarea(
-                  [
-                    h.Class("theme-config-input"),
-                    h.Rows(THEME_TOKEN_KEYS.length),
-                    h.Spellcheck(false),
-                    h.AriaLabel("Custom theme configuration"),
-                    h.Value(model.customThemeDraft),
-                    h.OnInput((value) => ChangedCustomThemeConfig({ value })),
-                    h.OnBlur(SubmittedCustomThemeConfig()),
-                  ],
-                  [],
-                ),
-                ...(model.customThemeErrors.length === 0
-                  ? []
-                  : [
-                      h.ul(
-                        [h.Class("theme-config-errors"), h.Role("alert")],
-                        model.customThemeErrors.map((error, index) =>
-                          h.li([h.Key(String(index))], [error]),
-                        ),
-                      ),
-                    ]),
+                h.span([h.Class("theme-swatch-label")], [THEME_LABELS[themeId]]),
               ],
+            );
+          }),
+        ),
+      ),
+      appearance.themeId === "custom"
+        ? stackedSetting(
+            settingText("Custom colors", 'One color per line, as "name: #hexvalue".'),
+            h.textarea(
+              [
+                h.Class("theme-config-input"),
+                h.Rows(THEME_TOKEN_KEYS.length),
+                h.Spellcheck(false),
+                h.AriaLabel("Custom theme configuration"),
+                h.Value(model.customThemeDraft),
+                h.OnInput((value) => ChangedCustomThemeConfig({ value })),
+                h.OnBlur(SubmittedCustomThemeConfig()),
+              ],
+              [],
             ),
-          ]
-        : []),
+            model.customThemeErrors.length === 0
+              ? null
+              : h.ul(
+                  [h.Class("theme-config-errors"), h.Role("alert")],
+                  model.customThemeErrors.map((error, index) =>
+                    h.li([h.Key(String(index))], [error]),
+                  ),
+                ),
+          )
+        : null,
     ];
   };
 
@@ -1191,11 +1063,7 @@ export const backupControlsView = <Message>(
     disabled: boolean,
     message: SettingsMessage,
     className = "settings-action",
-  ): Html =>
-    h.button(
-      [h.Type("button"), h.Class(className), h.Disabled(disabled), h.OnClick(message)],
-      [label],
-    );
+  ): Html => buttonView(h, { className, disabled, onClick: message }, [label]);
 
   const actionRow = (children: readonly Html[]): Html =>
     h.div([h.Class("settings-backup-actions")], children);
@@ -1209,75 +1077,62 @@ export const backupControlsView = <Message>(
           armed,
           RequestedBackupDownload({ groupId, groupRef }),
         ),
-        h.input([
-          h.Id(BACKUP_INPUT_ID),
-          h.Hidden(true),
-          h.Type("file"),
-          h.Accept(`${BOOKCLUB_ARCHIVE_EXTENSION},${BOOKCLUB_ARCHIVE_CONTENT_TYPE}`),
-          h.OnFileChange((files) =>
-            files[0] === undefined
-              ? CompletedSettingsAction()
-              : SelectedBackupFile({ groupId, file: files[0] }),
-          ),
-        ]),
+        filePickerView(
+          h,
+          BACKUP_INPUT_ID,
+          `${BOOKCLUB_ARCHIVE_EXTENSION},${BOOKCLUB_ARCHIVE_CONTENT_TYPE}`,
+          (file) => SelectedBackupFile({ groupId, file }),
+        ),
         actionButton("Restore notes", armed, ChoseRestoreFile()),
       ]),
-      ...(armedDownload === null
-        ? []
-        : [
-            h.dialog(
-              [
-                h.Class("backup-download-confirm"),
-                h.Open(true),
-                h.AriaLabel("Confirm notes backup"),
-              ],
-              [
-                h.p(
-                  [],
-                  [
-                    `This will download note data into a zip file of ${formatBytes(
-                      armedDownload.size,
-                    )}.`,
-                  ],
+      armedDownload === null
+        ? null
+        : h.dialog(
+            [h.Class("backup-download-confirm"), h.Open(true), h.AriaLabel("Confirm notes backup")],
+            [
+              h.p(
+                [],
+                [
+                  `This will download note data into a zip file of ${formatBytes(
+                    armedDownload.size,
+                  )}.`,
+                ],
+              ),
+              actionRow([
+                actionButton("Cancel", model.backupBusy !== null, CancelledBackupDownload()),
+                actionButton(
+                  model.backupBusy === "download" ? "downloading…" : "Download",
+                  model.backupBusy !== null,
+                  ConfirmedBackupDownload({ groupId }),
+                  "settings-action settings-backup-restore",
                 ),
-                actionRow([
-                  actionButton("Cancel", model.backupBusy !== null, CancelledBackupDownload()),
-                  actionButton(
-                    model.backupBusy === "download" ? "downloading…" : "Download",
-                    model.backupBusy !== null,
-                    ConfirmedBackupDownload({ groupId }),
-                    "settings-action settings-backup-restore",
-                  ),
-                ]),
-              ],
-            ),
-          ]),
-      ...(restorePreview === null
-        ? []
-        : [
-            h.div(
-              [h.Class("settings-backup-preview"), h.Role("status")],
-              [
-                h.strong([], ["Replace all current notes?"]),
-                h.span([], [restorePreviewSummary(restorePreview)]),
-                h.p(
-                  [],
-                  [
-                    "The restore process will replace ALL current notes and cannot be undone. Download a current backup first if needed.",
-                  ],
+              ]),
+            ],
+          ),
+      restorePreview === null
+        ? null
+        : h.div(
+            [h.Class("settings-backup-preview"), h.Role("status")],
+            [
+              h.strong([], ["Replace all current notes?"]),
+              h.span([], [restorePreviewSummary(restorePreview)]),
+              h.p(
+                [],
+                [
+                  "The restore process will replace ALL current notes and cannot be undone. Download a current backup first if needed.",
+                ],
+              ),
+              actionRow([
+                actionButton("Cancel", model.backupBusy !== null, CancelledBackupRestore()),
+                actionButton(
+                  model.backupBusy === "restore" ? "restoring…" : "Restore exactly",
+                  model.backupBusy !== null,
+                  ConfirmedBackupRestore({ groupId, groupRef }),
+                  "settings-action settings-backup-restore",
                 ),
-                actionRow([
-                  actionButton("Cancel", model.backupBusy !== null, CancelledBackupRestore()),
-                  actionButton(
-                    model.backupBusy === "restore" ? "restoring…" : "Restore exactly",
-                    model.backupBusy !== null,
-                    ConfirmedBackupRestore({ groupId, groupRef }),
-                    "settings-action settings-backup-restore",
-                  ),
-                ]),
-              ],
-            ),
-          ]),
+              ]),
+            ],
+          ),
     ],
   );
 };

@@ -44,34 +44,30 @@ export const radioMenuView = <Value extends string, Message>(
           h.span([h.Class("book-menu-arrow"), h.AriaHidden(true)], ["▾"]),
         ],
       ),
-      ...(menu.open
-        ? [
-            h.ul(
-              [h.Class("book-menu-list"), h.Role("menu")],
-              menu.options.map((option) =>
-                h.li(
-                  [h.Key(option.value), h.Role("none")],
-                  [
-                    h.button(
-                      [
-                        h.Type("button"),
-                        h.Role("menuitemradio"),
-                        h.AriaChecked(option.value === menu.value),
-                        h.Class(
-                          option.value === menu.value
-                            ? "book-menu-item is-active"
-                            : "book-menu-item",
-                        ),
-                        h.Title(option.title ?? option.label),
-                        h.OnClick(menu.onSelect(option.value)),
-                      ],
-                      [option.label],
-                    ),
-                  ],
-                ),
+      menu.open
+        ? h.ul(
+            [h.Class("book-menu-list"), h.Role("menu")],
+            menu.options.map((option) =>
+              h.li(
+                [h.Key(option.value), h.Role("none")],
+                [
+                  h.button(
+                    [
+                      h.Type("button"),
+                      h.Role("menuitemradio"),
+                      h.AriaChecked(option.value === menu.value),
+                      h.Class(
+                        option.value === menu.value ? "book-menu-item is-active" : "book-menu-item",
+                      ),
+                      h.Title(option.title ?? option.label),
+                      h.OnClick(menu.onSelect(option.value)),
+                    ],
+                    [option.label],
+                  ),
+                ],
               ),
             ),
-          ]
-        : []),
+          )
+        : null,
     ],
   );

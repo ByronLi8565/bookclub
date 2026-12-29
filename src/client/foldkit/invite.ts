@@ -1,9 +1,10 @@
 import { Effect, Schema } from "effect";
-import { Command } from "foldkit";
+import { Command, type Update } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { groupUrlName, type GroupUrlParts } from "../../shared/groupUrls.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { buttonView } from "./button.ts";
 import { strokeIcon } from "./icons.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
@@ -94,28 +95,19 @@ export const LoadInviteLink = Command.define("LoadInviteLink", {
     sourceId: Schema.optionalKey(Schema.String),
   },
   messages: [LoadedInviteLink, FailedInviteLinkRotation],
-  execute: ({ groupRef, rotate, sourceId }) =>
+  execute: ({ groupRef, rotate, ...source }) =>
     bookclubClient.pipe(
       Effect.flatMap((client) =>
         client.groups.inviteLink({
           params: { groupRef },
-          query:
-            sourceId === undefined
-              ? rotate
-                ? { rotate: "1" }
-                : {}
-              : rotate
-                ? { rotate: "1", sourceId }
-                : { sourceId },
+          query: rotate ? { rotate: "1", ...source } : source,
         }),
       ),
       Effect.map(({ link }) => LoadedInviteLink({ groupRef, link })),
-      Effect.catch(() =>
-        Effect.succeed(
-          rotate
-            ? FailedInviteLinkRotation({ groupRef })
-            : LoadedInviteLink({ groupRef, link: null }),
-        ),
+      Effect.orElseSucceed(() =>
+        rotate
+          ? FailedInviteLinkRotation({ groupRef })
+          : LoadedInviteLink({ groupRef, link: null }),
       ),
     ),
 });
@@ -127,16 +119,11 @@ export const SendInvite = Command.define("SendInvite", {
     sourceId: Schema.optionalKey(Schema.String),
   },
   messages: [SentInvite, FailedInvite],
-  execute: ({ groupRef, email, sourceId }) =>
+  execute: ({ groupRef, ...payload }) =>
     bookclubClient.pipe(
-      Effect.flatMap((client) =>
-        client.groups.invite({
-          params: { groupRef },
-          payload: sourceId === undefined ? { email } : { email, sourceId },
-        }),
-      ),
-      Effect.as(SentInvite({ groupRef, email })),
-      Effect.catch(() => Effect.succeed(FailedInvite({ groupRef }))),
+      Effect.flatMap((client) => client.groups.invite({ params: { groupRef }, payload })),
+      Effect.as(SentInvite({ groupRef, email: payload.email })),
+      Effect.orElseSucceed(() => FailedInvite({ groupRef })),
     ),
 });
 
@@ -146,7 +133,7 @@ export const CopyInviteLink = Command.define("CopyInviteLink", {
   execute: ({ link }) =>
     Effect.tryPromise(() => navigator.clipboard.writeText(link)).pipe(
       Effect.as(MarkedInviteLinkCopied()),
-      Effect.catch(() => Effect.succeed(FailedInviteLinkCopy())),
+      Effect.orElseSucceed(() => FailedInviteLinkCopy()),
     ),
 });
 
@@ -156,47 +143,30 @@ export const ForgetInviteLinkCopied = Command.define("ForgetInviteLinkCopied", {
   execute: Effect.sleep(`${COPIED_LABEL_MILLIS} millis`).pipe(Effect.as(ClearedInviteLinkCopied())),
 });
 
-export type InviteCommand =
-  | ReturnType<typeof LoadInviteLink>
-  | ReturnType<typeof SendInvite>
-  | ReturnType<typeof CopyInviteLink>
-  | ReturnType<typeof ForgetInviteLinkCopied>;
-
 export const updateInvite = (
   model: InviteModel,
   message: InviteMessage,
-): readonly [InviteModel, readonly InviteCommand[]] => {
+): Update.Return<InviteModel, InviteMessage> => {
   switch (message._tag) {
-    case "OpenedInvite":
+    case "OpenedInvite": {
+      const { _tag, ...club } = message;
       return [
-        { ...initialInviteModel(), groupRef: message.groupRef },
-        [
-          LoadInviteLink(
-            message.sourceId === undefined
-              ? { groupRef: message.groupRef, rotate: false }
-              : { groupRef: message.groupRef, rotate: false, sourceId: message.sourceId },
-          ),
-        ],
+        { ...initialInviteModel(), groupRef: club.groupRef },
+        [LoadInviteLink({ ...club, rotate: false })],
       ];
+    }
     case "LoadedInviteLink":
       return message.groupRef === model.groupRef
         ? [{ ...model, link: message.link, linkLoading: false, rotating: false }, []]
         : [model, []];
     case "ChangedInviteEmail":
       return [{ ...model, email: message.email }, []];
-    case "SubmittedInvite":
+    case "SubmittedInvite": {
+      const { _tag, ...club } = message;
       return canSendInvite(model)
-        ? [
-            { ...model, busy: true },
-            [
-              SendInvite(
-                message.sourceId === undefined
-                  ? { groupRef: message.groupRef, email: model.email }
-                  : { groupRef: message.groupRef, email: model.email, sourceId: message.sourceId },
-              ),
-            ],
-          ]
+        ? [{ ...model, busy: true }, [SendInvite({ ...club, email: model.email })]]
         : [model, []];
+    }
     case "SentInvite":
       return message.groupRef === model.groupRef
         ? [{ ...model, email: "", busy: false }, []]
@@ -215,18 +185,14 @@ export const updateInvite = (
       return [model, []];
     case "ClearedInviteLinkCopied":
       return [{ ...model, copied: false }, []];
-    case "RotatedInviteLink":
+    case "RotatedInviteLink": {
+      const { _tag, ...club } = message;
       return [
         // A rename since the modal opened gives the club a new reference.
-        { ...model, groupRef: message.groupRef, rotating: true },
-        [
-          LoadInviteLink(
-            message.sourceId === undefined
-              ? { groupRef: message.groupRef, rotate: true }
-              : { groupRef: message.groupRef, rotate: true, sourceId: message.sourceId },
-          ),
-        ],
+        { ...model, groupRef: club.groupRef, rotating: true },
+        [LoadInviteLink({ ...club, rotate: true })],
       ];
+    }
   }
 };
 
@@ -269,11 +235,12 @@ export const inviteControlsView = <Message>(
   h: HtmlBuilder<Message | InviteMessage>,
 ): readonly Html[] => {
   const groupRef = groupUrlName(group);
+  const club = sourceId === undefined ? { groupRef } : { groupRef, sourceId };
   const shownLink = model.link === null ? "" : model.link.replace(/^https?:\/\//u, "");
 
   return [
     h.form(
-      [h.OnSubmit(SubmittedInvite(sourceId === undefined ? { groupRef } : { groupRef, sourceId }))],
+      [h.OnSubmit(SubmittedInvite(club))],
       [
         h.input([
           h.Type("email"),
@@ -309,30 +276,26 @@ export const inviteControlsView = <Message>(
                   h.Value(shownLink),
                   h.AriaLabel("invite link"),
                 ]),
-                h.button(
-                  [
-                    h.Type("button"),
-                    h.Class("invite-icon icon-button"),
-                    h.OnClick(CopiedInviteLink()),
-                    h.Disabled(model.link === null),
-                    h.AriaLabel("copy link"),
-                    h.Title(model.copied ? "Copied" : "Copy link"),
-                  ],
+                buttonView(
+                  h,
+                  {
+                    className: "invite-icon icon-button",
+                    title: model.copied ? "Copied" : "Copy link",
+                    ariaLabel: "copy link",
+                    disabled: model.link === null,
+                    onClick: CopiedInviteLink(),
+                  },
                   [model.copied ? checkIcon(h) : copyIcon(h)],
                 ),
-                h.button(
-                  [
-                    h.Type("button"),
-                    h.Class("invite-icon icon-button"),
-                    h.OnClick(
-                      RotatedInviteLink(
-                        sourceId === undefined ? { groupRef } : { groupRef, sourceId },
-                      ),
-                    ),
-                    h.Disabled(model.busy || model.rotating),
-                    h.AriaLabel("regenerate link"),
-                    h.Title("Regenerate link"),
-                  ],
+                buttonView(
+                  h,
+                  {
+                    className: "invite-icon icon-button",
+                    title: "Regenerate link",
+                    ariaLabel: "regenerate link",
+                    disabled: model.busy || model.rotating,
+                    onClick: RotatedInviteLink(club),
+                  },
                   [rotateIcon(h)],
                 ),
               ],
