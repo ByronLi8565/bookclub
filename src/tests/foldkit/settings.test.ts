@@ -193,6 +193,15 @@ describe("Foldkit settings stories", () => {
     );
   });
 
+  it("keeps a name typed while the last one was still saving", () => {
+    const typing = { ...initialSettingsModel(), displayName: "Nicholas", savingName: true };
+    const [saved] = updateSettings(
+      typing,
+      SavedClubProfile({ profile: { ...profile, displayName: "Nick" } }),
+    );
+    expect(saved.displayName).toBe("Nicholas");
+  });
+
   it("carries the avatar file in the Message and never in the Model", () => {
     const file = new File(["png"], "face.png", { type: "image/png" });
 

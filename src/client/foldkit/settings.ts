@@ -676,8 +676,10 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
             `You'll appear as ${message.profile.displayName} in this club.`,
           ),
           ...SETTLED.name,
-          // The field goes back to following the profile the host now holds.
-          displayName: null,
+          // The field goes back to following the profile the host now holds, unless
+          // the reader has typed another name since.
+          displayName:
+            model.displayName?.trim() === message.profile.displayName ? null : model.displayName,
         },
         [],
       ];
