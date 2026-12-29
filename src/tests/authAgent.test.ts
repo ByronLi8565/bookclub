@@ -45,3 +45,33 @@ it("keeps a reader's settings change while their password is being saved", async
   expect(account.getAccountSecurity().hasPassword).toBe(true);
   expect(account.getPrefs().reader.smartArrows).toBe("off");
 });
+
+async function accountAwaitingCode() {
+  const sent: string[] = [];
+  const env = Object.assign(Object.create(null), {
+    EMAIL_FROM: "club@example.com",
+    EMAIL: { send: ({ text }: { text: string }) => Promise.resolve(void sent.push(text)) },
+  });
+  const account = new AuthAgent(Object.create(null), env);
+  await account.startLogin("reader@example.com");
+  const code = /\d{6}/u.exec(sent[0])?.[0];
+  if (code === undefined) throw new Error("no login code was sent");
+  const guess = (value: string) => account.verifyLogin("reader@example.com", value);
+  return { code, wrong: code === "000000" ? "000001" : "000000", guess };
+}
+
+it("counts login codes guessed at the same time against one limit", async () => {
+  const { code, wrong, guess } = await accountAwaitingCode();
+  const guesses = await Promise.all(Array.from({ length: 6 }, () => guess(wrong)));
+
+  expect(guesses.filter((result) => !result.ok && result.reason === "bad_code")).toHaveLength(5);
+  expect((await guess(code)).ok).toBe(false);
+});
+
+it("does not revive a used login code when a wrong guess finishes late", async () => {
+  const { code, wrong, guess } = await accountAwaitingCode();
+  const [accepted] = await Promise.all([guess(code), guess(wrong)]);
+
+  expect(accepted.ok).toBe(true);
+  expect(await guess(code)).toEqual({ ok: false, reason: "no_pending" });
+});

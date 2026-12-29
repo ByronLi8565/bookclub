@@ -181,9 +181,10 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       return { ok: false, reason: AuthFailureReason.TooManyAttempts };
     }
 
+    // Counted before the hash is awaited, so guesses sent at once cannot share an attempt.
+    this.setState({ ...this.state, pending: { ...pending, attempts: pending.attempts + 1 } });
     const hash = await hashCode(email, code);
     if (!constantTimeEqual(hash, pending.hash)) {
-      this.setState({ ...this.state, pending: { ...pending, attempts: pending.attempts + 1 } });
       return { ok: false, reason: AuthFailureReason.BadCode };
     }
 
