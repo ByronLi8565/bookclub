@@ -12,6 +12,8 @@ import { readLocal, writeLocal } from "../storage.ts";
 import { readerKey, type ReaderRef } from "./readingPositions.ts";
 
 const syncingKeys = new Set<string>();
+/** Books whose account bookmarks could not be read when they were opened. */
+const unreadKeys = new Set<string>();
 const STORAGE_KEY = "bookclub.bookmarks:v1";
 const BookmarkCache = Schema.Record(Schema.String, Schema.mutable(Schema.Array(StoredBookmark)));
 
@@ -77,18 +79,34 @@ export interface BookmarkTransport<E> {
   push: (bookmark: StoredBookmark) => Effect.Effect<StoredBookmark[], E>;
 }
 
+export const restoreBookmarksWith = <E>(
+  transport: BookmarkTransport<E>,
+  ref: ReaderRef,
+): Effect.Effect<StoredBookmark[]> =>
+  transport.fetch(ref.groupId, ref.sourceId).pipe(
+    Effect.map((remote) => mergeRemoteBookmarks(ref, remote)),
+    Effect.orElseSucceed(() => {
+      unreadKeys.add(readerKey(ref));
+      return getLocalBookmarks(ref);
+    }),
+  );
+
 export const syncBookmarksWith = Effect.fn("Bookmarks.syncWith")(function* <E>(
   transport: BookmarkTransport<E>,
   ref: ReaderRef,
 ): Effect.fn.Return<StoredBookmark[], never> {
   const key = readerKey(ref);
   const local = getLocalBookmarks(ref);
-  if (local.length === 0 || syncingKeys.has(key)) return local;
+  // With nothing to push, a book is fetched again only to make up for a failed
+  // opening read: a new bookmark could otherwise replace one the account holds.
+  const idle = local.length === 0 && !unreadKeys.has(key);
+  if (idle || syncingKeys.has(key)) return local;
   syncingKeys.add(key);
   return yield* Effect.gen(function* () {
-    const remote = yield* transport
-      .fetch(ref.groupId, ref.sourceId)
-      .pipe(Effect.orElseSucceed(() => []));
+    const remote = yield* transport.fetch(ref.groupId, ref.sourceId).pipe(
+      Effect.tap(() => Effect.sync(() => unreadKeys.delete(key))),
+      Effect.orElseSucceed(() => []),
+    );
     const pending = mergeRemoteBookmarks(ref, remote).filter((bookmark) => {
       const saved = remote.find(({ color }) => color === bookmark.color);
       return !saved || (newer(bookmark, saved) === bookmark && !sameBookmark(bookmark, saved));
@@ -123,11 +141,7 @@ const accountTransport: BookmarkTransport<unknown> = {
 };
 
 export const browserReaderBookmarks: ReaderBookmarks = {
-  restore: (ref) =>
-    accountTransport.fetch(ref.groupId, ref.sourceId).pipe(
-      Effect.map((remote) => mergeRemoteBookmarks(ref, remote)),
-      Effect.orElseSucceed(() => getLocalBookmarks(ref)),
-    ),
+  restore: (ref) => restoreBookmarksWith(accountTransport, ref),
   // Mutations complete from the local cache; the reader's existing sync beat
   // carries them to the account without making a toolbar click wait on radio.
   set: (input) =>

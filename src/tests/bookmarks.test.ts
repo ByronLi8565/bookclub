@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getLocalBookmarks,
   mergeBookmarks,
+  restoreBookmarksWith,
   setLocalBookmark,
   syncBookmarksWith,
 } from "../client/logic/settings/bookmarks.ts";
@@ -91,6 +92,22 @@ describe("bookmark storage", () => {
     };
     const result = await Effect.runPromise(syncBookmarksWith(transport, ref));
     expect(result).toEqual([deleted]);
+  });
+
+  it("reads the account again after the opening read failed, then stops asking", async () => {
+    const remote = save("red");
+    localStorage.clear();
+    let online = false;
+    const fetch = vi.fn(() => (online ? Effect.succeed([remote]) : Effect.fail("offline")));
+    const transport = { fetch, push: () => Effect.die("this device has nothing to push") };
+
+    expect(await Effect.runPromise(restoreBookmarksWith(transport, ref))).toEqual([]);
+    online = true;
+    expect(await Effect.runPromise(syncBookmarksWith(transport, ref))).toEqual([remote]);
+
+    localStorage.clear();
+    await Effect.runPromise(syncBookmarksWith(transport, ref));
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("retries a tied deletion after another color's response and a failed write", async () => {
