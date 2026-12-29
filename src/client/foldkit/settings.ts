@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema, Semaphore, Stream } from "effect";
 import { Command, type Update } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import type { Html, HtmlBuilder } from "foldkit/html";
@@ -38,7 +38,13 @@ import {
 import { previewGroupBackup, saveGroupBackup } from "../logic/groups/backupAccess.ts";
 import { applyTheme } from "../logic/theme.ts";
 import { isNative } from "../logic/net/api.ts";
-import { readLocal, readVersionedLocal, removeLocal, writeLocal } from "../logic/storage.ts";
+import {
+  readLocal,
+  readLocalText,
+  readVersionedLocal,
+  removeLocal,
+  writeLocal,
+} from "../logic/storage.ts";
 import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
 import { tagGuard } from "./messageGuard.ts";
@@ -356,12 +362,14 @@ export const ApplyTheme = Command.define("ApplyTheme", {
     }),
 });
 
-/** A run of toggles is one intent, so an older sync is interrupted rather than
- *  raced, the way `startSync` interrupts its fiber. */
+/** One save at a time, so the server cannot apply two in the wrong order. Aborting
+ *  the older request would not do: the server may already be applying it. */
+const prefsSaves = Semaphore.makeUnsafe(1);
+let latestPrefsSave = 0;
+
 export const SaveUserPrefs = Command.define("SaveUserPrefs", {
   args: { prefs: UserPrefs },
   messages: [CompletedSettingsAction],
-  interrupt: true,
   execute: ({ prefs }) =>
     Effect.suspend(() => {
       const user = cachedSessionUser();
@@ -369,14 +377,19 @@ export const SaveUserPrefs = Command.define("SaveUserPrefs", {
       // even when the round trip that shares it does not.
       writeLocal(PREFS_KEY, prefs);
       if (user !== null) writeLocal(unsentPrefsKey(user.id), prefs);
-      return bookclubClient.pipe(
-        Effect.flatMap((client) => client.accounts.setPrefs({ payload: { prefs } })),
-        Effect.map(() => {
-          if (user !== null) removeLocal(unsentPrefsKey(user.id));
-          return CompletedSettingsAction();
-        }),
-        Effect.orElseSucceed(() => CompletedSettingsAction()),
-      );
+      const turn = ++latestPrefsSave;
+      const save = Effect.gen(function* () {
+        // While this waited its turn, a newer change may have replaced it, or
+        // another reader signed in whose account it must not reach.
+        if (turn !== latestPrefsSave || cachedSessionUser()?.id !== user?.id) return;
+        const client = yield* bookclubClient;
+        yield* client.accounts.setPrefs({ payload: { prefs } });
+        // The copy may by now be a newer change's, from here or from another tab.
+        if (user !== null && readLocalText(unsentPrefsKey(user.id)) === JSON.stringify(prefs)) {
+          removeLocal(unsentPrefsKey(user.id));
+        }
+      });
+      return prefsSaves.withPermit(save).pipe(Effect.ignore, Effect.as(CompletedSettingsAction()));
     }),
 });
 

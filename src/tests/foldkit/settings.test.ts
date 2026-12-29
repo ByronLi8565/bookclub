@@ -448,6 +448,71 @@ describe("preferences shared through the account", () => {
     expect(server.prefs.reader.smartArrows).toBe("off");
   });
 
+  describe("when changes come faster than the server answers", () => {
+    const changing = (...values: readonly ("off" | "smooth" | "instant")[]) =>
+      Promise.all(
+        values.map((value) =>
+          Effect.runPromise(SaveUserPrefs({ prefs: smartArrows(value) }).effect),
+        ),
+      );
+
+    /** Holds every save until released, and releases the newest it has first. */
+    const holdSaves = (refused: readonly string[] = []) => {
+      const held: (() => void)[] = [];
+      respond = async (request) => {
+        const { prefs } = Schema.decodeUnknownSync(SetUserPrefsRequest)(await request.json());
+        await new Promise<void>((release) => {
+          held.push(release);
+        });
+        if (refused.includes(prefs.reader.smartArrows)) return new Response(null, { status: 500 });
+        server.prefs = prefs;
+        return Response.json({ prefs });
+      };
+      return {
+        arrived: () => vi.waitFor(() => expect(held).not.toEqual([])),
+        release: async (saves: Promise<unknown>) => {
+          const releasing = setInterval(() => held.pop()?.(), 20);
+          await saves.finally(() => clearInterval(releasing));
+        },
+      };
+    };
+
+    it("leaves the server with the last one", async () => {
+      await holdSaves().release(changing("off", "instant", "smooth"));
+      expect(server.prefs).toEqual(smartArrows("smooth"));
+      expect(localStorage.getItem("bookclub.userPrefs.unsent.reader-1")).toBeNull();
+    });
+
+    it("sends a change this device has no room to remember", async () => {
+      const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+      await holdSaves().release(changing("instant"));
+      full.mockRestore();
+      expect(server.prefs).toEqual(smartArrows("instant"));
+    });
+
+    it("still sends a later change the server refused after taking the earlier one", async () => {
+      const respondOnline = respond;
+      await holdSaves(["smooth"]).release(changing("off", "smooth"));
+      expect(server.prefs).toEqual(smartArrows("off"));
+
+      respond = respondOnline;
+      await settle(initialSettingsModel(), OpenedSettings());
+      expect(server.prefs).toEqual(smartArrows("smooth"));
+    });
+
+    it("does not send a change still waiting once another reader has signed in", async () => {
+      const saving = holdSaves();
+      const saves = changing("off", "smooth");
+      await saving.arrived();
+      rememberSessionUser({ id: "reader-2", email: "second@example.com", name: "Second" });
+      await saving.release(saves);
+      expect(server.prefs).toEqual(smartArrows("off"));
+      expect(localStorage.getItem("bookclub.userPrefs.unsent.reader-1")).not.toBeNull();
+    });
+  });
+
   it("keeps the reader's own colors while a preset is showing", async () => {
     const mine = { ...THEME_PRESETS.dark, background: "#123456" };
     const preset = await settle(
