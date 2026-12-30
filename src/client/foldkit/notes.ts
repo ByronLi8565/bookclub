@@ -548,6 +548,8 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "SubmittedNoteOperation":
       return [model, [EnqueueNoteOperation({ op: message.op })]];
     case "SubmittedNoteDraft":
+      // The club's notes are still opening, with nowhere to keep this one yet.
+      if (model.connectionKey === null) return [model, []];
       return [
         clearComposer(model),
         [

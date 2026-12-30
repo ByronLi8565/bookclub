@@ -19,6 +19,7 @@ const note = makeNote({ id: "note-1", body: "passage", highlights: [highlight] }
 
 const panel = (over: Partial<NotesModel> = {}): NotesModel => ({
   ...initialNotesModel(),
+  connectionKey: "club-alpha",
   notes: [note],
   ...over,
 });
@@ -102,3 +103,9 @@ it.each([editing, replying])(
     expect(deleteNote(untouched)).toMatchObject({ draft: "", composer: null });
   },
 );
+
+it("keeps a draft posted before there is anything open to keep it", () => {
+  const drafted = panel({ composer: { kind: "new" }, draft: "words", connectionKey: null });
+  const post = SubmittedNoteDraft({ op: addNoteOp("source-1", "words", []) });
+  expect(updateNotes(drafted, post)).toEqual([drafted, []]);
+});
