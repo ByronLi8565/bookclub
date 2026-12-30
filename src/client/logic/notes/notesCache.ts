@@ -1,20 +1,25 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { NoteOp } from "../../../shared/types/notes.ts";
 import { NoteState } from "../../../shared/notes/noteState.ts";
 import { NoteCursor } from "../../../shared/notes/noteSync.ts";
-import { idbGet, idbPut, NOTES_STORE } from "../db.ts";
+import { idbGet, idbUpdate, NOTES_STORE } from "../db.ts";
 
 type SchemaType<S extends Schema.Top> = S["Type"];
 
+const UnsentOps = Schema.Struct({
+  pendingOps: Schema.mutable(Schema.Array(NoteOp)),
+  // Copies saved before refused notes were kept have none.
+  failedOps: Schema.optionalKey(Schema.mutable(Schema.Array(NoteOp))),
+});
+
 export const StoredNotes = Schema.Struct({
+  ...UnsentOps.fields,
   userId: Schema.String,
   snapshot: NoteState,
   // Copies saved before the server sent revisions have none, and resync whole.
   cursor: Schema.optionalKey(Schema.NullOr(NoteCursor)),
-  pendingOps: Schema.mutable(Schema.Array(NoteOp)),
-  // Copies saved before refused notes were kept have none.
-  failedOps: Schema.optionalKey(Schema.mutable(Schema.Array(NoteOp))),
   updatedAt: Schema.String,
 });
 export interface StoredNotes extends SchemaType<typeof StoredNotes> {}
@@ -35,5 +40,24 @@ export const loadNotes = Effect.fn("loadNotes")(
   Effect.orElseSucceed(() => null),
 );
 
-export const saveNotes = (groupId: string, value: StoredNotes): Effect.Effect<void> =>
-  idbPut(NOTES_STORE, accountKey(groupId, value.userId), value).pipe(Effect.ignore);
+const decodeUnsent = Schema.decodeUnknownOption(UnsentOps);
+
+/** Keeps the unsent ops already saved that are not `ownOpIds`: another tab of
+ *  the same club wrote them, and they may exist nowhere else. */
+export const saveNotes = (
+  groupId: string,
+  value: StoredNotes,
+  ownOpIds: ReadonlySet<string>,
+): Effect.Effect<void> =>
+  idbUpdate(NOTES_STORE, accountKey(groupId, value.userId), (saved) => {
+    const others = (ops: readonly NoteOp[] = []) => ops.filter(({ opId }) => !ownOpIds.has(opId));
+    const { pendingOps, failedOps } = Option.getOrElse(decodeUnsent(saved), () => ({
+      pendingOps: [],
+      failedOps: [],
+    }));
+    return {
+      ...value,
+      pendingOps: [...others(pendingOps), ...value.pendingOps],
+      failedOps: [...others(failedOps), ...(value.failedOps ?? [])],
+    };
+  }).pipe(Effect.ignore);

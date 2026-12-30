@@ -105,6 +105,9 @@ const SERVER_COPY_SAVE_DELAY_MS = 1000;
  *  take. Pending ops leave only once the server has answered them. */
 export class NoteStore {
   private queuedSave: ReturnType<typeof setTimeout> | undefined;
+  /** Every op this store has held, so a save can tell one it has settled from
+   *  one another tab wrote. */
+  private readonly ownOpIds: Set<string>;
 
   private constructor(
     private readonly groupId: string,
@@ -112,6 +115,7 @@ export class NoteStore {
     private readonly onChange: (view: NoteView) => void,
     private held: HeldNotes,
   ) {
+    this.ownOpIds = new Set([...held.pendingOps, ...held.failedOps].map((op) => op.opId));
     this.publish();
   }
 
@@ -142,6 +146,7 @@ export class NoteStore {
 
   enqueue(op: NoteOp): Effect.Effect<void> {
     return Effect.suspend(() => {
+      this.ownOpIds.add(op.opId);
       const { pendingOps, failedOps } = this.held;
       this.held = isRefusedNote(failedOps, op.noteId)
         ? { ...this.held, failedOps: amendRefusedNote(failedOps, op) }
@@ -194,11 +199,11 @@ export class NoteStore {
   private save(): Effect.Effect<void> {
     clearTimeout(this.queuedSave);
     this.queuedSave = undefined;
-    return saveNotes(this.groupId, {
-      userId: this.context.author.id,
-      ...this.held,
-      updatedAt: new Date().toISOString(),
-    });
+    return saveNotes(
+      this.groupId,
+      { userId: this.context.author.id, ...this.held, updatedAt: new Date().toISOString() },
+      this.ownOpIds,
+    );
   }
 
   private publish(): void {

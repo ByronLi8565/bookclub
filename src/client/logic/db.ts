@@ -98,3 +98,16 @@ export const idbPut = Effect.fn("IndexedDb.put")(function* (
 ): Effect.fn.Return<void, PersistError> {
   yield* request<IDBValidKey>(store, "readwrite", (objectStore) => objectStore.put(value, key));
 });
+
+/** Replaces a value with one made from it, with no other tab's write in between. */
+export const idbUpdate = Effect.fn("IndexedDb.update")(function* (
+  store: string,
+  key: string,
+  update: (current: unknown) => unknown,
+): Effect.fn.Return<void, PersistError> {
+  yield* request<unknown>(store, "readwrite", (objectStore) => {
+    const read = objectStore.get(key);
+    read.addEventListener("success", () => objectStore.put(update(read.result), key));
+    return read;
+  });
+});

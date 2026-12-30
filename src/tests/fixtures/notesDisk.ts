@@ -6,6 +6,15 @@ const settled = <T>(target: EventTarget, type: string, properties: T) => {
   return Object.assign(target, properties);
 };
 
+/** Completes only once a write made from a read has been answered too. */
+const transaction = () => {
+  const target = Object.assign(new EventTarget(), { objectStore: () => store });
+  queueMicrotask(() =>
+    queueMicrotask(() => queueMicrotask(() => target.dispatchEvent(new Event("complete")))),
+  );
+  return target;
+};
+
 const store = {
   get: (key: string) => settled(new EventTarget(), "success", { result: disk.get(key) }),
   put: (value: unknown, key: string) => {
@@ -14,9 +23,7 @@ const store = {
   },
 };
 
-const database = Object.assign(new EventTarget(), {
-  transaction: () => settled(new EventTarget(), "complete", { objectStore: () => store }),
-});
+const database = Object.assign(new EventTarget(), { transaction });
 
 Object.assign(globalThis, {
   indexedDB: { open: () => settled(new EventTarget(), "success", { result: database }) },

@@ -166,3 +166,34 @@ describe("notes the server refused", () => {
     }
   });
 });
+
+describe("one club open in two tabs", () => {
+  it("keeps what each wrote with no connection, whichever saves last", async () => {
+    const [left, right] = [await open(), await open()];
+    await left.write(addOp("left", "left", "From the left"));
+    await right.write(addOp("right", "right", "From the right"));
+    await right.write(addOp("refused", "refused", "Refused on the right"));
+    right.refuse("refused");
+    await right.close();
+    await left.write(editOp("Reworded on the left", "left", 1));
+
+    const reloaded = await open();
+    expect(reloaded.bodies().toSorted()).toEqual([
+      "From the right",
+      "Refused on the right",
+      "Reworded on the left",
+    ]);
+    expect(reloaded.view().failedNoteIds).toEqual(["refused"]);
+  });
+
+  it("does not bring back what the tab that wrote it has settled", async () => {
+    const [left, right] = [await open(), await open()];
+    await left.write(addOp("left", "left", "From the left"));
+    await right.write(addOp("right", "right", "From the right"));
+    left.store.settle({ appliedOpIds: ["left"], rejectedOps: [] });
+    await left.close();
+    await right.write(removeOp("right"));
+
+    expect((await open()).store.pending.map((op) => op.opId)).toEqual(["right", "remove"]);
+  });
+});

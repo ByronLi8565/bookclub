@@ -112,29 +112,39 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
   ).toBeVisible();
 });
 
-test("Collaboration · a note written without a connection survives a reload and is sent once there is one", async ({
+test("Collaboration · notes written in two tabs without a connection survive a reload and are sent once there is one", async ({
   newReader,
   page,
 }) => {
   const { ref } = await seedWorkspace(page.context());
   let connected = false;
-  await page.routeWebSocket("**/agents/**", (socket) => {
+  await page.context().routeWebSocket("**/agents/**", (socket) => {
     if (connected) socket.connectToServer();
     else void socket.close();
   });
-  await openWorkspace(page, ref);
-  const { compose, editor } = await beginNote(page);
-  await editor.fill("Written on the train");
-  await compose.getByRole("button", { name: "Publish" }).click();
-  await expect(page.locator(".note-sync--pending")).toBeVisible();
+  const tabs = [
+    { tab: page, text: "Written on the train" },
+    { tab: await page.context().newPage(), text: "Written in the other tab" },
+  ];
+  for (const { tab } of tabs) await openWorkspace(tab, ref);
+  for (const { tab, text } of tabs) {
+    const { compose, editor } = await beginNote(tab);
+    await editor.fill(text);
+    await compose.getByRole("button", { name: "Publish" }).click();
+    await expect(tab.locator(".note-sync--pending")).toBeVisible();
+  }
+  await tabs[1].tab.close();
 
   connected = true;
   await openWorkspace(page, ref);
-  const note = page.locator(".note-result").filter({ hasText: "Written on the train" });
-  await expect(note).toBeVisible();
-  await eventually(note.locator(".note-sync")).toHaveCount(0);
+  for (const { text } of tabs) {
+    const note = page.locator(".note-result").filter({ hasText: text });
+    await expect(note).toBeVisible();
+    await eventually(note.locator(".note-sync")).toHaveCount(0);
+  }
 
   const { page: readerPage } = await newReader("reader", { joins: ref });
   await openWorkspace(readerPage, ref);
-  await eventually(readerPage.getByText("Written on the train", { exact: true })).toBeVisible();
+  for (const { text } of tabs)
+    await eventually(readerPage.getByText(text, { exact: true })).toBeVisible();
 });
