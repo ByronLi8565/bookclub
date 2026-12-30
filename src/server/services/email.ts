@@ -13,7 +13,6 @@ interface EmailEnv {
   EMAIL_FROM?: string;
 }
 
-// Send an email when a provider is configured; otherwise log it (dev fallback).
 async function sendEmail(
   env: EmailEnv,
   message: { to: string; subject: string; text: string; html: string },

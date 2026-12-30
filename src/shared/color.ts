@@ -1,5 +1,3 @@
-/** Accepts 3- or 6-digit hex (with or without a leading `#`) and returns
- *  0-255 channel values. */
 export function hexToRgb(hex: string): readonly [number, number, number] {
   const value = hex.replace("#", "");
   const full =

@@ -24,7 +24,6 @@ export const io = <F extends () => unknown>(
     Effect.mapError(() => new InternalError({ error: "internal_error" })),
   );
 
-/** One platform call against the request's bindings. */
 export const withEnv = <A>(use: (env: Env) => A) =>
   Effect.flatMap(CloudflareEnv, (env) => io(() => use(env)));
 

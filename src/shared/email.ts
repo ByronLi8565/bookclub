@@ -1,4 +1,3 @@
-// Canonical form for comparison/storage/lookup: trimmed and lowercased.
 export function canonicalEmail(email: string): string {
   return email.trim().toLowerCase();
 }

@@ -30,7 +30,6 @@ export const secureCookie = (name: string, value: string, maxAgeMs: number): str
 
 export const clearedCookie = (): string => secureCookie(SESSION_COOKIE, "", 0);
 
-/** One cookie's value out of a `Cookie` header. */
 export function cookieValue(header: string | null | undefined, name: string): string | null {
   for (const part of header?.split(";") ?? []) {
     const [key, ...rest] = part.trim().split("=");

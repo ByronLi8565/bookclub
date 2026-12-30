@@ -390,7 +390,6 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return { ok: true };
   }
 
-  // The tombstone is cleared last, so a retry after a partial failure repeats the same work.
   async finishDeletion(): Promise<void> {
     const pending = this.state.pendingDeletion;
     if (!pending) return;

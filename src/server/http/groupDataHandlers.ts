@@ -22,9 +22,6 @@ import { CloudflareEnv } from "./cloudflare.ts";
 import { groupCall, io, noteAgent, withEnv } from "./io.ts";
 import { onGroup, resolveGroupAgent } from "./groupLookup.ts";
 
-// The upload, image, and backup endpoints of the `groups` contract. They are
-// wired alongside the club endpoints in groupHandlers.ts.
-
 interface InGroup {
   readonly params: { readonly groupRef: string };
 }
