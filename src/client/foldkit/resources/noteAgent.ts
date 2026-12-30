@@ -165,10 +165,11 @@ export const acquireNoteAgent = ({
     });
     const catchUp = Effect.gen(function* () {
       if (!isOpen() || !behind) return;
+      // Cleared first, so a gap found while this is on its way is asked about too.
+      behind = false;
       const changes = yield* Effect.tryPromise(async () =>
         decodeNoteChanges(await socket.stub.syncNotes(store.cursor)),
-      );
-      behind = false;
+      ).pipe(Effect.tapError(() => Effect.sync(() => (behind = true))));
       ingest(changes);
     });
     const exchange = Effect.forEach([sendPending, catchUp], (step) =>
