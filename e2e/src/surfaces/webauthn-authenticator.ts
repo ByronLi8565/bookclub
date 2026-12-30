@@ -1,15 +1,8 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 
-// A software WebAuthn authenticator: it plays the exact role a browser +
-// platform authenticator play during a passkey ceremony, so the e2e suite can
-// drive passkeys through the product's real HTTP surface with no browser. It
-// mirrors what Chrome's virtual authenticator emits — an ES256 (P-256) key, a
-// "none"-attestation registration, and DER-encoded assertion signatures — which
-// the server verifies with @simplewebauthn exactly as it would a real device.
-//
-// This is deliberately NOT importing any server internals: it only produces the
-// wire-format JSON the client would POST, and holds its own key material.
+// Plays the part of a browser and platform authenticator in a passkey ceremony: an
+// ES256 key, "none" attestation, and DER signatures, in the JSON a client would POST.
 
 // Minimal CBOR: only the shapes and sub-256 lengths an attestation object needs.
 const head = (major: number, value: number): Buffer =>
@@ -23,10 +16,17 @@ const cborMap = (pairs: [Buffer, Buffer][]): Buffer =>
 const sha256 = (data: string | Buffer): Buffer => createHash("sha256").update(data).digest();
 
 export class SoftwareAuthenticator {
-  private signCount = 0;
   private readonly keyPair = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  private readonly credentialId = randomBytes(32);
-  private readonly id = this.credentialId.toString("base64url");
+  private readonly id: string;
+
+  constructor(private readonly credentialId = randomBytes(32)) {
+    this.id = credentialId.toString("base64url");
+  }
+
+  /** Claims this passkey's id without holding its private key. */
+  impostor(): SoftwareAuthenticator {
+    return new SoftwareAuthenticator(this.credentialId);
+  }
 
   private coseKey(): Buffer {
     const { x, y } = this.keyPair.publicKey.export({ format: "jwk" });
@@ -44,8 +44,8 @@ export class SoftwareAuthenticator {
   }
 
   private authenticatorData(rpId: string, flags: number): Buffer {
+    // Synced passkeys always report a zero signature counter, so it cannot catch a replay.
     const counter = Buffer.alloc(4);
-    counter.writeUInt32BE(++this.signCount);
     return Buffer.concat([sha256(rpId), Buffer.of(flags), counter]);
   }
 

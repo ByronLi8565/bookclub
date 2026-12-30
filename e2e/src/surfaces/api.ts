@@ -8,25 +8,6 @@ export interface Identity {
   readonly cookie: string;
 }
 
-export interface ApiSurface {
-  /** Mint a fresh, logged-in user with an email of their own. */
-  newIdentity(): Promise<Identity>;
-  /** Create a group owned by `who`; returns its summary (incl. internal groupId). */
-  createGroup(who: Identity, displayName: string): Promise<GroupSummary>;
-  /** Create a group with a second identity already in it, joined through its invite. */
-  clubWithMember(
-    displayName: string,
-  ): Promise<{ owner: Identity; member: Identity; group: GroupSummary; ref: string }>;
-  /** Get (or create) the group's open invite token. `ref` is the URL ref. */
-  inviteLink(who: Identity, ref: string): Promise<string>;
-  /** Redeem an invite token as `who`; returns the group summary. */
-  join(who: Identity, ref: string, token: string): Promise<GroupSummary>;
-  /** The `slug-publicId` URL ref used by the /groups/:ref routes. */
-  refFor(group: GroupSummary): string;
-  /** Escape hatch for asserting on routes without a helper (raw Response). */
-  request(who: Identity | null, path: string, init?: RequestInit): Promise<Response>;
-}
-
 export async function expectOk(res: Response, context: string): Promise<void> {
   if (!res.ok) throw new Error(`${context} failed: ${res.status} ${await res.text()}`);
 }
@@ -49,38 +30,38 @@ export async function identityFrom(res: Response, context: string): Promise<Iden
   return { user, cookie: cookieFrom(res, "bc_session") };
 }
 
-export function makeApiSurface(baseUrl: string): ApiSurface {
-  const request: ApiSurface["request"] = (who, path, init = {}) => {
-    const headers = new Headers(init.headers);
-    if (who) headers.set("Cookie", who.cookie);
-    // FormData bodies must keep the boundary content-type fetch generates.
-    const stampJson = init.body && !(init.body instanceof FormData) && !headers.has("Content-Type");
-    if (stampJson) headers.set("Content-Type", "application/json");
-    return fetch(`${baseUrl}${path}`, { ...init, headers });
-  };
+export function makeApiSurface(baseUrl: string) {
+  const api = {
+    /** A raw call, for asserting on a route without a helper. */
+    request(who: Identity | null, path: string, init: RequestInit = {}): Promise<Response> {
+      const headers = new Headers(init.headers);
+      if (who) headers.set("Cookie", who.cookie);
+      // FormData bodies must keep the boundary content-type fetch generates.
+      if (init.body && !(init.body instanceof FormData)) {
+        headers.set("Content-Type", "application/json");
+      }
+      return fetch(`${baseUrl}${path}`, { ...init, headers });
+    },
 
-  const api: ApiSurface = {
-    request,
-
-    async newIdentity() {
-      const email = `e2e-${ulid().toLowerCase()}@example.com`;
-      const res = await request(null, "/auth/start", {
+    /** Mints a fresh, logged-in user with an email of their own. */
+    async newIdentity(): Promise<Identity> {
+      const res = await api.request(null, "/auth/start", {
         method: "POST",
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: `e2e-${ulid().toLowerCase()}@example.com` }),
       });
       return identityFrom(res, "newIdentity (is DEV_AUTH=true?)");
     },
 
-    async createGroup(who, displayName) {
-      const res = await request(who, "/groups", {
+    async createGroup(who: Identity, displayName: string): Promise<GroupSummary> {
+      const res = await api.request(who, "/groups", {
         method: "POST",
         body: JSON.stringify({ displayName }),
       });
-      const { group } = await readJson<{ group: GroupSummary }>(res, "createGroup");
-      return group;
+      return (await readJson<{ group: GroupSummary }>(res, "createGroup")).group;
     },
 
-    async clubWithMember(displayName) {
+    /** Creates a group with a second identity already in it, joined through its invite. */
+    async clubWithMember(displayName: string) {
       const owner = await api.newIdentity();
       const member = await api.newIdentity();
       const group = await api.createGroup(owner, displayName);
@@ -89,24 +70,22 @@ export function makeApiSurface(baseUrl: string): ApiSurface {
       return { owner, member, group, ref };
     },
 
-    async inviteLink(who, ref) {
-      const res = await request(who, `/groups/${ref}/invite-link`, { method: "POST" });
-      const { token } = await readJson<{ token: string }>(res, "inviteLink");
-      return token;
+    /** Gets (or creates) the group's open invite token. */
+    async inviteLink(who: Identity, ref: string): Promise<string> {
+      const res = await api.request(who, `/groups/${ref}/invite-link`, { method: "POST" });
+      return (await readJson<{ token: string }>(res, "inviteLink")).token;
     },
 
-    async join(who, ref, token) {
-      const res = await request(who, `/groups/${ref}/join`, {
+    async join(who: Identity, ref: string, token: string): Promise<GroupSummary> {
+      const res = await api.request(who, `/groups/${ref}/join`, {
         method: "POST",
         body: JSON.stringify({ token }),
       });
-      const { group } = await readJson<{ group: GroupSummary }>(res, "join");
-      return group;
+      return (await readJson<{ group: GroupSummary }>(res, "join")).group;
     },
 
-    refFor(group) {
-      return groupUrlName(group);
-    },
+    /** The `slug-publicId` URL ref used by the /groups/:ref routes. */
+    refFor: groupUrlName,
   };
   return api;
 }
