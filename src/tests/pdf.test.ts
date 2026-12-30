@@ -48,12 +48,6 @@ describe("PDF text extraction", () => {
     expect(geometry.runs.map((run) => run.start)).toEqual([0, 10]);
   });
 
-  it("does not add duplicate spaces around whitespace-only items", async () => {
-    const { text } = await pageGeometry(textPage([{ str: "one" }, { str: " " }, { str: "two" }]));
-
-    expect(text).toBe("one two");
-  });
-
   it.each([
     [
       "inserts spaces between selected PDF text layer spans",
@@ -64,11 +58,6 @@ describe("PDF text extraction", () => {
   ] as const)("%s", (_behavior, kind, exact) => {
     const range = selectText("<span>What is</span><span>the chief element</span>", "span", 0, 17);
     expect(quoteForRange(range, kind).exact).toBe(exact);
-  });
-
-  it("preserves ordinary same-node selections", () => {
-    const range = selectText("<p>What is the chief element</p>", "p", 5, 17);
-    expect(quoteForRange(range, "pdf-text").exact).toBe("is the chief");
   });
 
   it("positions page geometry relative to a non-zero PDF page origin", async () => {

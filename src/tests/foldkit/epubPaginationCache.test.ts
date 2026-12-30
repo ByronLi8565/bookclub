@@ -1,33 +1,23 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { putCachedEpubPagination } from "../../client/logic/reader/epubPaginationCache.ts";
+import { expect, it } from "vitest";
+import {
+  getCachedEpubPagination,
+  putCachedEpubPagination,
+} from "../../client/logic/reader/epubPaginationCache.ts";
 
-describe("EPUB pagination cache", () => {
-  beforeEach(() => localStorage.clear());
-
-  it("round-trips page offsets without losing their numeric keys", async () => {
-    const key = `source:${crypto.randomUUID()}:1280x900:16:auto`;
-    putCachedEpubPagination(key, {
-      total: 42,
-      divisor: 2,
-      offsetByIndex: new Map([
-        [0, 0],
-        [3, 12],
-      ]),
-    });
-
-    vi.resetModules();
-    const { getCachedEpubPagination } =
-      await import("../../client/logic/reader/epubPaginationCache.ts");
-    expect(getCachedEpubPagination(key)).toEqual({
-      total: 42,
-      divisor: 2,
-      offsetByIndex: new Map([
-        [0, 0],
-        [3, 12],
-      ]),
-    });
-    expect(localStorage.getItem("bookclub.epubPagination:v1")).toContain(key);
+it("keeps the page counts of the twelve books counted last", () => {
+  const counted = (total: number) => ({
+    total,
+    divisor: 2,
+    offsetByIndex: new Map([
+      [0, 0],
+      [3, 12],
+    ]),
   });
+  for (let book = 1; book <= 13; book++) putCachedEpubPagination(`book-${book}`, counted(book));
+
+  expect(getCachedEpubPagination("book-1")).toBeNull();
+  expect(getCachedEpubPagination("book-2")).toEqual(counted(2));
+  expect(getCachedEpubPagination("book-13")).toEqual(counted(13));
 });

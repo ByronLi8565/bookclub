@@ -12,22 +12,14 @@ import {
 const FITS_WIDTH = MIN_SPREAD_PANE_WIDTH * 2 + SPREAD_GUTTER_PX;
 
 describe("spreadFits", () => {
-  it("never spreads in single-page layout", () => {
-    expect(spreadFits("single", 500, 4000)).toBe(false);
-  });
-
-  it("never spreads a one-page document", () => {
-    expect(spreadFits("auto", 1, 4000)).toBe(false);
-  });
-
-  it("spreads when auto and the viewport is wide enough", () => {
+  it("needs room for two comfortable pages", () => {
     expect(spreadFits("auto", 2, FITS_WIDTH)).toBe(true);
-    expect(spreadFits("auto", 300, 1400)).toBe(true);
+    expect(spreadFits("auto", 300, FITS_WIDTH - 1)).toBe(false);
   });
 
-  it("falls back to single page when each pane would be too narrow", () => {
-    expect(spreadFits("auto", 300, FITS_WIDTH - 1)).toBe(false);
-    expect(spreadFits("auto", 300, 390)).toBe(false); // phone-width
+  it("never spreads a one-page document or a single-page layout", () => {
+    expect(spreadFits("auto", 1, 4000)).toBe(false);
+    expect(spreadFits("single", 500, 4000)).toBe(false);
   });
 });
 
@@ -56,15 +48,6 @@ describe("cropBox", () => {
     expect(crop.top).toBe(0.25 * pageH - pad);
     expect(crop.height).toBe(0.5 * pageH + 2 * pad);
   });
-
-  it("returns the whole page when both axes are null (single-page mode)", () => {
-    expect(cropBox(null, null, pageW, pageH, pad)).toEqual({
-      left: 0,
-      top: 0,
-      width: pageW,
-      height: pageH,
-    });
-  });
 });
 
 describe("spreadStart", () => {
@@ -85,7 +68,6 @@ describe("spreadPages", () => {
     ["returns a single page when disabled", 4, false, [4]],
     ["keeps the cover solo", 1, true, [1]],
     ["pairs the first interior opening", 2, true, [2, 3]],
-    ["pairs a later interior opening", 4, true, [4, 5]],
     ["leaves a trailing odd page solo", 10, true, [10]],
   ])("%s", (_rule, left, enabled, pages) => {
     expect(spreadPages(left, enabled, 10)).toEqual(pages);

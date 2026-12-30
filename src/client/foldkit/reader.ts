@@ -49,8 +49,6 @@ export const ReaderSearchMatch = Schema.Struct({
   ),
 });
 
-/** A highlight the reader wants painted over the page. The quote is what lets
- *  a highlight be re-anchored after the text reflows. */
 export const ReaderHighlight = Schema.Struct({ id: Schema.String, anchor: HighlightAnchor });
 export type ReaderHighlight = typeof ReaderHighlight.Type;
 
@@ -64,8 +62,7 @@ export const ReaderSelection = Schema.Struct({
 });
 export type ReaderSelection = typeof ReaderSelection.Type;
 
-/** Chrome hides in two steps, matching the reader's keyboard and swipe
- *  contract: first the surrounding app chrome, then the reader's own toolbar. */
+/** First the surrounding app chrome hides, then the reader's own toolbar. */
 export const ChromeLevel = Schema.Literals([0, 1, 2]);
 export type ChromeLevel = typeof ChromeLevel.Type;
 
@@ -77,8 +74,6 @@ export const stepChrome = (level: ChromeLevel, direction: "hide" | "show"): Chro
   return next <= 0 ? 0 : next >= 2 ? 2 : 1;
 };
 
-/** A previously rendered page, kept so reopening a book shows something at
- *  once instead of an empty frame. */
 export const ReaderSnapshotImage = Schema.Struct({
   dataUrl: Schema.String,
   width: Schema.Number,
@@ -108,8 +103,7 @@ export const ReaderWorkspace = Schema.Struct({
   bookmarks: Schema.Array(StoredBookmark),
   bookmarksStatus: Schema.Literals(["idle", "loading", "ready"]),
   epubPlace: Schema.NullOr(EpubPlace),
-  /** The measured page count, in the units the reader shows: EPUB presses or
-   *  PDF pages. Zero total means "not measured yet". */
+  /** EPUB presses or PDF pages; a zero total has not been measured yet. */
   page: Schema.Number,
   /** The right-hand page beside `page` in a PDF spread. */
   facingPage: Schema.NullOr(Schema.Number),
@@ -957,25 +951,6 @@ const refocusOpenReaderSearch = (event: KeyboardEvent, searchOpen: boolean): boo
   event.preventDefault();
   input.focus();
   input.select();
-  const value = input.value;
-  let activeInput = input;
-  let frames = 4;
-  const preserveSelectionThroughPendingRender = () => {
-    // A PDF render can replace the search row. Follow that replacement, but
-    // stop if the still-connected input lost focus through an actual action.
-    if (activeInput.isConnected && document.activeElement !== activeInput) return;
-    const current = document.querySelector<HTMLInputElement>(".reader-search-input");
-    if (current === null || current.value !== value) return;
-    current.focus();
-    current.select();
-    activeInput = current;
-    frames -= 1;
-    if (frames > 0) requestAnimationFrame(preserveSelectionThroughPendingRender);
-  };
-  // A clicked PDF result can still publish render state after this keydown.
-  // Preserve the selection across those pending patches, but stop immediately
-  // once the reader types so a new query is never re-selected underneath them.
-  requestAnimationFrame(preserveSelectionThroughPendingRender);
   return true;
 };
 
@@ -1035,11 +1010,6 @@ export const readerSwipeStream = (pane: ReaderPane): Stream.Stream<ReaderMessage
     ).pipe(Effect.andThen(Effect.never)),
   );
 
-/**
- * The reader's browser-event Subscriptions. Both are gated on a reader being
- * open, so closing the reader removes the listeners with the Subscription's
- * scope rather than leaving them to filter events for a reader that is gone.
- */
 export const makeReaderSubscriptions = <Model>(
   modelToReader: (model: Model) => ReaderWorkspace | null,
   canUseKeyboard: (model: Model) => boolean = () => true,
@@ -1111,8 +1081,6 @@ export const makeReaderSubscriptions = <Model>(
         modelToDependencies: (model) => ({
           selecting: (modelToReader(model)?.selection ?? null) !== null,
         }),
-        // A press inside the popup is the popup's own business; anywhere else
-        // lets the selection go.
         dependenciesToStream: ({ selecting }) =>
           selecting ? pressOutside(".selection-actions", DismissedReaderSelection) : Stream.empty,
       },
@@ -1151,11 +1119,7 @@ export const makeReaderSubscriptions = <Model>(
   }));
 };
 
-/**
- * The reader slice: the Mounts that own epub.js and PDF.js, the Commands that
- * act on whichever document is live, and the update and view built over them.
- * One slice per running application — the Mounts hold the live handles.
- */
+/** One per running application: its Mounts hold the live book. */
 export const makeReaderSlice = () => {
   const epub = makeEpubMount(loadBookBytes);
   const pdf = makePdfMount({ loadSource: loadBookBytes });
@@ -1533,8 +1497,6 @@ export const makeReaderSlice = () => {
       case "ShowedReaderSnapshot":
         return set({ snapshot: message.snapshot });
       case "CommittedReaderSelection":
-        // The selection becomes a note or a highlight in the notes slice; the
-        // reader's part is to let go of it and show the pane it landed in.
         return reader.selection === null
           ? unchanged
           : set({ selection: null, pane: "notes" }, DismissReaderSelection({ kind }));
@@ -1639,8 +1601,6 @@ export const makeReaderSlice = () => {
             layout,
             colors: { background: context.colors.background, text: context.colors.text },
           });
-    // A snapshot of the last render stands in until the book paints, so
-    // reopening a book is not an empty frame.
     const loadingSurface =
       snapshot === null
         ? loadingView(h, "loading--reader")
@@ -1717,8 +1677,6 @@ export const makeReaderSlice = () => {
             reader.loading || reader.atEnd ? null : pageTurn("reader.next", "next", "Next page"),
           ],
         ),
-        // The selection popup is placed at the point the renderer reported, in
-        // viewport coordinates.
         reader.selection === null ? null : selectionActions(reader.selection, context, h),
       ],
     );

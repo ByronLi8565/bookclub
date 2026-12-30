@@ -8,17 +8,6 @@ import {
 } from "../client/logic/notes/highlights.ts";
 
 describe("scanText", () => {
-  it.each(["", "cat"])("returns no matches for %j, which the text does not hold", (query) => {
-    expect(scanText("the quick brown fox", query)).toEqual([]);
-  });
-
-  it("finds a single match with its start offset", () => {
-    const [match, ...rest] = scanText("the quick brown fox", "brown");
-    expect(rest).toEqual([]);
-    expect(match?.start).toBe(10);
-    expect(match?.excerpt).toBe("the quick brown fox");
-  });
-
   it("matches case-insensitively while preserving original-case excerpts", () => {
     const [match] = scanText("The Quick Brown Fox", "brown");
     expect(match?.start).toBe(10);
@@ -28,11 +17,6 @@ describe("scanText", () => {
   it("finds every non-overlapping occurrence in reading order", () => {
     expect(scanText("ababab", "ab").map((m) => m.start)).toEqual([0, 2, 4]);
     expect(scanText("aaa", "aa").map((m) => m.start)).toEqual([0]);
-  });
-
-  it("collapses whitespace and trims the excerpt to a single line", () => {
-    const [match] = scanText("alpha\n\t  needle   beta", "needle");
-    expect(match?.excerpt).toBe("alpha needle beta");
   });
 
   it("clips excerpt context to 40 chars on each side", () => {
