@@ -8,7 +8,7 @@
     "deploy:no-backup": "vite build && wrangler deploy",
     "destroy": "wrangler delete",
     "secrets:sync": "fnox exec -- bash scripts/sync-secrets.sh",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/app.json && tsc --noEmit -p e2e --incremental --tsBuildInfoFile node_modules/.cache/tsc/e2e.json",
     "test": "bun run scripts/test-all.ts",
     "test:unit": "vitest run",
     "test:watch": "vitest",
