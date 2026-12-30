@@ -1,7 +1,7 @@
-// This module is deliberately the browser entrypoint. Foldkit, Effect, and
-// renderer dependencies must not evaluate until the compatibility layer has
-// installed the standards APIs promised by the PWA's Safari support floor.
-import "core-js/stable";
+// The entrypoint loads nothing but this, because Foldkit, Effect and the renderers
+// use newer standards than the PWA's Safari floor has while they evaluate.
 import "./browserCompatibility.ts";
 
-void import("./foldkit/entry.ts");
+// The newest standard the bundle calls: a browser with it needs no polyfills.
+if (!("getOrInsertComputed" in Map.prototype)) await import("core-js/stable");
+await import("./foldkit/entry.ts");
