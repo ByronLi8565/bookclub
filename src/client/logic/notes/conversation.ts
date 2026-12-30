@@ -6,9 +6,7 @@ export interface Conversation {
   byId: Map<string, Note>;
 }
 
-// ISO times sort as plain text, which spares a long history the collator.
-const byCreatedAt = (a: Note, b: Note): number =>
-  a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? -1 : 1;
+const byCreatedAt = (a: Note, b: Note): number => a.createdAt.localeCompare(b.createdAt);
 
 export function buildConversation(notes: Note[]): Conversation {
   const byId = new Map(notes.map((n) => [n.id, n] as const));

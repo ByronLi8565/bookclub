@@ -1075,7 +1075,6 @@ export const notesView = <Message>(
 
   const activeKeys = new Set(model.filterTerms.map(filterTermKey));
   const needle = model.filterInput.trim().toLocaleLowerCase("en-US").replace(/^#/u, "");
-  // Counting them walks the whole history, so not on every keystroke of a note.
   const suggestions = (needle === "" ? [] : noteFilterSuggestions(model.notes, queryContext))
     .filter(
       ({ term, label }) =>

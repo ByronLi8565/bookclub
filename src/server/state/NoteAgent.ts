@@ -72,10 +72,8 @@ function withPendingDeletes(state: NoteState, imageIds: string[]): NoteState {
 
 /**
  * The notes live one row per note, each stamped with the revision that last
- * changed it, so a commit writes and broadcasts only what it changed and a
- * reader catches up with only what it missed. Kept as one Agent state value
- * instead, every edit rewrote and resent the club's whole history, and SQLite
- * refuses a value over 2 MB, which a busy club passes.
+ * changed it, so a commit writes and broadcasts only what it changed. As one
+ * Agent state value they would outgrow the 2 MB SQLite allows a value.
  *
  * The Agent's own state holds nothing now. Clubs from before the rows keep
  * their notes there until first loaded, which moves them.
@@ -322,14 +320,10 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     return identity;
   }
 
-  // The local-first write path: a batch of client-authored ops is folded into
-  // authoritative state idempotently, in order. Author identity comes from the
-  // connection (never the payload), so a replayed queue cannot be misattributed.
-  // Returns which ops stuck and which were refused, so the client can prune its
-  // pending queue and surface conflicts without ever silently losing authored
-  // content. Reads the notes only after the authorization round-trip, and
-  // folds and commits synchronously from there, so concurrent batches never
-  // fold over a stale snapshot.
+  // Folds a batch of client-authored ops in, in order and idempotently. The
+  // author comes from the connection, never the payload. The notes are read
+  // only after the authorization round-trip, and folded and committed
+  // synchronously from there, so no batch folds over a stale snapshot.
   @callable()
   async applyOperations(ops: NoteOp[]): Promise<ApplyOpsResult> {
     const { userId } = this.requireAdmitted();
@@ -348,10 +342,8 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     return { appliedOpIds: result.appliedOpIds, rejectedOps: result.rejectedOps };
   }
 
-  // The connection's role is a projection for presence. Writes are authorized
-  // against the Group Control Plane itself, so a demotion whose projection is
-  // still retrying, a connect that raced a role change, or a deleted club never
-  // leaves an open socket holding write access it no longer has.
+  // The role on the connection is a projection for presence. Writes ask the
+  // club itself, so an open socket never keeps access it has lost.
   private async currentMember(userId: string): Promise<RosterEntry | null> {
     const group = await getAgentByName(this.env.GroupAgent, this.name);
     return await group.memberProfile(userId);

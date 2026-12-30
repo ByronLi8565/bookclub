@@ -16,17 +16,12 @@ export const NoteState = Schema.Struct({
   // R2 cleanup is retried with the originating local-first operation if the
   // object store is temporarily unavailable.
   pendingImageDeletes: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-  // Bounded ring of op ids the server has already applied. This is *defense in
-  // depth* for idempotent replay — the primary guarantee comes from structural
-  // checks (a note id that already exists is never re-added; edits are gated by
-  // last-write-wins timestamps). Because it is only a safety net, its retention
-  // bound can never cause data loss or duplication.
+  // Defense in depth for replays. The checks on note ids and edit times are what
+  // keep a replay harmless, so forgetting old ids loses nothing.
   appliedOpIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 });
 export interface NoteState extends Schema.Schema.Type<typeof NoteState> {}
 
-// How many recently-applied op ids to retain. Generous enough to cover any
-// realistic offline window; correctness does not depend on this number.
 export const APPLIED_OP_RING = 2000;
 
 export function emptyNoteState(): NoteState {
@@ -112,7 +107,6 @@ export interface ApplyContext {
  *  idempotent or superseded: the client prunes it and nothing changes. */
 type OpOutcome = NoteState | RejectedOp["reason"];
 
-// Apply a single op against state. Pure and total — never throws.
 function applyOp(state: NoteState, op: NoteOp, { author, isOwner }: ApplyContext): OpOutcome {
   const note = state.notes.find((candidate) => candidate.id === op.noteId);
   const isAuthor = note?.author.id === author.id;
@@ -160,11 +154,8 @@ function applyOp(state: NoteState, op: NoteOp, { author, isOwner }: ApplyContext
   }
 }
 
-// Fold a batch of ops into state in order, idempotently. Returns the new state
-// plus the per-op disposition. Ops already present in the applied-op ring, or
-// that resolve to a safe no-op, are reported as applied so the client prunes
-// them from its pending queue; only genuine conflicts/authz failures are
-// rejected and surfaced to the author.
+// Folds ops into state in order. Ops already applied, or that come to nothing,
+// count as applied so the client prunes them; only real refusals are rejected.
 export function applyOperations(
   state: NoteState,
   ops: readonly NoteOp[],
