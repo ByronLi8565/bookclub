@@ -101,7 +101,9 @@ async function openSession(wsBase: string, groupId: string, who: Identity) {
 
   const call = async <T>(method: string, args: unknown[]): Promise<T> => {
     const id = crypto.randomUUID();
-    const answered = new Promise<ServerMessage>((resolve) => pending.set(id, resolve));
+    const answered = new Promise<ServerMessage>((resolve) => {
+      pending.set(id, resolve);
+    });
     ws.send(JSON.stringify({ type: "rpc", id, method, args }));
     const answer = await within(answered, `rpc ${method}`);
     if (!answer.success) throw new Error(answer.error ?? `rpc ${method} failed`);

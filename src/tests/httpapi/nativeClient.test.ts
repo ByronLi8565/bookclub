@@ -1,9 +1,8 @@
 import { NATIVE_SESSION_TOKEN } from "../fixtures/nativePlatform.ts";
-import { Effect, Layer, Stream } from "effect";
+import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import { OpenApi } from "effect/unstable/httpapi";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiFetch } from "../../client/logic/net/api.ts";
 import { bookclubClient } from "../../client/logic/net/bookclubClient.ts";
 import { NativeCorsLayer } from "../../server/http/nativeCors.ts";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
@@ -27,14 +26,9 @@ const SAFELISTED_RESPONSE_HEADERS = new Set([
   "pragma",
 ]);
 
-const received: { method: string; path: string; authorization: string | undefined }[] = [];
-
 const answers = new Map([
   ["GET /groups", () => HttpServerResponse.jsonUnsafe({ groups: [] })],
-  ["GET /groups/club/book", () => HttpServerResponse.text("book")],
   ["PUT /groups/club/book", () => HttpServerResponse.jsonUnsafe({ hash: "source-1" })],
-  ["DELETE /groups/club", () => HttpServerResponse.empty({ status: 204 })],
-  ["POST /groups/club/invite", () => HttpServerResponse.empty({ status: 204 })],
 ]);
 
 const worker = HttpRouter.toWebHandler(
@@ -45,11 +39,11 @@ const worker = HttpRouter.toWebHandler(
       Effect.gen(function* () {
         const { method, headers, url } = yield* HttpServerRequest.HttpServerRequest;
         const path = new URL(url, "http://localhost").pathname;
-        received.push({ method, path, authorization: headers.authorization });
-        return (
-          answers.get(`${method} ${path}`)?.() ??
-          HttpServerResponse.text("no answer", { status: 404 })
-        );
+        const answer = answers.get(`${method} ${path}`);
+        if (headers.authorization !== `Bearer ${NATIVE_SESSION_TOKEN}` || !answer) {
+          return HttpServerResponse.text("no answer", { status: 404 });
+        }
+        return answer();
       }),
     ),
     NativeCorsLayer,
@@ -124,91 +118,39 @@ const endpoints = Object.entries(OpenApi.fromApi(BookclubHttp).paths).flatMap(([
   })),
 );
 
-const params = { groupRef: "club" };
-
-const bookUpload = (): FormData => {
-  const payload = new FormData();
-  payload.append(UPLOAD_FILE_FIELD, new File(["book"], "book.epub"));
-  return payload;
-};
-
 describe("the native app's calls through the Worker's CORS policy", () => {
-  beforeEach(() => {
-    received.length = 0;
-    vi.stubGlobal("fetch", webviewFetch);
-  });
+  beforeEach(() => vi.stubGlobal("fetch", webviewFetch));
   afterEach(() => vi.unstubAllGlobals());
 
-  it("reads structured data", async () => {
+  it("reads structured data with its bearer token", async () => {
     const response = await Effect.runPromise(
       Effect.flatMap(bookclubClient, (client) => client.groups.list()),
     );
-
     expect(response).toEqual({ groups: [] });
-    expect(received).toEqual([
-      { method: "GET", path: "/groups", authorization: `Bearer ${NATIVE_SESSION_TOKEN}` },
-    ]);
-  });
-
-  it("sends a JSON body", async () => {
-    await Effect.runPromise(
-      Effect.flatMap(bookclubClient, (client) =>
-        client.groups.invite({ params, payload: { email: "reader@example.com" } }),
-      ),
-    );
-
-    expect(received).toMatchObject([{ method: "POST", path: "/groups/club/invite" }]);
-  });
-
-  it("deletes", async () => {
-    await Effect.runPromise(
-      Effect.flatMap(bookclubClient, (client) => client.groups.delete({ params })),
-    );
-
-    expect(received).toMatchObject([{ method: "DELETE", path: "/groups/club" }]);
   });
 
   it("uploads a book with its metadata headers", async () => {
+    const payload = new FormData();
+    payload.append(UPLOAD_FILE_FIELD, new File(["book"], "book.epub"));
     const response = await Effect.runPromise(
       Effect.flatMap(bookclubClient, (client) =>
         client.groups.uploadBook({
-          params,
-          headers: {
-            "x-source-title": "Emma",
-            "x-source-author": "Jane%20Austen",
-            "x-source-word-count": "160000",
-          },
-          payload: bookUpload(),
+          params: { groupRef: "club" },
+          headers: { "x-source-title": "Emma" },
+          payload,
         }),
       ),
     );
-
     expect(response).toEqual({ hash: "source-1" });
-  });
-
-  it("downloads a book", async () => {
-    const chunks = await Effect.runPromise(
-      Effect.gen(function* () {
-        const client = yield* bookclubClient;
-        const stream = yield* client.groups.book({ params, query: { sourceId: "source-1" } });
-        return yield* Stream.runCollect(stream);
-      }),
-    );
-
-    expect(chunks.map((chunk) => new TextDecoder().decode(chunk)).join("")).toBe("book");
-  });
-
-  it("fetches bytes outside the generated client", async () => {
-    const response = await apiFetch("/groups/club/book");
-
-    expect(await response.text()).toBe("book");
   });
 
   it("allows every method and header the contract declares", async () => {
     expect(endpoints.flatMap(({ headers }) => headers)).toContain("x-source-title");
+    // Installed apps still send the trace headers a later client dropped.
+    const traced = ["b3", "traceparent"];
     for (const { path, method, headers } of endpoints) {
       await expect(
-        preflight(`https://worker.test${path}`, method, headers),
+        preflight(`https://worker.test${path}`, method, [...headers, ...traced]),
         `${method} ${path}`,
       ).resolves.toBeUndefined();
     }

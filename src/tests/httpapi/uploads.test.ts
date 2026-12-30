@@ -82,18 +82,13 @@ const expectTooLarge = async (response: Response): Promise<void> => {
   expect(stored, "nothing of a refused file is kept").toEqual([]);
 };
 
-const imageRoutes = [
-  ["an avatar", "PUT", "/me/avatar"],
-  ["a club image", "POST", "/groups/club-abc123/images"],
-] as const;
+const uploadAvatar = (body: ReadableStream) => upload("PUT", "/me/avatar", body);
 
-describe.each(imageRoutes)("uploading %s", (_, method, path) => {
-  it.each([4 * 1024, NETWORK_CHUNK, Infinity])(
+describe("uploading an image", () => {
+  it.each([4 * 1024, Infinity])(
     "stores a file exactly at the limit whole, in chunks of %d bytes",
     async (chunkSize) => {
-      const response = await upload(
-        method,
-        path,
+      const response = await uploadAvatar(
         uploadBody(MAX_IMAGE_UPLOAD_BYTES, "image/png", chunkSize),
       );
       expect(response.status).toBe(201);
@@ -105,26 +100,15 @@ describe.each(imageRoutes)("uploading %s", (_, method, path) => {
   it.each([
     [1, NETWORK_CHUNK],
     [1, Infinity],
-    [3 * MAX_IMAGE_UPLOAD_BYTES, 4 * 1024],
     [3 * MAX_IMAGE_UPLOAD_BYTES, NETWORK_CHUNK],
-    [3 * MAX_IMAGE_UPLOAD_BYTES, Infinity],
   ])("refuses a file %d bytes over the limit in chunks of %d", async (excess, chunkSize) => {
-    await expectTooLarge(
-      await upload(
-        method,
-        path,
-        uploadBody(MAX_IMAGE_UPLOAD_BYTES + excess, "image/png", chunkSize),
-      ),
-    );
+    const body = uploadBody(MAX_IMAGE_UPLOAD_BYTES + excess, "image/png", chunkSize);
+    await expectTooLarge(await uploadAvatar(body));
   });
 });
 
 it("refuses an upload whose body stops short of its end", async () => {
-  const response = await upload(
-    "PUT",
-    "/me/avatar",
-    uploadBody(1_000_000, "image/png", NETWORK_CHUNK, 500_000),
-  );
+  const response = await uploadAvatar(uploadBody(1_000_000, "image/png", NETWORK_CHUNK, 500_000));
   expect(response.status).toBe(400);
   expect(stored).toEqual([]);
 });

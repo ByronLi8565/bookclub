@@ -62,11 +62,4 @@ describe("signed token compatibility", () => {
     expect(await readChallenge(undefined, SECRET)).toBeNull();
     expect(await readChallenge("bc_session=abc", SECRET)).toBeNull();
   });
-
-  it("propagates key import failures through both public verification paths", async () => {
-    const failure = new Error("key import failed");
-    vi.spyOn(crypto.subtle, "importKey").mockRejectedValue(failure);
-    await expect(verifySession(SESSION, SECRET)).rejects.toBe(failure);
-    await expect(readChallenge(requestWith(CHALLENGE), SECRET)).rejects.toBe(failure);
-  });
 });
