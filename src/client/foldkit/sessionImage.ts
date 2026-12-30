@@ -6,7 +6,9 @@ import { SESSION_IMAGE_TAG } from "../logic/net/sessionImage.ts";
 
 const sessionImage = CustomElement.define({
   tag: SESSION_IMAGE_TAG,
-  properties: { src: Schema.String, alt: Schema.String, imageClass: Schema.String },
+  properties: {
+    view: Schema.Struct({ src: Schema.String, alt: Schema.String, className: Schema.String }),
+  },
   events: {},
 });
 
@@ -17,5 +19,5 @@ export const sessionImageView = <Message>(
 ): Html => {
   if (!isNative) return h.img([h.Class(imageClass), h.Src(src), h.Alt(alt)]);
   const image = sessionImage.withMessage(h);
-  return image([image.ImageClass(imageClass), image.Src(src), image.Alt(alt)]);
+  return image([image.View({ src, alt, className: imageClass })]);
 };

@@ -1,12 +1,8 @@
 import { apiFetch, isNative } from "./api.ts";
 
-interface HeldImage {
-  readonly url: Promise<string>;
-  holders: number;
-}
-
-/** One author's avatar sits beside every note they wrote, so slots share a path's download. */
-const heldImages = new Map<string, HeldImage>();
+/** One author's avatar sits beside every note they wrote, so slots share a
+ *  path's download, which lasts as long as the app is open. */
+const objectUrls = new Map<string, Promise<string>>();
 
 const download = async (path: string): Promise<string> => {
   const response = await apiFetch(path);
@@ -14,116 +10,73 @@ const download = async (path: string): Promise<string> => {
   return URL.createObjectURL(await response.blob());
 };
 
-const hold = (path: string): HeldImage => {
-  const held = heldImages.get(path) ?? { url: download(path), holders: 0 };
-  held.holders += 1;
-  heldImages.set(path, held);
-  return held;
-};
-
-const release = async (path: string, held: HeldImage): Promise<void> => {
-  held.holders -= 1;
-  // Moving an element within the page disconnects and reconnects it in one task.
-  await Promise.resolve();
-  if (held.holders > 0 || heldImages.get(path) !== held) return;
-  heldImages.delete(path);
-  await held.url.then(URL.revokeObjectURL, () => {});
+const objectUrlOf = (path: string): Promise<string> => {
+  const url = objectUrls.get(path) ?? download(path);
+  objectUrls.set(path, url);
+  // Dropped so the next slot to want this path asks again.
+  url.catch(() => objectUrls.delete(path));
+  return url;
 };
 
 /**
  * Shows images only a signed-in reader may see in one `<img>`. On the web the
  * browser loads the path itself, with the session cookie. A native page has
  * neither the Worker's origin nor a cookie, and an `<img>` cannot send the
- * bearer token, so the bytes are fetched and shown through an object URL that
- * lives as long as some slot shows it.
+ * bearer token, so the bytes are fetched and shown through an object URL.
  */
 export class SessionImageSlot {
-  #picture: HTMLImageElement;
   #src = "";
-  #release = (): void => {};
 
-  constructor(picture: HTMLImageElement) {
-    this.#picture = picture;
-  }
+  constructor(private readonly picture: HTMLImageElement) {}
 
   show(src: string): void {
     if (src === this.#src) return;
-    this.clear();
     this.#src = src;
     // A `blob:` preview of a picture still being uploaded is already on this device.
     if (!isNative || !src.startsWith("/")) {
-      this.#display(src);
+      this.picture.src = src;
       return;
     }
-    const held = hold(src);
-    let wanted = true;
-    this.#release = () => {
-      wanted = false;
-      void release(src, held);
-    };
-    held.url.then(
+    objectUrlOf(src).then(
       (url) => {
-        if (wanted) this.#display(url);
+        if (this.#src === src) this.picture.src = url;
       },
       () => {
-        if (wanted) this.#picture.removeAttribute("src");
-        // Dropped so the next slot to want this path asks again.
-        if (heldImages.get(src) === held) heldImages.delete(src);
+        if (this.#src === src) this.picture.removeAttribute("src");
       },
     );
-  }
-
-  clear(): void {
-    this.#release();
-    this.#release = () => {};
-    this.#src = "";
-  }
-
-  #display(url: string): void {
-    if (this.#picture.getAttribute("src") !== url) this.#picture.src = url;
   }
 }
 
 export const SESSION_IMAGE_TAG = "session-image";
+
+interface SessionImageView {
+  readonly src: string;
+  readonly alt: string;
+  readonly className: string;
+}
 
 /** The element a native view renders in place of an `<img>` whose bytes need the session. */
 const defineSessionImageElement = (): CustomElementConstructor =>
   class SessionImageElement extends HTMLElement {
     #picture = document.createElement("img");
     #slot = new SessionImageSlot(this.#picture);
-    #src = "";
+    #view: SessionImageView = { src: "", alt: "", className: "" };
 
-    get src(): string {
-      return this.#src;
+    get view(): SessionImageView {
+      return this.#view;
     }
-    set src(value: string) {
-      this.#src = value;
-      if (this.isConnected) this.#slot.show(value);
-    }
-
-    get alt(): string {
-      return this.#picture.alt;
-    }
-    set alt(value: string) {
-      this.#picture.alt = value;
-    }
-
-    get imageClass(): string {
-      return this.#picture.className;
-    }
-    set imageClass(value: string) {
-      this.#picture.className = value;
+    set view(view: SessionImageView) {
+      this.#view = view;
+      this.#picture.alt = view.alt;
+      this.#picture.className = view.className;
+      this.#slot.show(view.src);
     }
 
     connectedCallback(): void {
       // The stylesheets lay out the picture, so its wrapper must not take part.
       this.style.display = "contents";
       this.appendChild(this.#picture);
-      this.#slot.show(this.#src);
-    }
-
-    disconnectedCallback(): void {
-      this.#slot.clear();
     }
   };
 

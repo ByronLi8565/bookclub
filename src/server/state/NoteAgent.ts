@@ -197,7 +197,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
       this.putAppliedOps(appliedOpIds, written.rev);
       if (appliedOpIds.length > 0) {
         sql.exec(
-          "DELETE FROM note_applied_ops WHERE rowid NOT IN (SELECT rowid FROM note_applied_ops ORDER BY rowid DESC LIMIT ?)",
+          "DELETE FROM note_applied_ops WHERE rowid <= (SELECT MAX(rowid) FROM note_applied_ops) - ?",
           APPLIED_OP_RING,
         );
       }

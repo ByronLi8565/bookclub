@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import type { Note } from "../../../shared/types/notes.ts";
-import { isHiddenTag } from "../../../shared/notes/tags.ts";
+import { isReservedTag } from "../../../shared/notes/tags.ts";
 import { buildConversation, type Conversation } from "./conversation.ts";
 
 const PropertyTerm = { kind: Schema.tag("property"), negated: Schema.Boolean };
@@ -142,7 +142,7 @@ export function noteFilterSuggestions(
   for (const note of notes) {
     if (note.deletedAt !== null) continue;
     for (const tag of note.tags ?? []) {
-      if (!isHiddenTag(tag)) tags.set(tag, (tags.get(tag) ?? 0) + 1);
+      if (!isReservedTag(tag)) tags.set(tag, (tags.get(tag) ?? 0) + 1);
     }
     books.set(note.sourceId, (books.get(note.sourceId) ?? 0) + 1);
     authors.set(note.author.id, (authors.get(note.author.id) ?? 0) + 1);

@@ -21,13 +21,14 @@ function widthPercent(image: Locator): Promise<number> {
   return image.evaluate((element) => Number(element.style.width.replace(/%$/u, "")));
 }
 
-test("Notes · a pasted image uploads, resizes, and publishes at the chosen width", async ({
+test("Notes · a pasted image uploads on a second try, resizes, and publishes at the chosen width", async ({
   page,
 }) => {
   const { ref } = await openClub(page);
   const { compose, editor } = await beginNote(page);
   await editor.pressSequentially("A note with a picture");
 
+  await page.route("**/images", (route) => route.abort(), { times: 1 });
   await pasteImage(editor);
   const image = compose.locator("note-image");
   await expect(image, "the pasted image appears in the draft at once").toHaveCount(1);
@@ -35,6 +36,11 @@ test("Notes · a pasted image uploads, resizes, and publishes at the chosen widt
     "naturalWidth",
     0,
   );
+  await expect(
+    compose.getByRole("button", { name: "Publish" }),
+    "a note cannot post without an image it still shows",
+  ).toBeDisabled();
+  await image.getByRole("button", { name: "Retry" }).click();
   await eventually(compose.getByRole("button", { name: "Publish" })).toBeEnabled();
 
   const handle = image.getByRole("button", { name: "Resize image" });

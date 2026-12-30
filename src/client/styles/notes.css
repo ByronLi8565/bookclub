@@ -403,19 +403,12 @@
   margin: 8px 0;
   background: transparent;
 
-  & img,
-  & .note-editor-image-missing {
+  & img {
     display: block;
     width: 100%;
     max-height: 320px;
     object-fit: contain;
     background: color-mix(in srgb, var(--color-background) 90%, var(--color-text));
-  }
-
-  & .note-editor-image-missing {
-    min-height: 96px;
-    padding: 32px 12px;
-    text-align: center;
   }
 
   & figcaption {

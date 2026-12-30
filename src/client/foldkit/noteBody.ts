@@ -1,22 +1,15 @@
 import type { Html, HtmlBuilder } from "foldkit/html";
-
 // `Child` is not part of foldkit/html's public surface, but children are it.
 type Child = Html | string;
 import { parseNoteImageBlock } from "../../shared/notes/images.ts";
 import { noteImage } from "./noteImage.ts";
 
-/**
- * A note body is blocks separated by blank lines, each of which is an image, a
- * quote, or a paragraph of inline markup. React's `NoteBodyView` is the
- * reference; the pattern below is its `INLINE_PATTERN`, unchanged, so the two
- * renderers cannot disagree about what a note says.
- */
 const INLINE_PATTERN =
   /`([^`]+)`|\[\[key:([^\]]+)\]\]|\[\[(\d+)\]\]|==(.+?)==|\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_/gu;
 
 interface NoteBodyContext<Message> {
   /** Numbered references resolve to the note they point at; one with no entry
-   *  here stays literal text, exactly as React leaves it. */
+   *  here stays literal text. */
   readonly refs: ReadonlyMap<number, string>;
   readonly onReference?: (seq: number) => Message;
   readonly imageUrlBase?: string;
@@ -71,11 +64,8 @@ const inlineNodes = <Message>(
   return nodes;
 };
 
-/**
- * A posted note's body. Images render as the same `<note-image>` element the
- * composer uses, read-only, so an uploaded picture looks the same before and
- * after the note is posted.
- */
+/** A posted note's body: blocks separated by blank lines, each an image, a
+ *  quote, or a paragraph of inline markup. */
 export const noteBodyView = <Message>(
   body: string,
   context: NoteBodyContext<Message>,
@@ -95,11 +85,12 @@ export const noteBodyView = <Message>(
           ? h.p([h.Key(block)], ["[image unavailable]"])
           : image([
               h.Key(block),
-              image.ImageId(picture.id),
-              image.Src(`${context.imageUrlBase}/${picture.id}`),
-              image.Width(picture.width),
-              image.Status("ready"),
-              image.ReadOnly(true),
+              image.View({
+                src: `${context.imageUrlBase}/${picture.id}`,
+                width: picture.width,
+                status: "ready",
+                readOnly: true,
+              }),
             ]);
       }
       const lines = block.split("\n");

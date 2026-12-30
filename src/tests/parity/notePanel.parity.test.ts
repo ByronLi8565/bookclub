@@ -32,6 +32,9 @@ const foldkitPanel = (model: NotesModel) =>
           viewer,
           avatarFor,
           bookTitles,
+          canWrite: true,
+          showTags: true,
+          extractTags: true,
           jumpToHighlight: () => FocusedNoteHighlight({ highlightId: null }),
         },
         h,
@@ -68,7 +71,7 @@ describe("note panel parity", () => {
       "notes-composing",
       await foldkitPanel({
         ...ready,
-        composing: true,
+        composer: { kind: "new" },
         draft: `${blockquote(highlight.quote.exact)}\n\n`,
         draftHighlights: [highlight],
       }),

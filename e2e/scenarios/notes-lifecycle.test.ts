@@ -16,6 +16,10 @@ scenario(
     const readerSession = await notes.connect(group.groupId, reader);
     ctx.onCleanup(() => readerSession.close());
 
+    await readerSession.waitForPresence((present) => present.length === 2, {
+      label: "both members present",
+    });
+
     const highlight = {
       id: ulid(),
       sourceId: "shared-book",
@@ -26,7 +30,13 @@ scenario(
     const { noteId: parentId } = await ownerSession.addNote("shared-book", "First draft", [
       highlight,
     ]);
-    await readerSession.waitForNote(parentId, { label: "the owner's note reaches the reader" });
+    const delivered = await readerSession.waitForNote(parentId, {
+      label: "the owner's note reaches the reader",
+    });
+    expect(delivered, "the server stamps the author and the club's first number").toMatchObject({
+      author: { id: owner.user.id },
+      seq: 1,
+    });
 
     const tagOp = {
       opId: ulid(),
@@ -123,5 +133,11 @@ scenario(
       afterDelete.find((note) => note.id === replyId)?.body,
       "deleting the parent preserves the reader's reply",
     ).toBe("Reader response");
+
+    ownerSession.close();
+    const remaining = await readerSession.waitForPresence((present) => present.length === 1, {
+      label: "the owner leaves presence after disconnecting",
+    });
+    expect(remaining).toMatchObject([{ id: reader.user.id, role: "member" }]);
   },
 );

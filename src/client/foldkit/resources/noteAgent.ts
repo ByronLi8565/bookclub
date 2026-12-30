@@ -139,14 +139,11 @@ export const acquireNoteAgent = ({
       behind = true;
       askToExchange();
     };
-    const ingest = (changes: unknown): void => {
-      if (!store.ingest(decodeNoteChanges(changes))) fallBehind();
+    const ingest = (changes: NoteChanges): void => {
+      if (!store.ingest(changes)) fallBehind();
     };
     socket.addEventListener("open", fallBehind);
     socket.addEventListener("message", (event) => {
-      // Frames still in flight on a released socket must not reach its store,
-      // which would save over the record of the one that replaced it.
-      if (!isOpen()) return;
       // SAFETY: the Agent websocket protocol sends JSON text messages with this envelope.
       const parsed = JSON.parse(event.data as string) as {
         type?: string;
@@ -156,7 +153,7 @@ export const acquireNoteAgent = ({
       if (parsed.type === "presence" && parsed.users) {
         publish(ChangedNoteAgentPresence({ peers: parsed.users }));
       }
-      if (parsed.type === NOTES_CHANGED) ingest(parsed.changes);
+      if (parsed.type === NOTES_CHANGED) ingest(decodeNoteChanges(parsed.changes));
     });
 
     const sendPending = Effect.gen(function* () {
@@ -168,7 +165,9 @@ export const acquireNoteAgent = ({
     });
     const catchUp = Effect.gen(function* () {
       if (!isOpen() || !behind) return;
-      const changes = yield* Effect.tryPromise(() => socket.stub.syncNotes(store.cursor));
+      const changes = yield* Effect.tryPromise(async () =>
+        decodeNoteChanges(await socket.stub.syncNotes(store.cursor)),
+      );
       behind = false;
       ingest(changes);
     });

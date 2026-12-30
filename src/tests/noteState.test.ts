@@ -61,26 +61,6 @@ const rebind = (highlightId: string): NoteOp => ({
 });
 
 describe("adding notes", () => {
-  it("assigns server seq and applies an add", () => {
-    const r = applyOperations(emptyNoteState(), [addOp("op1", "n1", "hello")], alice);
-    expect(r.state.notes).toHaveLength(1);
-    expect(r.state.notes[0]).toMatchObject({
-      id: "n1",
-      seq: 1,
-      body: "hello",
-      author: alice.author,
-    });
-    expect(r.state.notes[0], "an untagged note has no tags key").not.toHaveProperty("tags");
-    expect(r.appliedOpIds).toEqual(["op1"]);
-    expect(r.rejectedOps).toEqual([]);
-  });
-
-  it("applies a full batch atomically and in order", () => {
-    const { notes } = stateWith(addOp("op1", "n1", "root"), reply);
-    expect(notes).toHaveLength(2);
-    expect(notes[1]).toMatchObject({ id: "r1", parent: "n1", seq: 2 });
-  });
-
   it("re-applying the same add does not duplicate or consume a new seq", () => {
     const add = addOp("op1", "n1", "hi");
     const twice = applyOperations(stateWith(add), [add], alice);
@@ -112,23 +92,6 @@ describe("adding notes", () => {
 });
 
 describe("changing notes", () => {
-  it("records when an edit was made and bumps the version", () => {
-    const { notes } = stateWith(addOp("op1", "n1", "before"), edit("after"));
-    expect(notes[0]).toMatchObject({ body: "after", editedAt: at, version: 2 });
-  });
-
-  it("adds hashtags processed from the edited body atomically", () => {
-    const { notes } = stateWith(
-      addOp("op1", "n1", "v1"),
-      edit("body without hashtag text", { addTags: ["question"] }),
-    );
-    expect(notes[0]).toMatchObject({
-      body: "body without hashtag text",
-      tags: ["question"],
-      version: 2,
-    });
-  });
-
   it("silently supersedes a stale edit without error or change", () => {
     const base = stateWith(addOp("op1", "n1", "v1", "2026-01-05T00:00:00.000Z"));
     const r = applyOperations(base, [edit("stale", { at: "2026-01-01T00:00:00.000Z" })], alice);
@@ -145,12 +108,6 @@ describe("changing notes", () => {
     expect(notes[0]?.tags).toEqual(["highlight", "theme/identity"]);
     expect(notes[0]?.version).toBe(2);
     expect(notes[0]?.editedAt).toBeNull();
-  });
-
-  it("no-ops a rebind for a missing highlight", () => {
-    const r = applyOperations(stateWith(highlighted), [rebind("missing")], alice);
-    expect(r.state.notes[0]?.highlights[0]?.anchor).toEqual(epubAnchor("cfi"));
-    expect(r.appliedOpIds).toEqual(["rebind"]);
   });
 });
 

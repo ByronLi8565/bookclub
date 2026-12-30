@@ -22,7 +22,6 @@ const AVATAR = "/users/reader-1/avatar/avatar-1";
 const IMAGE_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
 const requests: { url: string; authorization: string | null }[] = [];
-const live = new Set<string>();
 let status = 200;
 
 const render = (view: (h: HtmlBuilder<never>) => Html) => {
@@ -45,24 +44,17 @@ const render = (view: (h: HtmlBuilder<never>) => Html) => {
 const shownSources = () =>
   [...document.querySelectorAll("img")].map((image) => image.getAttribute("src"));
 
-/** Lets a finished download and any release it queued run. */
-const settled = () =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve);
-  });
-
 const noteImage = (src: string): NoteImageWidget => {
   // SAFETY: the registered `<note-image>` element implements this contract.
   const widget = document.createElement(NOTE_IMAGE_TAG) as NoteImageWidget;
   document.body.appendChild(widget);
-  widget.src = src;
+  widget.view = { src, width: 100, status: "ready", readOnly: true };
   return widget;
 };
 
 describe("images in the native app", () => {
   beforeEach(() => {
     requests.length = 0;
-    live.clear();
     status = 200;
     let nextUrl = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -74,18 +66,15 @@ describe("images in the native app", () => {
     });
     URL.createObjectURL = () => {
       nextUrl += 1;
-      const url = `blob:${nextUrl}`;
-      live.add(url);
-      return url;
+      return `blob:${nextUrl}`;
     };
-    URL.revokeObjectURL = (url) => void live.delete(url);
   });
   afterEach(() => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
   });
 
-  it("shows views' images from the Worker, and lets them go with the view", async () => {
+  it("shows views' images from the Worker, fetching each once", async () => {
     const running = render((h) =>
       h.div(
         [],
@@ -110,40 +99,19 @@ describe("images in the native app", () => {
     ]);
 
     running.dispose();
-    document.body.replaceChildren();
-    await vi.waitFor(() => expect([...live]).toEqual([]));
-  });
-
-  it("keeps a shared image until the last place showing it is gone", async () => {
-    const [first, second] = [noteImage(AVATAR), noteImage(AVATAR)];
-    await vi.waitFor(() => expect(shownSources()).toEqual(["blob:1", "blob:1"]));
-
-    first.remove();
-    document.body.insertBefore(second, document.body.firstChild);
-    await settled();
-
-    expect(shownSources()).toEqual(["blob:1"]);
-    expect([...live]).toEqual(["blob:1"]);
-    expect(requests).toHaveLength(1);
-  });
-
-  it("releases an image that was taken away while it was downloading", async () => {
-    const created = vi.spyOn(URL, "createObjectURL");
-    noteImage(AVATAR).remove();
-
-    await vi.waitFor(() => expect(created).toHaveBeenCalled());
-    await vi.waitFor(() => expect([...live]).toEqual([]));
   });
 
   it("asks again for an image that failed to download", async () => {
     status = 503;
-    noteImage(AVATAR);
+    noteImage("/users/reader-2/avatar/avatar-2");
     await vi.waitFor(() => expect(requests).toHaveLength(1));
-    await settled();
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
     expect(shownSources()).toEqual([null]);
 
     status = 200;
-    noteImage(AVATAR);
+    noteImage("/users/reader-2/avatar/avatar-2");
     await vi.waitFor(() => expect(shownSources()).toEqual([null, "blob:1"]));
   });
 

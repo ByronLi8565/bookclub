@@ -34,7 +34,7 @@ const enter = (model: Model, publicId: string) => {
 const drafting = (): Model =>
   update(
     enter(signIn(initial), "alpha")[0],
-    ChangedNoteDraft({ body: "for alpha only", unresolvedImages: 0, groupRef: "club-alpha" }),
+    ChangedNoteDraft({ body: "for alpha only", unresolvedImages: 0 }),
   )[0];
 
 const discarding = expect.objectContaining({
@@ -44,7 +44,10 @@ const discarding = expect.objectContaining({
 
 it("leaves a draft and its uploads behind when the reader opens another club", () => {
   const { notes, ...model } = drafting();
-  const uploaded = { ...model, notes: { ...notes, uploadedImageIds: ["image-1"] } };
+  const uploaded = {
+    ...model,
+    notes: { ...notes, uploadedImages: [{ groupRef: "club-alpha", imageId: "image-1" }] },
+  };
   const [moved, commands] = enter(uploaded, "beta");
   expect(moved.notes.draft).toBe("");
   expect(moved.notes.composerGeneration).toBeGreaterThan(notes.composerGeneration);

@@ -6,12 +6,7 @@ import { m } from "foldkit/message";
 import { afterPaint } from "foldkit/render";
 import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
-import {
-  isHiddenTag,
-  isReservedTag,
-  normalizeTag,
-  processNoteHashtags,
-} from "../../shared/notes/tags.ts";
+import { isReservedTag, normalizeTag, processNoteHashtags } from "../../shared/notes/tags.ts";
 import {
   HIGHLIGHT_TAG,
   Highlight,
@@ -40,7 +35,6 @@ import {
   tagTerm,
 } from "../logic/notes/noteQuery.ts";
 import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
-import { canDeleteNote, canEditNote, type NoteViewer } from "../logic/notes/permissions.ts";
 import { buttonView } from "./button.ts";
 import { confirmRowView } from "./confirmRow.ts";
 import { editIconView } from "./icons.ts";
@@ -52,10 +46,8 @@ import { sessionImageView } from "./sessionImage.ts";
 import {
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
-  FailedNoteEditor,
   NoteDraftEditor,
-  PastedNoteImage,
-  RetriedNoteImage,
+  StartedNoteImageUpload,
   noteEditor,
 } from "./mounts/lexical.ts";
 import {
@@ -72,16 +64,19 @@ const OnlinePeer = ChangedNoteAgentPresence.fields.peers;
 
 const NotesScope = Schema.Literals(["current-book", "all-books"]);
 
+const ComposerTarget = Schema.Union([
+  Schema.Struct({ kind: Schema.tag("new") }),
+  Schema.Struct({ kind: Schema.Literals(["edit", "reply"]), noteId: Schema.String }),
+]);
+
+const UploadedImage = Schema.Struct({ groupRef: Schema.String, imageId: Schema.String });
+
 export const NotesModel = Schema.Struct({
   /** Whose panel this is: one reader's, in one club. Null until a club opens. */
   owner: Schema.NullOr(Schema.String),
   ready: Schema.Boolean,
-  /**
-   * The group whose socket is actually acquired, null until `ConnectedNoteAgent`
-   * arrives and again once it is released. The event Subscription gates on this
-   * rather than on the requirements, so it never starts before the queue it
-   * reads exists and restarts when a club switch hands out a new one.
-   */
+  /** The group whose event queue there is to read: set by `ConnectedNoteAgent`,
+   *  null again once that connection is released. */
   connectionKey: Schema.NullOr(Schema.String),
   notes: Schema.Array(Note),
   pendingNoteIds: Schema.Array(Schema.String),
@@ -94,28 +89,17 @@ export const NotesModel = Schema.Struct({
   /** Images uploaded for this draft, whether or not it still shows them. They
    *  are the only ones it may delete: an image the edited note arrived with
    *  belongs to that note, and never appears here. */
-  uploadedImageIds: Schema.Array(Schema.String),
+  uploadedImages: Schema.Array(UploadedImage),
   /** Images in the editor whose upload has not settled. */
   unresolvedImages: Schema.Number,
-  /** The club whose draft the editor is holding, learned from the editor
-   *  itself, so an abandoned upload can be cleaned up without the view. */
-  groupRef: Schema.NullOr(Schema.String),
   /** Uploads still in flight, by the token that ties each back to its image.
    *  Several pasted images upload at once, so one flag would clear on the first. */
   uploadingImageTokens: Schema.Array(Schema.String),
-  /**
-   * Bumped whenever the composer must be re-seeded from the Model rather than
-   * from what the reader has typed. The editor element is keyed on it, so the
-   * Mount is torn down and rebuilt only on those transitions — never on the
-   * draft changes the editor itself published.
-   */
+  /** The editor element is keyed on this. Bumped whenever the editor must show
+   *  something it did not itself report, never for what the reader typed. */
   composerGeneration: Schema.Number,
-  editingNoteId: Schema.NullOr(Schema.String),
-  /** The composer is open for a new note, which is what the reader's "Add Note"
-   *  and an attached quote both mean. */
-  composing: Schema.Boolean,
-  /** The note the composer is answering, which is where it renders. */
-  replyingToNoteId: Schema.NullOr(Schema.String),
+  /** What the open composer writes, which is also where it renders. */
+  composer: Schema.NullOr(ComposerTarget),
   /** The note whose delete confirmation is showing; only ever one. */
   confirmingDeleteNoteId: Schema.NullOr(Schema.String),
   scope: NotesScope,
@@ -125,12 +109,7 @@ export const NotesModel = Schema.Struct({
 });
 export type NotesModel = typeof NotesModel.Type;
 
-export const StartedNoteEdit = m("StartedNoteEdit", {
-  noteId: Schema.String,
-  body: Schema.String,
-  tags: Schema.Array(Schema.String),
-  highlights: Schema.Array(Highlight),
-});
+export const StartedNoteEdit = m("StartedNoteEdit", { noteId: Schema.String });
 export const CancelledNoteComposer = m("CancelledNoteComposer");
 export const AttachedNoteHighlight = m("AttachedNoteHighlight", { highlight: Highlight });
 /** A note the reader pointed at, by the highlight the reader was showing. */
@@ -187,7 +166,6 @@ export const NotesMessage = Schema.Union([
   RemovedNoteFilterTerm,
   ToggledNoteFilterMode,
   ClearedNoteFilters,
-  RetriedNoteImage,
   ConnectedNoteAgent,
   ReleasedNoteAgent,
   ChangedNoteAgentPresence,
@@ -196,8 +174,7 @@ export const NotesMessage = Schema.Union([
   CompletedNoteOperation,
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
-  FailedNoteEditor,
-  PastedNoteImage,
+  StartedNoteImageUpload,
 ]);
 export type NotesMessage = typeof NotesMessage.Type;
 
@@ -227,16 +204,16 @@ export const notesUserCommands = (model: NotesModel): readonly UserCommand<Notes
           message: ToggledNoteFilterMode(),
         },
       ]),
-  ...(model.composing || model.editingNoteId !== null || model.replyingToNoteId !== null
-    ? [
+  ...(model.composer === null
+    ? []
+    : [
         {
           id: "notes.cancel",
           title: "Cancel note editing",
           category: "Notes",
           message: CancelledNoteComposer(),
         },
-      ]
-    : []),
+      ]),
 ];
 
 export const isNotesMessage = tagGuard(NotesMessage);
@@ -247,11 +224,8 @@ export const EnqueueNoteOperation = Command.define("EnqueueNoteOperation", {
   execute: ({ op }) => enqueueNoteOperation(op),
 });
 
-/**
- * The upload rides the generated client on the shared contract. The file is
- * handed over as a multipart part rather than as bytes, so the browser streams
- * it from disk and the whole image never lands in the Model.
- */
+/** The file goes as a multipart part rather than as bytes, so the browser
+ *  streams it from disk. */
 export const UploadNoteImage = Command.define("UploadNoteImage", {
   args: { groupRef: Schema.String, token: Schema.String, file: FoldkitFile.File },
   messages: [UploadedNoteImage, FailedNoteImageUpload],
@@ -262,31 +236,19 @@ export const UploadNoteImage = Command.define("UploadNoteImage", {
       (client) => client.groups.uploadImage({ params: { groupRef }, payload }),
       ({ id }) => UploadedNoteImage({ groupRef, token, imageId: id }),
       () => FailedNoteImageUpload({ token }),
+    ).pipe(
+      Effect.tap((outcome) =>
+        outcome._tag === "FailedNoteImageUpload" ? noteEditor.failUpload(token) : Effect.void,
+      ),
     );
   },
-});
-
-/** The image shows in the document while its bytes are still going up, so the
- *  editor is told about it before the upload starts. */
-export const ShowPendingNoteImage = Command.define("ShowPendingNoteImage", {
-  args: { token: Schema.String, file: FoldkitFile.File },
-  messages: [CompletedImageAction],
-  execute: ({ token, file }) =>
-    noteEditor.insertPendingImage(token, file).pipe(Effect.as(CompletedImageAction())),
 });
 
 export const ResolveNoteImage = Command.define("ResolveNoteImage", {
   args: { token: Schema.String, imageId: Schema.String },
   messages: [CompletedImageAction],
   execute: ({ token, imageId }) =>
-    noteEditor.resolvePendingImage(token, imageId).pipe(Effect.as(CompletedImageAction())),
-});
-
-export const MarkNoteImageFailed = Command.define("MarkNoteImageFailed", {
-  args: { token: Schema.String },
-  messages: [CompletedImageAction],
-  execute: ({ token }) =>
-    noteEditor.failPendingImage(token).pipe(Effect.as(CompletedImageAction())),
+    noteEditor.finishUpload(token, imageId).pipe(Effect.as(CompletedImageAction())),
 });
 
 /** An image uploaded for a draft is deleted rather than left behind for a note
@@ -326,16 +288,16 @@ export const ScrollToNote = Command.define("ScrollToNote", {
     ),
 });
 
+const NEW_NOTE = { kind: "new" } as const;
+
 const emptyComposer = {
   draft: "",
   draftTags: [],
   draftHighlights: [],
-  uploadedImageIds: [],
+  uploadedImages: [],
   uploadingImageTokens: [],
   unresolvedImages: 0,
-  editingNoteId: null,
-  replyingToNoteId: null,
-  composing: false,
+  composer: null,
 } satisfies Partial<NotesModel>;
 
 export const initialNotesModel = (): NotesModel => ({
@@ -348,7 +310,6 @@ export const initialNotesModel = (): NotesModel => ({
   peers: [],
   ...emptyComposer,
   focusedNoteId: null,
-  groupRef: null,
   composerGeneration: 0,
   confirmingDeleteNoteId: null,
   scope: "current-book",
@@ -360,19 +321,15 @@ export const initialNotesModel = (): NotesModel => ({
 const withoutUpload = (model: NotesModel, token: string): readonly string[] =>
   model.uploadingImageTokens.filter((pending) => pending !== token);
 
-const opBody = (op: NoteOp): string => ("body" in op && typeof op.body === "string" ? op.body : "");
+const opBody = (op: NoteOp): string => ("body" in op ? op.body : "");
 
 /** Clears away the draft's uploads, except those `keptBody` carries or a posted
  *  note shows: an image can be copied out of the draft into another tab's note. */
 const discardDraftUploads = (model: NotesModel, keptBody: string): readonly NotesCommand[] => {
-  const groupRef = model.groupRef;
-  if (groupRef === null) return [];
-  const kept = new Set(
-    [keptBody, ...model.notes.map((note) => note.body)].flatMap((body) => [...noteImageIds(body)]),
-  );
-  return model.uploadedImageIds
-    .filter((imageId) => !kept.has(imageId))
-    .map((imageId) => DiscardNoteImage({ groupRef, imageId }));
+  const isKept = (imageId: string): boolean =>
+    noteImageIds(keptBody).has(imageId) ||
+    model.notes.some((note) => noteImageIds(note.body).has(imageId));
+  return model.uploadedImages.filter(({ imageId }) => !isKept(imageId)).map(DiscardNoteImage);
 };
 
 const clearComposer = (model: NotesModel): NotesModel => ({
@@ -402,20 +359,14 @@ const reopenComposer = (model: NotesModel, opened: Partial<NotesModel>): NotesUp
 /** The composer sits on the note it edits or answers. When someone deletes that
  *  note, what the reader wrote goes on as a new note instead of vanishing. */
 const releaseLostTarget = (model: NotesModel, notes: readonly Note[]): NotesModel => {
-  const targetId = model.editingNoteId ?? model.replyingToNoteId;
-  const isTarget = (note: Note) => note.id === targetId && note.deletedAt === null;
+  const { composer } = model;
+  if (composer === null || composer.kind === "new") return model;
+  const isTarget = (note: Note) => note.id === composer.noteId && note.deletedAt === null;
   const target = model.notes.find(isTarget);
   if (target === undefined || notes.some(isTarget)) return model;
-  const written = model.draft !== (model.editingNoteId === null ? "" : target.body);
-  return written
-    ? {
-        ...model,
-        editingNoteId: null,
-        replyingToNoteId: null,
-        composing: true,
-        composerGeneration: model.composerGeneration + 1,
-      }
-    : clearComposer(model);
+  return model.draft === (composer.kind === "edit" ? target.body : "")
+    ? clearComposer(model)
+    : { ...model, composer: NEW_NOTE, composerGeneration: model.composerGeneration + 1 };
 };
 
 const withTags = (existing: readonly string[], added: readonly string[]): string[] => [
@@ -449,11 +400,11 @@ const attachHighlight = (model: NotesModel, highlight: Highlight): NotesModel =>
   const reseeded = { ...model, composerGeneration: model.composerGeneration + 1 };
   // Neither an edit nor a reply can carry a highlight, so there the passage
   // joins the text as a quote.
-  if (model.editingNoteId !== null || model.replyingToNoteId !== null) {
+  if (model.composer !== null && model.composer.kind !== "new") {
     const text = model.draft.trimEnd();
     return { ...reseeded, draft: `${text === "" ? "" : `${text}\n\n`}${quoteOf(highlight)}\n\n` };
   }
-  const composing = { ...model, composing: true };
+  const composing = { ...model, composer: NEW_NOTE };
   const key = anchorKey(highlight.anchor);
   if (model.draftHighlights.some(({ anchor }) => anchorKey(anchor) === key)) return composing;
   // The composer holds one passage, so a second selection takes the place of
@@ -464,7 +415,7 @@ const attachHighlight = (model: NotesModel, highlight: Highlight): NotesModel =>
   const written = model.draft.slice(replaced?.length ?? 0).trimStart();
   return {
     ...reseeded,
-    composing: true,
+    composer: NEW_NOTE,
     draft: `${quoteOf(highlight)}\n\n${written}`,
     draftHighlights: [highlight],
   };
@@ -473,9 +424,7 @@ const attachHighlight = (model: NotesModel, highlight: Highlight): NotesModel =>
 export type NotesCommand =
   | ReturnType<typeof EnqueueNoteOperation>
   | ReturnType<typeof UploadNoteImage>
-  | ReturnType<typeof ShowPendingNoteImage>
   | ReturnType<typeof ResolveNoteImage>
-  | ReturnType<typeof MarkNoteImageFailed>
   | ReturnType<typeof DiscardNoteImage>
   | ReturnType<typeof ScrollToNote>;
 
@@ -486,7 +435,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "CancelledNoteComposer":
       return reopenComposer(model, {});
     case "StartedNoteReply":
-      return reopenComposer(model, { replyingToNoteId: message.noteId });
+      return reopenComposer(model, { composer: { kind: "reply", noteId: message.noteId } });
     case "RemovedNoteDraftTag":
       return [{ ...model, draftTags: model.draftTags.filter((tag) => tag !== message.tag) }, []];
     case "AskedNoteDelete":
@@ -543,65 +492,43 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       return [{ ...model, filterMode: model.filterMode === "all" ? "any" : "all" }, []];
     case "ClearedNoteFilters":
       return [{ ...model, filterTerms: [] }, []];
-    case "StartedNoteEdit":
+    case "StartedNoteEdit": {
+      const note = model.notes.find(({ id }) => id === message.noteId);
+      if (note === undefined) return [model, []];
       return reopenComposer(model, {
-        draft: message.body,
-        draftTags: message.tags,
-        draftHighlights: message.highlights,
-        editingNoteId: message.noteId,
+        draft: note.body,
+        draftTags: note.tags ?? [],
+        composer: { kind: "edit", noteId: note.id },
       });
+    }
     case "ChangedNoteDraft":
-      return [
-        {
-          ...model,
-          draft: message.body,
-          unresolvedImages: message.unresolvedImages,
-          groupRef: message.groupRef,
-        },
-        [],
-      ];
+      return [{ ...model, draft: message.body, unresolvedImages: message.unresolvedImages }, []];
     case "ExtractedNoteDraftTags":
       return [{ ...model, draftTags: withTags(model.draftTags, message.tags) }, []];
-    case "PastedNoteImage": {
-      // The image is part of the document from the moment it is chosen; the
-      // token is what ties the upload's outcome back to it.
-      const token = crypto.randomUUID();
+    case "StartedNoteImageUpload": {
+      const { groupRef, token, file } = message;
       return [
-        { ...model, uploadingImageTokens: [...model.uploadingImageTokens, token] },
-        [
-          ShowPendingNoteImage({ token, file: message.file }),
-          UploadNoteImage({ groupRef: message.groupRef, token, file: message.file }),
-        ],
+        { ...model, uploadingImageTokens: [...withoutUpload(model, token), token] },
+        [UploadNoteImage({ groupRef, token, file })],
       ];
     }
-    case "RetriedNoteImage":
-      return [
-        { ...model, uploadingImageTokens: [...withoutUpload(model, message.token), message.token] },
-        [UploadNoteImage({ groupRef: message.groupRef, token: message.token, file: message.file })],
-      ];
-    case "UploadedNoteImage":
+    case "UploadedNoteImage": {
+      const { token, imageId, groupRef } = message;
       // The draft this was pasted into is gone, so nothing will ever show it.
-      if (!model.uploadingImageTokens.includes(message.token)) {
-        return [
-          model,
-          [DiscardNoteImage({ groupRef: message.groupRef, imageId: message.imageId })],
-        ];
+      if (!model.uploadingImageTokens.includes(token)) {
+        return [model, [DiscardNoteImage({ groupRef, imageId })]];
       }
-      // The editor holds the image already, so settling the upload is a write
-      // to the node rather than a rebuild of the composer.
       return [
         {
           ...model,
-          uploadingImageTokens: withoutUpload(model, message.token),
-          uploadedImageIds: [...model.uploadedImageIds, message.imageId],
+          uploadingImageTokens: withoutUpload(model, token),
+          uploadedImages: [...model.uploadedImages, { groupRef, imageId }],
         },
-        [ResolveNoteImage({ token: message.token, imageId: message.imageId })],
+        [ResolveNoteImage({ token, imageId })],
       ];
+    }
     case "FailedNoteImageUpload":
-      return [
-        { ...model, uploadingImageTokens: withoutUpload(model, message.token) },
-        [MarkNoteImageFailed({ token: message.token })],
-      ];
+      return [{ ...model, uploadingImageTokens: withoutUpload(model, message.token) }, []];
     case "AttachedNoteHighlight":
       return [attachHighlight(model, message.highlight), []];
     case "FocusedNoteHighlight": {
@@ -652,7 +579,6 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "CompletedNoteScroll":
     case "CompletedNoteOperation":
     case "RejectedNoteOperations":
-    case "FailedNoteEditor":
       return [model, []];
   }
 };
@@ -670,35 +596,26 @@ export const notesHighlights = (
     .filter((highlight) => highlight.sourceId === sourceId)
     .map((highlight) => ({ id: highlight.id, anchor: highlight.anchor }));
 
-/** A note author's picture, already resolved to a URL (or null, in which case
- *  `initials` show on black). The panel stays ignorant of how avatars are
- *  stored, exactly as React's `AvatarResolver` does. */
+/** `initials` show in place of a missing picture. */
 export interface AuthorAvatar {
   readonly url: string | null;
   readonly initials: string;
   readonly name: string;
 }
 
-export interface NotesViewContext<Message = never> {
+export interface NotesViewContext<Message> {
   readonly sourceId: string;
   readonly groupRef: string;
-  /** What "show me this passage" means to the caller. Notes know which anchor a
-   *  note stands on; only the workspace knows what reading it looks like. */
-  readonly jumpToHighlight?: (highlight: Highlight) => Message;
-  /** Who is reading, which is what decides whether a note offers edit and
-   *  delete. Without one the panel is read-only. */
-  readonly viewer?: NoteViewer;
-  /** Whether the club accepts writes at all; defaults to the notes being ready. */
-  readonly canWrite?: boolean;
-  /** Avatars are the workspace's to resolve; with no resolver the rows render
-   *  without the gutter, as React's do for info cards. */
-  readonly avatarFor?: (author: NoteAuthor) => AuthorAvatar | null;
-  /** Book titles for the ids notes carry, for the "all books" scope and the
-   *  book filter chips. */
-  readonly bookTitles?: ReadonlyMap<string, string>;
-  /** Preferences stay outside the notes model, but govern its editor and rows. */
-  readonly showTags?: boolean;
-  readonly extractTags?: boolean;
+  /** What "show me this passage" means to the workspace around the panel. */
+  readonly jumpToHighlight: (highlight: Highlight) => Message;
+  readonly viewer: { readonly userId: string; readonly isOwner: boolean };
+  readonly canWrite: boolean;
+  /** Absent when the reader has turned avatars off. */
+  readonly avatarFor?: (author: NoteAuthor) => AuthorAvatar;
+  /** Book titles for the ids notes carry. */
+  readonly bookTitles: ReadonlyMap<string, string>;
+  readonly showTags: boolean;
+  readonly extractTags: boolean;
 }
 
 /** The reader hands over the anchor and the quote context; the note it becomes
@@ -722,11 +639,6 @@ export const highlightNoteOp = (sourceId: string, highlight: Highlight): NoteOp 
 /** Past this depth a reply keeps its place in the thread but stops being
  *  indented further, or the column runs out of room. */
 const MAX_INDENT = 4;
-
-const visibleTags = (tags: readonly string[] | undefined): readonly string[] =>
-  (tags ?? []).filter((tag) => !isHiddenTag(tag)).toSorted();
-
-const EMPTY_BOOK_TITLES: ReadonlyMap<string, string> = new Map();
 
 const NO_REFERENCES: ReadonlyMap<number, string> = new Map();
 
@@ -756,7 +668,7 @@ const noteTagsHtml = <Message>(
   editable: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
-  const shown = visibleTags(tags);
+  const shown = tags.filter((tag) => !isReservedTag(tag)).toSorted();
   if (shown.length === 0) return null;
   return h.div(
     [h.Class(editable ? "note-tags note-tags--editable" : "note-tags")],
@@ -766,17 +678,15 @@ const noteTagsHtml = <Message>(
         editable
           ? [
               h.button([h.Type("button"), h.Title(`Filter by ${tag}`)], [tag]),
-              isReservedTag(tag)
-                ? null
-                : buttonView(
-                    h,
-                    {
-                      className: "note-tag-remove",
-                      ariaLabel: `Remove #${tag}`,
-                      onClick: RemovedNoteDraftTag({ tag }),
-                    },
-                    ["×"],
-                  ),
+              buttonView(
+                h,
+                {
+                  className: "note-tag-remove",
+                  ariaLabel: `Remove #${tag}`,
+                  onClick: RemovedNoteDraftTag({ tag }),
+                },
+                ["×"],
+              ),
             ]
           : [
               buttonView(
@@ -898,7 +808,7 @@ const noteRowLazy = createKeyedLazy();
 const noteRowHtml = <Message>(
   note: Note,
   highlight: Highlight | null,
-  jumpToHighlight: ((highlight: Highlight) => Message) | undefined,
+  jumpToHighlight: (highlight: Highlight) => Message,
   sync: NoteSyncMark,
   canEdit: boolean,
   canDelete: boolean,
@@ -917,7 +827,6 @@ const noteRowHtml = <Message>(
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
   const deleted = note.deletedAt !== null;
-  const anchored = highlight !== null && jumpToHighlight !== undefined;
   const tags = showTags ? noteTagsHtml(note.tags ?? [], false, h) : null;
   const head = h.div(
     [h.Class("note-head")],
@@ -927,10 +836,10 @@ const noteRowHtml = <Message>(
         [
           h.Type("button"),
           h.Class("quote truncate"),
-          h.Disabled(!anchored),
-          ...(anchored
-            ? [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]
-            : []),
+          h.Disabled(highlight === null),
+          ...(highlight === null
+            ? []
+            : [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]),
         ],
         [noteTitle(note)],
       ),
@@ -959,12 +868,7 @@ const noteRowHtml = <Message>(
               className: "edit",
               ariaLabel: "edit",
               title: "Edit",
-              onClick: StartedNoteEdit({
-                noteId: note.id,
-                body: note.body,
-                tags: note.tags ?? [],
-                highlights: note.highlights,
-              }),
+              onClick: StartedNoteEdit({ noteId: note.id }),
             },
             [editIconView(h)],
           )
@@ -1012,11 +916,8 @@ export const notesView = <Message>(
   context: NotesViewContext<Message>,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
-  const { sourceId, groupRef, jumpToHighlight, viewer, avatarFor } = context;
-  const canWrite = context.canWrite ?? model.ready;
-  const showTags = context.showTags ?? true;
-  const extractTags = context.extractTags ?? true;
-  const bookTitles = context.bookTitles ?? EMPTY_BOOK_TITLES;
+  const { sourceId, groupRef, jumpToHighlight, viewer, canWrite, bookTitles } = context;
+  const { avatarFor, showTags, extractTags } = context;
   const imageUrlBase = `/groups/${groupRef}/images`;
   const { conversation, contextIds } = filterConversation(
     model.notes,
@@ -1037,8 +938,9 @@ export const notesView = <Message>(
   const failedIds = new Set(model.failedNoteIds);
   const showBookTitles = model.scope === "all-books";
   const loading = !model.ready;
-  const drafting = model.composing || model.draft !== "" || model.draftHighlights.length > 0;
-  const composing = drafting && model.editingNoteId === null && model.replyingToNoteId === null;
+  const composing = model.composer?.kind === "new";
+  const isComposing = (kind: "edit" | "reply", noteId: string): boolean =>
+    model.composer?.kind === kind && model.composer.noteId === noteId;
 
   const composerView = (
     label: string,
@@ -1109,7 +1011,7 @@ export const notesView = <Message>(
   const noteRowView = (note: Note): Html => {
     const deleted = note.deletedAt !== null;
     const avatar = avatarFor?.(note.author) ?? null;
-    if (!deleted && model.editingNoteId === note.id) {
+    if (!deleted && isComposing("edit", note.id)) {
       return withAvatarHtml(
         note.id,
         avatar,
@@ -1136,13 +1038,14 @@ export const notesView = <Message>(
         h,
       );
     }
+    const isMine = note.author.id === viewer.userId;
     return noteRowLazy(note.id, noteRowHtml<Message>, [
       note,
       effectiveHighlight(note, conversation.byId),
       jumpToHighlight,
       syncOf(note),
-      viewer !== undefined && canEditNote(note, viewer),
-      viewer !== undefined && canDeleteNote(note, viewer),
+      isMine,
+      isMine || viewer.isOwner,
       model.confirmingDeleteNoteId === note.id,
       canWrite,
       showTags,
@@ -1154,7 +1057,7 @@ export const notesView = <Message>(
       avatar?.url ?? null,
       avatar?.initials ?? null,
       avatar?.name ?? null,
-      !deleted && model.replyingToNoteId === note.id
+      !deleted && isComposing("reply", note.id)
         ? composerView(
             "Reply",
             (body, tags) => addReplyOp(note.sourceId, note.id, body, tags),
@@ -1179,22 +1082,20 @@ export const notesView = <Message>(
 
   const activeKeys = new Set(model.filterTerms.map(filterTermKey));
   const needle = model.filterInput.trim().toLocaleLowerCase("en-US").replace(/^#/u, "");
-  const suggestions = noteFilterSuggestions(model.notes, queryContext)
+  // Counting them walks the whole history, so not on every keystroke of a note.
+  const suggestions = (needle === "" ? [] : noteFilterSuggestions(model.notes, queryContext))
     .filter(
-      (suggestion) =>
-        !activeKeys.has(filterTermKey(suggestion.term)) &&
-        (needle === "" || suggestion.label.toLocaleLowerCase("en-US").includes(needle)),
+      ({ term, label }) =>
+        !activeKeys.has(filterTermKey(term)) && label.toLocaleLowerCase("en-US").includes(needle),
     )
     .slice(0, 12);
   const freeformTag = normalizeTag(model.filterInput);
 
   const enteredFilter = (key: string): Option.Option<NotesMessage> => {
-    if (key !== "Enter" || model.filterInput.trim() === "") return Option.none();
-    const first = suggestions[0];
-    if (first !== undefined) return Option.some(AddedNoteFilterTerm({ term: first.term }));
-    return freeformTag === null
-      ? Option.none()
-      : Option.some(AddedNoteFilterTerm({ term: tagTerm(freeformTag) }));
+    const term = suggestions[0]?.term ?? (freeformTag === null ? undefined : tagTerm(freeformTag));
+    return key === "Enter" && term !== undefined
+      ? Option.some(AddedNoteFilterTerm({ term }))
+      : Option.none();
   };
 
   const suggestionsView = (): Html =>

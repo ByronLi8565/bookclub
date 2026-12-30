@@ -29,12 +29,8 @@ export function normalizeTags(inputs: readonly string[]): string[] {
   return [...tags].toSorted();
 }
 
-// Reserved tags are changed by their owning workflow, not the generic tag editor.
+/** Reserved tags are neither shown nor changed as tags, only by the workflow that owns them. */
 export function isReservedTag(tag: string): boolean {
-  return tag === HIGHLIGHT_TAG;
-}
-
-export function isHiddenTag(tag: string): boolean {
   return tag === HIGHLIGHT_TAG;
 }
 

@@ -171,7 +171,7 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await openClub(page);
 
   const alpha = await publishNote(page, "Alpha only ##question ", "Alpha only");
-  await publishNote(page, "Beta only ##joke ", "Beta only");
+  await publishNote(page, "Beta only ##joke", "Beta only");
   await publishNote(page, "Combined ##question ##joke ", "Combined");
 
   await tagLabels(alpha).getByText("question", { exact: true }).click();
@@ -203,7 +203,8 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
     .locator(".note-filter-suggestions button")
     .filter({ hasText: "joke" });
   await expect(jokeSuggestion, "known tags are suggested without a hash prefix").toHaveCount(1);
-  await jokeSuggestion.click();
+  await input.press("Enter");
+  await expect(input, "the entry keeps its focus as filters come and go around it").toBeFocused();
   await expect(
     noteWithBody(page, "Combined"),
     "Match all requires both selected tags",

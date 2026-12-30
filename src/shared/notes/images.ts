@@ -2,8 +2,8 @@ import type { Note } from "../types/notes.ts";
 
 export const IMAGE_BLOCK_PATTERN = /^\[\[image:([0-9A-HJKMNP-TV-Z]{26})(?::(\d{1,3}))?\]\]$/u;
 
-export const MIN_NOTE_IMAGE_WIDTH = 25;
-export const MAX_NOTE_IMAGE_WIDTH = 100;
+const MIN_NOTE_IMAGE_WIDTH = 25;
+const MAX_NOTE_IMAGE_WIDTH = 100;
 export const DEFAULT_NOTE_IMAGE_WIDTH = 100;
 
 export interface NoteImageBlock {
@@ -41,8 +41,12 @@ export function removeNoteImageReferences(body: string, imageId: string): string
     .join("\n\n");
 }
 
+/** Images that only notes `after` changed or dropped still showed. Note folds
+ *  return untouched notes as they were, so those are never read. */
 export function unreferencedImageIds(before: Note[], after: Note[]): string[] {
-  const beforeIds = new Set(before.flatMap((note) => [...noteImageIds(note.body)]));
-  const afterIds = new Set(after.flatMap((note) => [...noteImageIds(note.body)]));
-  return [...beforeIds].filter((id) => !afterIds.has(id));
+  const kept = new Set(after);
+  const released = new Set(
+    before.filter((note) => !kept.has(note)).flatMap((note) => [...noteImageIds(note.body)]),
+  );
+  return [...released].filter((id) => !after.some((note) => noteImageIds(note.body).has(id)));
 }
