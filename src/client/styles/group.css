@@ -123,15 +123,12 @@
 }
 
 .backup-download-confirm {
-  position: absolute;
   z-index: 5;
   top: calc(100% + 4px);
   left: 0;
   width: min(320px, 100%);
   margin: 0;
-  border: var(--line);
   padding: 12px;
-  background: var(--color-background);
   box-shadow: var(--shadow-md);
 
   & p {
@@ -296,8 +293,6 @@
     margin-bottom: 6px;
     font-size: var(--font-xxs);
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: var(--letter-label);
   }
 
   & .group-book-download {

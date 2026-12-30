@@ -260,11 +260,7 @@
 
 .theme-config-input {
   width: 100%;
-  font: inherit;
   font-size: var(--font-xs);
-  background: var(--color-background);
-  color: var(--color-text);
-  border: var(--line);
   padding: 8px;
   resize: vertical;
 }
@@ -316,14 +312,10 @@
 }
 
 .topbar-title-edit {
-  font: inherit;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 2px;
-  border: var(--line);
   padding: 0 6px;
-  background: var(--color-background);
-  color: var(--color-text);
 }
 
 .presence-indicator {

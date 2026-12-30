@@ -130,13 +130,9 @@
   align-items: stretch;
 
   & input {
-    font: inherit;
-    border: var(--line);
     border-radius: 0;
     outline: none;
     padding: 4px 10px;
-    background: var(--color-background);
-    color: var(--color-text);
   }
 }
 

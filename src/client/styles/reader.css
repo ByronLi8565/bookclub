@@ -98,16 +98,12 @@
 }
 
 .bookmark-menu {
-  position: absolute;
   top: calc(100% + 6px);
   right: 0;
   z-index: 8;
   display: grid;
   min-width: 190px;
   padding: 4px;
-  border: var(--line);
-  background: var(--color-background);
-  color: var(--color-text);
 
   & button {
     display: flex;
@@ -162,12 +158,9 @@
 .reader-title-edit {
   min-width: 180px;
   max-width: 100%;
-  font: inherit;
   font-weight: 700;
   border: var(--line-thin);
   padding: 1px 4px;
-  background: var(--color-background);
-  color: var(--color-text);
 }
 
 .book-menu-arrow {
@@ -178,7 +171,6 @@
   background: none;
   color: inherit;
   opacity: var(--subtle-opacity);
-  cursor: pointer;
 
   &:hover {
     opacity: 1;
@@ -186,7 +178,6 @@
 }
 
 .book-menu-list {
-  position: absolute;
   top: calc(100% + 4px);
   left: 0;
   z-index: 5;
@@ -194,9 +185,6 @@
   padding: 4px;
   min-width: max(220px, 100%);
   list-style: none;
-  background: var(--color-background);
-  color: var(--color-text);
-  border: var(--line);
 }
 
 .reader-bar .book-menu-list {
@@ -238,11 +226,7 @@
 .reader-search-input {
   flex: 1;
   min-width: 0;
-  font: inherit;
   padding: 4px 8px;
-  background: var(--color-background);
-  color: var(--color-text);
-  border: var(--line);
 
   &:focus {
     outline: none;

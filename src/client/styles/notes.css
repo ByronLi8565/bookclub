@@ -148,7 +148,6 @@
 .note-filter-chip button {
   padding: 3px 6px;
   border: 0;
-  font: inherit;
 }
 
 .note-filter-chip button + button {
@@ -185,7 +184,6 @@
 }
 
 .note-filter-suggestions {
-  position: absolute;
   z-index: 8;
   inset: 100% 0 auto;
   display: flex;
@@ -193,8 +191,6 @@
   max-height: 240px;
   overflow-y: auto;
   flex-direction: column;
-  border: var(--line);
-  background: var(--color-background);
   box-shadow: var(--shadow-popover);
 }
 
@@ -293,12 +289,9 @@
 }
 
 .note-filter-entry input {
-  background: var(--color-background);
-  color: var(--color-text);
   min-width: 110px;
   padding: 4px 7px;
   border: var(--line-thin);
-  font: inherit;
   font-size: 0.75rem;
   width: 100%;
 }
@@ -358,15 +351,10 @@
 }
 
 .delete-confirm {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  left: auto;
+  inset: calc(100% + 6px) 0 auto auto;
   z-index: 4;
   min-width: 168px;
   padding: 12px;
-  border: var(--line);
-  background: var(--color-background);
   box-shadow: var(--shadow-popover);
   text-align: center;
 

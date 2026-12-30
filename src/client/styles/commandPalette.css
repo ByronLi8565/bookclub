@@ -6,9 +6,6 @@
     border: 0;
     border-bottom: var(--line-thin);
     padding: 16px;
-    font: inherit;
-    background: var(--color-background);
-    color: var(--color-text);
   }
 
   & .command-palette-results {

@@ -58,12 +58,15 @@ body {
 
 body {
   background: var(--color-background);
+}
+
+/* Dialogs do not inherit: the user agent gives them a black foreground of their own. */
+body,
+dialog {
   color: var(--color-text);
 }
 
-/* Browsers' default blue and purple are tuned for white pages. Keeping both
-   link states on the theme token makes them legible without turning history
-   into a second, clashing palette. */
+/* The browser's own blue and purple are only legible on white pages. */
 a,
 a:visited {
   color: var(--color-link);
@@ -74,17 +77,16 @@ a:hover {
   text-underline-offset: 0.12em;
 }
 
-/* Native dialogs keep the user-agent's black foreground unless it is set
-   explicitly; inheriting from body leaves dark ones with black text. */
-dialog {
-  color: var(--color-text);
-}
-
-button {
+button,
+input,
+textarea {
   font: inherit;
   background: var(--color-background);
   color: var(--color-text);
   border: var(--line);
+}
+
+button {
   padding: 4px 10px;
   cursor: pointer;
 }
@@ -170,7 +172,23 @@ button:disabled:hover {
   flex-direction: column;
 }
 
-.label {
+/* Small menus and confirmations that hang off the control that opened them. */
+.backup-download-confirm,
+.book-menu-list,
+.bookmark-menu,
+.delete-confirm,
+.note-filter-suggestions {
+  position: absolute;
+  border: var(--line);
+  background: var(--color-background);
+}
+
+.group-book-metadata label,
+.label,
+.loading,
+.modal-head strong,
+.pager-tabs button,
+.toast-head strong {
   text-transform: uppercase;
   letter-spacing: var(--letter-label);
 }
