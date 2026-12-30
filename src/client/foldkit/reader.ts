@@ -1157,11 +1157,9 @@ export const makeReaderSubscriptions = <Model>(
  * One slice per running application — the Mounts hold the live handles.
  */
 export const makeReaderSlice = () => {
-  const epub = makeEpubMount({ loadSource: loadBookBytes });
+  const epub = makeEpubMount(loadBookBytes);
   const pdf = makePdfMount({ loadSource: loadBookBytes });
   const backendFor = (kind: SourceKind): ReaderBackend => (kind === "epub" ? epub : pdf);
-
-  const epubSpread = (layout: PdfPageLayout) => (layout === "auto" ? "auto" : "none");
 
   const readerAction = <const Name extends string, Fields extends Schema.Struct.Fields>(
     name: Name,
@@ -1630,7 +1628,7 @@ export const makeReaderSlice = () => {
             sourceId,
             groupRef,
             initialCfi: position?.kind === "epub" ? position.cfi : null,
-            spread: epubSpread(layout),
+            layout,
             fontSizePoints: reader.fontSizePoints,
             colors: context.colors,
           })

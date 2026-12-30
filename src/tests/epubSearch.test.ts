@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import ePub, { type Book } from "epubjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { makeEpubReader } from "../client/logic/reader/epubReader.ts";
+import { searchEpub } from "../client/logic/reader/epubReader.ts";
 
 let book: Book;
 
@@ -22,7 +22,7 @@ beforeAll(async () => {
 
 afterAll(() => book?.destroy());
 
-const search = (query: string) => Effect.runPromise(makeEpubReader(() => book).search(query));
+const search = (query: string) => Effect.runPromise(searchEpub(book, query));
 
 describe("epub search", () => {
   it("finds a common word across the book and resolves each hit to a cfi", async () => {

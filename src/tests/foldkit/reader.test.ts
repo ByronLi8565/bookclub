@@ -50,9 +50,7 @@ const highlight = {
 };
 
 const place = (cfi: string, page: number, total = 100): EpubPlace => ({
-  spineIndex: 3,
   cfi,
-  page: 1,
   count: { page, total, percentage: page / total },
   atStart: false,
   atEnd: false,

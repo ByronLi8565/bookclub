@@ -1,4 +1,5 @@
-import { Effect, Queue, Schedule, Schema, Stream } from "effect";
+import { Effect, Queue, Schema, Stream } from "effect";
+import type ePub from "epubjs";
 import type { Book, Contents, Rendition } from "epubjs";
 import EpubCFI from "epubjs/src/epubcfi.js";
 import type Section from "epubjs/types/section";
@@ -10,7 +11,7 @@ import {
   quoteForRange,
   type SearchMatch,
 } from "../../logic/notes/highlights.ts";
-import type { PdfPageLayout } from "../../../shared/types/userPrefs.ts";
+import { PdfPageLayout } from "../../../shared/types/userPrefs.ts";
 import { QuoteSelector, type HighlightAnchor } from "../../../shared/types/notes.ts";
 import {
   epubPageCount,
@@ -23,7 +24,7 @@ import {
   getCachedEpubPagination,
   putCachedEpubPagination,
 } from "../../logic/reader/epubPaginationCache.ts";
-import { makeEpubReader } from "../../logic/reader/epubReader.ts";
+import { searchEpub } from "../../logic/reader/epubReader.ts";
 import { makeLayoutQueue } from "../../logic/reader/layoutQueue.ts";
 import {
   failureMessage,
@@ -38,24 +39,16 @@ declare module "epubjs/types/utils/queue" {
   }
 }
 
-export const EpubSpread = Schema.Literals(["auto", "none"]);
-export type EpubSpread = typeof EpubSpread.Type;
-
-// Where the reader sits, in the renderer's own terms. Turning this into a page
-// count belongs to the pagination helpers, not to the Mount.
-export const EpubPageCount = Schema.Struct({
+/** Zero pages until the book has been counted. */
+const EpubPageCount = Schema.Struct({
   page: Schema.Number,
   total: Schema.Number,
   percentage: Schema.Number,
 });
 
 export const EpubPlace = Schema.Struct({
-  spineIndex: Schema.Number,
   cfi: Schema.NullOr(Schema.String),
   endCfi: Schema.optionalKey(Schema.String),
-  page: Schema.Number,
-  /** Where this place falls in the measured book. Zero pages until a
-   *  pagination measurement has landed. */
   count: EpubPageCount,
   atStart: Schema.Boolean,
   atEnd: Schema.Boolean,
@@ -75,9 +68,6 @@ export function cfiIsVisible(anchor: string, start: string, end: string): boolea
   }
 }
 
-export const EpubPoint = Schema.Struct({ x: Schema.Number, y: Schema.Number });
-export type EpubPoint = typeof EpubPoint.Type;
-
 export const OpenedEpub = m("OpenedEpub", {
   sourceId: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -90,7 +80,7 @@ export const SelectedEpubText = m("SelectedEpubText", {
   sourceId: Schema.String,
   cfi: Schema.String,
   quote: QuoteSelector,
-  point: EpubPoint,
+  point: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
 });
 export const ClearedEpubSelection = m("ClearedEpubSelection", { sourceId: Schema.String });
 export const ClickedEpubHighlight = m("ClickedEpubHighlight", {
@@ -113,76 +103,39 @@ export const EpubMountMessage = Schema.Union([
 ]);
 export type EpubMountMessage = typeof EpubMountMessage.Type;
 
-export interface EpubSelectionReading {
-  cfi: string;
-  quote: QuoteSelector;
-  point: EpubPoint;
-}
-
-// The live imperative surface the Mount owns for one open book. Everything here
-// is renderer-bound; renderer-independent anchoring, search, and pagination stay
-// in the reader engine helpers.
-export interface EpubSession {
-  readonly book: Book;
-  load(bytes: ArrayBuffer, initialCfi: string | null): Promise<string | null>;
-  place(): EpubPlace | null;
-  selection(): EpubSelectionReading | null;
-  onMoved(handler: () => void): () => void;
-  turnPage(direction: "next" | "previous"): Promise<void>;
-  goTo(cfi: string): Promise<void>;
-  setFontSize(points: number): Promise<void>;
-  setColors(colors: EpubColors): void;
-  clearSelection(): void;
-  /** Paint the given highlights and erase every other painted one. epub.js
-   *  annotations are keyed by CFI, so the session keeps its own id-to-CFI map
-   *  rather than asking the rendition what it has drawn. */
-  syncHighlights(highlights: readonly PaintedHighlight[]): void;
-  /** The one search match the reader is standing on, painted in its own class
-   *  so it survives independently of committed highlights. */
-  setSearchHighlight(cfi: string | null): void;
-  setSpread(spread: EpubSpread): Promise<void>;
-  /** Every layout change (spread, text size, viewport) relayouts in place, and
-   *  once the book is counted again at the new layout the handler gets the
-   *  re-counted place. */
-  onRelaidOut(handler: (place: EpubPlace) => void): () => void;
-  destroy(): void;
-}
-
 /** A highlight the reader wants painted, in the renderer's own terms. */
-export interface PaintedHighlight {
+interface PaintedHighlight {
   id: string;
   cfi: string;
 }
 
 /** The book's own stylesheet sets its own colors, so epub.js needs `!important`
  *  to actually repaint the page rather than being outranked by it. */
-export const EpubColors = Schema.Struct({
+const EpubColors = Schema.Struct({
   background: Schema.String,
   text: Schema.String,
   link: Schema.String,
 });
 export type EpubColors = typeof EpubColors.Type;
 
-export interface EpubSessionOptions {
-  sourceId: string;
-  element: Element;
-  spread: EpubSpread;
-  fontSizePoints: number;
-  colors: EpubColors;
-  onHighlightClick: (id: string) => void;
-}
+const OpenEpub = Schema.Struct({
+  sourceId: Schema.String,
+  /** The first open downloads the book from this club. */
+  groupRef: Schema.String,
+  initialCfi: Schema.NullOr(Schema.String),
+  layout: PdfPageLayout,
+  fontSizePoints: Schema.Number,
+  colors: EpubColors,
+});
+type OpenEpub = typeof OpenEpub.Type;
 
-// Test engines are synchronous; the browser engine loads epub.js on demand.
-// The Mount awaits either form before opening bytes and owns teardown from then on.
-export type EpubEngine = (options: EpubSessionOptions) => EpubSession | Promise<EpubSession>;
+const spreadOf = (layout: PdfPageLayout): string => (layout === "auto" ? "auto" : "none");
 
 const sameLayout = (a: EpubLayout, b: EpubLayout): boolean =>
   a.spread === b.spread &&
   a.fontSize === b.fontSize &&
   a.width === b.width &&
   a.height === b.height;
-
-const SELECTION_POLL = Schedule.spaced("300 millis");
 
 function linearSpineTarget(book: Book, target: string | null | undefined): string | undefined {
   if (!target) return undefined;
@@ -215,9 +168,7 @@ function readPlace(rendition: Rendition, pagination: EpubPagination | null): Epu
   const start = location?.start;
   if (!start?.displayed) return null;
   const place: EpubPlace = {
-    spineIndex: start.index,
     cfi: start.cfi ?? null,
-    page: start.displayed.page,
     count: epubPageCount(pagination, { spineIndex: start.index, page: start.displayed.page }),
     atStart: location?.atStart ?? false,
     atEnd: location?.atEnd ?? false,
@@ -231,23 +182,23 @@ function displayedContents(rendition: Rendition): Contents[] {
   return contents as Contents[];
 }
 
-function readSelection(rendition: Rendition): EpubSelectionReading | null {
+function readSelection(rendition: Rendition) {
   for (const content of displayedContents(rendition)) {
     const selection = content.window.getSelection();
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) continue;
     const range = expandToWordBoundaries(selection.getRangeAt(0));
     if (range.toString().trim() === "") continue;
-    const quote = quoteForRange(range, "epub-cfi");
     const frame = content.window.frameElement?.getBoundingClientRect();
     return {
       cfi: content.cfiFromRange(range),
-      quote,
+      quote: quoteForRange(range, "epub-cfi"),
       point: popupPoint(range.getBoundingClientRect(), frame),
     };
   }
   return null;
 }
 
+const SELECTION_POLL_MS = 300;
 const HIGHLIGHT_CLASS = "bc-highlight";
 const SEARCH_HIGHLIGHT_CLASS = "bc-search";
 
@@ -266,16 +217,24 @@ function applyEpubTheme(rendition: Rendition, colors: EpubColors): void {
   });
 }
 
-export const epubJsEngine = async ({
-  sourceId,
-  element,
-  spread,
-  fontSizePoints,
-  colors,
-  onHighlightClick,
-}: EpubSessionOptions): Promise<EpubSession> => {
-  const { default: ePub } = await import("epubjs");
-  const book = ePub();
+/** One open book: its epub.js Book and Rendition, until `destroy`. */
+export function openEpub(
+  createBook: typeof ePub,
+  element: Element,
+  {
+    sourceId,
+    layout: firstLayout,
+    fontSizePoints,
+    colors,
+  }: Omit<OpenEpub, "groupRef" | "initialCfi">,
+  publish: (message: EpubMountMessage) => void,
+) {
+  const spread = spreadOf(firstLayout);
+  let destroyed = false;
+  const emit = (message: EpubMountMessage): void => {
+    if (!destroyed) publish(message);
+  };
+  const book = createBook();
   // epub.js leaves `loaded.navigation` pending for good when the contents file is
   // missing, and opening waits for it. The contents only suggest where to start.
   const loadNavigation = book.loadNavigation.bind(book);
@@ -309,6 +268,18 @@ export const epubJsEngine = async ({
   const forwardPress = () => {
     element.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
   };
+  // Watched rather than listened for: WebKit runs no listener, not even one of
+  // ours, in a frame that may not run scripts, which is how a book is shown.
+  let selectionWatch: number | undefined;
+  let reportedSelection: string | null = null;
+  const reportSelection = () => {
+    const selection = readSelection(rendition);
+    if ((selection?.cfi ?? null) === reportedSelection) return;
+    reportedSelection = selection?.cfi ?? null;
+    emit(
+      selection ? SelectedEpubText({ sourceId, ...selection }) : ClearedEpubSelection({ sourceId }),
+    );
+  };
   // Listen on the iframe document itself: no event from this browsing context
   // can bubble to the application's document-level Foldkit Subscriptions. The
   // listeners die with the iframe, so there is nothing to remove on teardown.
@@ -318,7 +289,6 @@ export const epubJsEngine = async ({
     content.document.addEventListener("touchstart", forwardPress, { passive: true });
   };
   rendition.hooks.content.register(bridgeContent);
-  let destroyed = false;
   const resizeRendition = rendition.resize.bind(rendition);
   // SAFETY: epub.js's declaration omits the manager that its own resize
   // implementation immediately dereferences, the "resize" event that manager
@@ -369,8 +339,21 @@ export const epubJsEngine = async ({
   // while the first line stays put. Turning the page lets it go.
   let focus: string | null = null;
 
+  const placeNow = () => readPlace(rendition, pagination);
+  rendition.on("relocated", () => {
+    if (destroyed) return;
+    const place = placeNow();
+    lastTarget = place?.cfi ?? lastTarget;
+    if (place) emit(MovedEpub({ sourceId, place }));
+  });
+
   const paintHighlight = (id: string, cfi: string) =>
-    rendition.annotations.highlight(cfi, { id }, () => onHighlightClick(id), HIGHLIGHT_CLASS);
+    rendition.annotations.highlight(
+      cfi,
+      { id },
+      () => emit(ClickedEpubHighlight({ sourceId, highlightId: id })),
+      HIGHLIGHT_CLASS,
+    );
   const paintSearch = (cfi: string) =>
     rendition.annotations.highlight(cfi, {}, () => {}, SEARCH_HIGHLIGHT_CLASS);
 
@@ -414,7 +397,6 @@ export const epubJsEngine = async ({
   let drawnLayout: EpubLayout | null = null;
   let redrawRequired = false;
   let measureSeq = 0;
-  const relaidOut = new Set<(place: EpubPlace) => void>();
 
   const countPages = async (layout: EpubLayout, superseded: () => boolean) => {
     const key = `${sourceId}:${Math.round(layout.width)}x${Math.round(layout.height)}:${layout.fontSize}:${layout.spread}`;
@@ -423,8 +405,8 @@ export const epubJsEngine = async ({
     if (counted === null || superseded()) return;
     pagination = counted;
     putCachedEpubPagination(key, counted);
-    const place = readPlace(rendition, pagination);
-    if (place) for (const handler of relaidOut) handler(place);
+    const place = placeNow();
+    if (place) emit(RelaidOutEpub({ sourceId, place }));
   };
 
   /** Measurement is expensive, so a newer layout abandons the count in flight. */
@@ -449,7 +431,7 @@ export const epubJsEngine = async ({
     };
     if (next.width <= 0 || next.height <= 0) return;
     if (!redrawRequired && drawnLayout !== null && sameLayout(drawnLayout, next)) return;
-    const target = focus ?? readPlace(rendition, pagination)?.cfi ?? lastTarget;
+    const target = focus ?? placeNow()?.cfi ?? lastTarget;
     if (next.spread !== drawnLayout?.spread) rendition.spread(next.spread);
     if (next.fontSize !== drawnLayout?.fontSize) fontSize.set(next.fontSize);
     rendition.resize(next.width, next.height);
@@ -465,7 +447,7 @@ export const epubJsEngine = async ({
   // fonts and images then widen the section, and a scroll clamped to the
   // narrower one leaves the reader pages short of where it was sent.
   const keepFocusOnScreen = () => {
-    const place = readPlace(rendition, pagination);
+    const place = placeNow();
     if (destroyed || focus === null || !place?.cfi || !place.endCfi) return;
     if (!cfiIsVisible(focus, place.cfi, place.endCfi)) void display(focus).catch(() => {});
   };
@@ -483,7 +465,7 @@ export const epubJsEngine = async ({
 
   return {
     book,
-    async load(bytes, initialCfi) {
+    async load(bytes: ArrayBuffer, initialCfi: string | null): Promise<string | null> {
       const loading = (async () => {
         // `Book.open()` only waits for package unpacking. `book.opened` also
         // waits for archived resource replacements, which must settle before
@@ -512,7 +494,7 @@ export const epubJsEngine = async ({
           try {
             await display(target);
             renditionState.manager?.on("resize", keepFocusOnScreen);
-            lastTarget = readPlace(rendition, pagination)?.cfi ?? target;
+            lastTarget = placeNow()?.cfi ?? target;
             drawnLayout = {
               spread,
               fontSize: fontSizePoints,
@@ -520,6 +502,7 @@ export const epubJsEngine = async ({
               height: element.clientHeight,
             };
             recount(drawnLayout);
+            if (!destroyed) selectionWatch = window.setInterval(reportSelection, SELECTION_POLL_MS);
             return metadata?.title?.trim() || null;
           } catch {
             continue;
@@ -534,17 +517,8 @@ export const epubJsEngine = async ({
       );
       return await loading;
     },
-    place: () => readPlace(rendition, pagination),
-    selection: () => readSelection(rendition),
-    onMoved(handler) {
-      const moved = () => {
-        lastTarget = readPlace(rendition, pagination)?.cfi ?? lastTarget;
-        handler();
-      };
-      rendition.on("relocated", moved);
-      return () => rendition.off("relocated", moved);
-    },
-    async turnPage(direction) {
+    place: placeNow,
+    async turnPage(direction: "next" | "previous"): Promise<void> {
       // epub.js delegates to `manager.prev/next`; a queued command can outlive
       // the manager during a book switch even though the Rendition object is
       // still reachable.
@@ -552,8 +526,8 @@ export const epubJsEngine = async ({
       focus = null;
       await (direction === "next" ? rendition.next() : rendition.prev());
     },
-    async goTo(cfi) {
-      const from = readPlace(rendition, pagination)?.cfi ?? lastTarget;
+    async goTo(cfi: string): Promise<void> {
+      const from = placeNow()?.cfi ?? lastTarget;
       const jumped = linearSpineTarget(book, cfi) ?? null;
       focus = jumped;
       try {
@@ -567,33 +541,29 @@ export const epubJsEngine = async ({
         throw error;
       }
     },
-    setFontSize(points) {
+    setFontSize(points: number): Promise<void> {
       wantedFontSize = points;
       return relayout();
     },
-    setColors(next) {
+    setColors(next: EpubColors): void {
       applyEpubTheme(rendition, next);
     },
-    clearSelection() {
+    clearSelection(): void {
       for (const content of displayedContents(rendition)) {
         content.window.getSelection()?.removeAllRanges();
       }
     },
     syncHighlights,
     setSearchHighlight,
-    setSpread(next) {
-      wantedSpread = next;
+    setLayout(next: PdfPageLayout): Promise<void> {
+      wantedSpread = spreadOf(next);
       return relayout();
     },
-    onRelaidOut(handler) {
-      relaidOut.add(handler);
-      return () => relaidOut.delete(handler);
-    },
-    destroy() {
+    destroy(): void {
       destroyed = true;
+      clearInterval(selectionWatch);
       stopResuming();
       fontSize.destroy();
-      rendition.hooks.content.deregister(bridgeContent);
       resizeObserver?.disconnect();
       // The replacement Mount may acquire before epub.js is safe to destroy.
       // Release the old session's visible DOM immediately so two renditions
@@ -629,148 +599,69 @@ export const epubJsEngine = async ({
         });
     },
   };
-};
-
-export interface EpubMountOptions {
-  loadSource: (sourceId: string, groupRef: string) => Promise<ArrayBuffer>;
-  engine?: EpubEngine;
 }
 
-// One EPUB adapter instance: a Mount that owns the live Book, Rendition, iframes
-// and listeners for whichever source is currently displayed, plus the Commands
-// surface (navigation, zoom, search) that acts on that live session. The Model
-// keeps none of it — the Mount publishes domain Messages instead.
-export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOptions) {
+type EpubSession = ReturnType<typeof openEpub>;
+
+// Left to `tryPromise`'s own wrapper the reader would be told "An error occurred
+// in Effect.tryPromise", which says nothing about the book that would not open.
+const attempt = <Value>(run: () => Promise<Value>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => cause });
+
+/** The Mount owns the open book; the other members act on whichever is open. */
+export function makeEpubMount(
+  loadSource: (sourceId: string, groupRef: string) => Promise<ArrayBuffer>,
+) {
   const live = makeLiveSlot<EpubSession>();
 
   const onLiveSession = (use: (session: EpubSession) => Promise<void>) =>
     Effect.suspend(() => {
       const session = live.get();
-      return session === null
-        ? Effect.void
-        : // The rejection is the failure. Left to `tryPromise`'s own wrapper the
-          // reader reports "An error occurred in Effect.tryPromise", which says
-          // nothing about the book that would not open.
-          Effect.tryPromise({ try: () => use(session), catch: (cause) => cause });
+      return session === null ? Effect.void : attempt(() => use(session));
     });
-
-  const EpubSource = Mount.defineStream(
-    "EpubSource",
-    {
-      sourceId: Schema.String,
-      // The club the book belongs to: a first open downloads it, and the
-      // download is addressed by club reference.
-      groupRef: Schema.String,
-      initialCfi: Schema.NullOr(Schema.String),
-      spread: EpubSpread,
-      fontSizePoints: Schema.Number,
-      colors: EpubColors,
-    },
-    ...EpubMountMessage.members,
-  )(
-    ({ sourceId, groupRef, initialCfi, spread, fontSizePoints, colors }) =>
-      (element) =>
-        Stream.callback<EpubMountMessage>((queue) =>
-          Effect.gen(function* () {
-            const emit = (message: EpubMountMessage) => {
-              Queue.offerUnsafe(queue, message);
-            };
-
-            // Source I/O and the on-demand epub.js chunk are independent. Start
-            // the bytes first so neither network request sits behind the other.
-            const sourceBytes = yield* Effect.sync(() => {
-              const pending = loadSource(sourceId, groupRef);
-              void pending.catch(() => {});
-              return pending;
-            });
-
-            // Keep the rejection itself, so what the reader is told is what
-            // actually went wrong with the book.
-            const reportFailure = (error: unknown) =>
-              Effect.sync(() => emit(FailedEpubLoad({ sourceId, message: failureMessage(error) })));
-
-            // The browser engine imports epub.js on demand, and that chunk can
-            // fail to load (offline, or replaced by a newer deploy).
-            const session = yield* live
-              .acquire(
-                Effect.tryPromise({
-                  try: () =>
-                    Promise.resolve(
-                      engine({
-                        sourceId,
-                        element,
-                        spread,
-                        fontSizePoints,
-                        colors,
-                        onHighlightClick: (highlightId) =>
-                          emit(ClickedEpubHighlight({ sourceId, highlightId })),
-                      }),
-                    ),
-                  catch: (cause) => cause,
-                }),
-                (created) => created.destroy(),
-              )
-              .pipe(
-                Effect.tapError(reportFailure),
-                Effect.orElseSucceed(() => null),
-              );
-            if (session === null) return yield* Effect.never;
-
-            yield* Effect.acquireRelease(
-              Effect.sync(() => [
-                session.onMoved(() => {
-                  const place = session.place();
-                  if (place) emit(MovedEpub({ sourceId, place }));
-                }),
-                session.onRelaidOut((place) => emit(RelaidOutEpub({ sourceId, place }))),
-              ]),
-              (unsubscribes) =>
-                Effect.sync(() => unsubscribes.forEach((unsubscribe) => unsubscribe())),
-            );
-
-            const opened = yield* Effect.tryPromise({
-              try: () => sourceBytes.then((bytes) => session.load(bytes, initialCfi)),
-              catch: (cause) => cause,
-            }).pipe(
-              Effect.map((title) => ({ title })),
-              Effect.tapError(reportFailure),
-              Effect.orElseSucceed(() => null),
-            );
-            // A failed load keeps the scope open so the element's unmount, not
-            // the failure, decides when the created rendition is destroyed.
-            if (opened === null) return yield* Effect.never;
-
-            emit(OpenedEpub({ sourceId, title: opened.title, place: session.place() }));
-
-            // epub.js has no selection event; the reader watches the live
-            // documents instead, and reports only transitions.
-            let reported: string | null = null;
-            return yield* Effect.sync(() => {
-              const selection = session.selection();
-              if (selection === null) {
-                if (reported === null) return;
-                reported = null;
-                emit(ClearedEpubSelection({ sourceId }));
-                return;
-              }
-              if (selection.cfi === reported) return;
-              reported = selection.cfi;
-              emit(SelectedEpubText({ sourceId, ...selection }));
-            }).pipe(Effect.repeat(SELECTION_POLL));
-          }),
-        ),
-  );
-
-  const { search } = makeEpubReader(() => live.get()?.book ?? null);
   const withLiveSession = (use: (session: EpubSession) => void) =>
     Effect.sync(() => {
       const session = live.get();
       if (session !== null) use(session);
     });
 
+  const EpubSource = Mount.defineStream(
+    "EpubSource",
+    OpenEpub.fields,
+    ...EpubMountMessage.members,
+  )(
+    (args) => (element) =>
+      Stream.callback<EpubMountMessage>((queue) => {
+        const { sourceId, groupRef, initialCfi } = args;
+        const emit = (message: EpubMountMessage) => void Queue.offerUnsafe(queue, message);
+        return Effect.gen(function* () {
+          // The book and epub.js download side by side.
+          const bytes = loadSource(sourceId, groupRef);
+          void bytes.catch(() => {});
+          const { default: createBook } = yield* attempt(() => import("epubjs"));
+          const session = yield* live.acquire(
+            Effect.sync(() => openEpub(createBook, element, args, emit)),
+            (opened) => opened.destroy(),
+          );
+          const title = yield* attempt(async () => session.load(await bytes, initialCfi));
+          emit(OpenedEpub({ sourceId, title, place: session.place() }));
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => emit(FailedEpubLoad({ sourceId, message: failureMessage(error) }))),
+          ),
+          // The element's unmount, not the end of loading, closes the book.
+          Effect.andThen(Effect.never),
+        );
+      }),
+  );
+
   return {
     Mount: EpubSource,
-    search,
+    search: (query: string) =>
+      Effect.suspend(() => {
+        const session = live.get();
+        return session === null ? Effect.succeed([]) : searchEpub(session.book, query);
+      }),
     turnPage: (direction: "next" | "previous") =>
       onLiveSession((session) => session.turnPage(direction)),
     goTo: (anchor: HighlightAnchor) =>
@@ -778,8 +669,7 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
         ? onLiveSession((session) => session.goTo(anchor.value))
         : Effect.void,
     setFontSize: (points: number) => onLiveSession((session) => session.setFontSize(points)),
-    setLayout: (layout: PdfPageLayout) =>
-      onLiveSession((session) => session.setSpread(layout === "auto" ? "auto" : "none")),
+    setLayout: (layout: PdfPageLayout) => onLiveSession((session) => session.setLayout(layout)),
     setColors: (colors: EpubColors) => withLiveSession((session) => session.setColors(colors)),
     dismissSelection: withLiveSession((session) => session.clearSelection()),
     syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>
