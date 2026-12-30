@@ -1,27 +1,37 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { books, currentPage, eventually, openClub, turnForward, test } from "./browserSupport.ts";
 
-test("Reading position · a manual sync opens the same page in another browser", async ({
-  newReader,
-  page,
-}) => {
-  const { ref, owner } = await openClub(page);
-
-  const syncedPage = await turnForward(page);
-
-  const synced = page.waitForResponse(
+/** The page the account holds once this browser's next save has been answered. */
+async function savedPage(page: Page): Promise<number> {
+  const saved = await page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" &&
       new URL(response.url()).pathname === "/me/reading-position" &&
       response.ok(),
   );
-  await page.keyboard.press("Meta+s");
-  const syncResponse = await synced;
-  // SAFETY: the checked successful sync response returns the requested stored position.
-  const stored = (await syncResponse.json()) as { position: { page: number } };
-  expect(stored.position.page, "the server stores the page chosen in the first browser").toBe(
-    syncedPage,
-  );
+  // SAFETY: the checked successful save returns the stored position.
+  return ((await saved.json()) as { position: { page: number } }).position.page;
+}
+
+test("Reading position · a settled page opens in another browser, and reading there never moves this one", async ({
+  newReader,
+  page,
+}) => {
+  await page.clock.install();
+  const { ref, owner } = await openClub(page);
+
+  const settled = savedPage(page);
+  const firstPage = await turnForward(page);
+  await page.clock.runFor(5_000);
+  expect(await settled, "the account hears where the reader stopped").toBe(firstPage);
+
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+  await page.clock.runFor(60_000);
+  expect(
+    requests.filter((path) => path.startsWith("/me/")),
+    "a reader who is not moving asks the account for nothing",
+  ).toEqual([]);
 
   const { page: secondPage } = await newReader("same-member", { email: owner.email });
   const requested = Promise.withResolvers<void>();
@@ -41,10 +51,27 @@ test("Reading position · a manual sync opens the same page in another browser",
   released.resolve();
   await eventually(secondPage.locator(books.pdf.ready)).toBeVisible();
   await eventually
-    .poll(() => currentPage(secondPage), {
-      message: "the second browser restores the explicitly synced page",
-    })
-    .toBe(syncedPage);
+    .poll(() => currentPage(secondPage), { message: "the second browser opens at the saved page" })
+    .toBe(firstPage);
+
+  const manual = savedPage(secondPage);
+  const furtherPage = await turnForward(secondPage);
+  await secondPage.keyboard.press("Meta+s");
+  expect(await manual, "a manual sync saves the page at once").toBe(furtherPage);
+  const bookmarked = secondPage.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.url().endsWith("/me/bookmarks"),
+  );
+  await secondPage.getByTitle("Bookmark this location").click();
+  await bookmarked;
+
+  const returned = savedPage(page);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await eventually(
+    page.getByTitle("Jump to bookmark"),
+    "returning to the tab brings the other browser's bookmark",
+  ).toBeVisible();
+  expect(await returned, "the later place stays the account's").toBe(furtherPage);
+  expect(await currentPage(page), "and the open book stays where it was").toBe(firstPage);
 });
 
 test("Reading position · Local policy opens immediately without waiting for the server", async ({

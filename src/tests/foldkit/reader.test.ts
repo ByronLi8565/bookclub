@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   ChangedReaderLayout,
@@ -18,7 +17,6 @@ import {
   RestoredReaderPosition,
   SearchedReader,
   FailedReaderSearch,
-  RequestedPositionSync,
   ShowedReaderSnapshot,
   SelectedReaderSource,
   ShowedReaderHighlights,
@@ -30,12 +28,7 @@ import {
   type ReaderMessage,
 } from "../../client/foldkit/reader.ts";
 import { PdfSpreadRendered } from "../../client/foldkit/mounts/pdf.ts";
-import {
-  MovedEpub,
-  OpenedEpub,
-  RelaidOutEpub,
-  type EpubPlace,
-} from "../../client/foldkit/mounts/epub.ts";
+import { MovedEpub, RelaidOutEpub, type EpubPlace } from "../../client/foldkit/mounts/epub.ts";
 import { epubPageCount } from "../../client/logic/reader/epubPagination.ts";
 import { renderFoldkit } from "../parity/render.ts";
 
@@ -204,36 +197,6 @@ describe("reader bookmarks", () => {
 
     const [, removeCommands] = update(bookmarked, RemovedBookmark());
     expect(commandNames(removeCommands)).toEqual(["SaveReaderBookmark"]);
-  });
-
-  it("removes a bookmark without waiting on the account", async () => {
-    const offline = makeReaderSlice({
-      ...browserReaderEnvironment,
-      bookmarks: {
-        restore: () => Effect.never,
-        sync: () => Effect.never,
-        set: ({ color, deleted }) =>
-          Effect.succeed([{ ...red, color, deletedAt: deleted ? red.updatedAt : null }]),
-      },
-    });
-    const [, [save]] = offline.update({ ...placed, bookmarks: [red] }, RemovedBookmark());
-    if (save === undefined) throw new Error("no bookmark command");
-
-    const saved = await Effect.runPromise(
-      save.effect.pipe(
-        Effect.timeoutOrElse({
-          duration: "100 millis",
-          orElse: () => Effect.succeed("still waiting"),
-        }),
-      ),
-    );
-    expect(saved).toEqual(
-      RestoredReaderBookmarks({
-        ...account,
-        sourceId: "source-1",
-        bookmarks: [{ ...red, deletedAt: red.updatedAt }],
-      }),
-    );
   });
 
   it("recognizes an EPUB text anchor anywhere in the current page or spread", () => {
@@ -464,54 +427,6 @@ describe("reader pagination", () => {
 });
 
 describe("reader place", () => {
-  it("asks for the reader's place only once it knows who is reading", () => {
-    const [before, beforeCommands] = update(epubReader, RequestedPositionSync());
-    expect(before.userId).toBeNull();
-    expect(commandNames(beforeCommands)).toEqual([]);
-
-    const [known, commands] = update(epubReader, identified);
-    expect(known.userId).toBe("reader-1");
-    expect(commandNames(commands)).toEqual(["RestoreReaderPosition", "RestoreReaderBookmarks"]);
-
-    expect(commandNames(update(known, RequestedPositionSync())[1])).toEqual([
-      "SyncReaderPosition",
-      "SyncReaderBookmarks",
-    ]);
-  });
-
-  it("moves the open book to a restored place instead of rebuilding it", () => {
-    // Rebuilding the session around a new element key downloads and opens the
-    // book a second time, and destroys the first while it is still opening.
-    const opened = update(
-      { ...epubReader, ...account },
-      OpenedEpub({ sourceId: epubReader.sourceId, title: "Dorian", place: null }),
-    )[0];
-    expect(opened.loading).toBe(false);
-
-    const [restored, commands] = update(
-      opened,
-      RestoredReaderPosition({
-        ...account,
-        sourceId: epubReader.sourceId,
-        position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
-      }),
-    );
-    expect(restored.position).toEqual({ kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 });
-    expect(commandNames(commands)).toEqual(["GoToReaderAnchor"]);
-
-    // A place for a book the reader is no longer showing changes nothing.
-    const [other, otherCommands] = update(
-      restored,
-      RestoredReaderPosition({
-        ...account,
-        sourceId: "another-source",
-        position: { kind: "epub", cfi: "epubcfi(/6/2)", percentage: 0.1 },
-      }),
-    );
-    expect(other.position).toEqual(restored.position);
-    expect(commandNames(otherCommands)).toEqual([]);
-  });
-
   it.each(elsewhere)("ignores the place of %s in the same book", (_whose, scope) => {
     const current = { ...epubReader, ...account, positionStatus: "loading" as const };
     const [model, commands] = update(
@@ -526,35 +441,23 @@ describe("reader place", () => {
     expect(commands).toEqual([]);
   });
 
-  it("seeds a restored place into a reader that has not opened yet", () => {
-    // The reader Mount is withheld while synchronized restoration is pending,
-    // so its first acquisition receives the restored place directly.
-    const [waiting, waitingCommands] = update(
-      { ...epubReader, ...account },
-      RestoredReaderPosition({
-        ...account,
-        sourceId: epubReader.sourceId,
-        position: { kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 },
-      }),
-    );
-    expect(waiting.loading).toBe(true);
-    expect(waiting.position).toEqual({ kind: "epub", cfi: "epubcfi(/6/8)", percentage: 0.5 });
-    expect(waiting.positionStatus).toBe("ready");
-    expect(commandNames(waitingCommands)).toEqual([]);
-
-    const [, openCommands] = update(
-      waiting,
-      OpenedEpub({ sourceId: epubReader.sourceId, title: "Dorian", place: null }),
-    );
-    expect(commandNames(openCommands)).not.toContain("GoToReaderAnchor");
-  });
-
-  it("records every reported place, but only for an identified reader", () => {
-    const moved = MovedEpub({ sourceId: epubReader.sourceId, place: place("epubcfi(/6/4)", 5) });
-    expect(commandNames(update(epubReader, moved)[1])).toEqual([]);
-
+  it("dates a move only when the reader leaves the page they were on", () => {
+    const moved = (cfi: string, endCfi: string) =>
+      MovedEpub({ sourceId: epubReader.sourceId, place: { ...place(cfi, 5), endCfi } });
+    const saved = { kind: "epub" as const, cfi: "epubcfi(/6/8!/4/6)", percentage: 0.05 };
     const [known] = update(epubReader, identified);
-    expect(commandNames(update(known, moved)[1])).toEqual(["RecordReaderPosition"]);
+    const [restored] = update(
+      known,
+      RestoredReaderPosition({ ...account, sourceId: "source-1", position: saved }),
+    );
+
+    const [reopened, opening] = update(restored, moved("epubcfi(/6/8!/4/2)", "epubcfi(/6/8!/4/8)"));
+    expect(opening, "reopening at the saved place is not reading").toEqual([]);
+    expect(reopened.position).toEqual(saved);
+
+    const [turned, turning] = update(reopened, moved("epubcfi(/6/8!/4/10)", "epubcfi(/6/8!/4/14)"));
+    expect(turned.moves).toBe(1);
+    expect(commandNames(turning)).toEqual(["RecordReaderPosition"]);
   });
 
   it("shows the last rendered page while the next open is still loading", () => {

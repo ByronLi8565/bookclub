@@ -46,20 +46,5 @@ export const ReadingPositionResponse = Schema.Struct({
   position: Schema.NullOr(StoredReadingPosition),
 });
 
-const ReadingPositionSyncStatus = Schema.Literals(["dirty", "syncing", "clean", "error"]);
-
-export const ReadingPositionRecord = Schema.Struct({
-  position: StoredReadingPosition,
-  lastSyncedPosition: Schema.NullOr(StoredReadingPosition),
-  sync: Schema.Struct({
-    status: ReadingPositionSyncStatus,
-    lastSyncAttemptAt: Schema.NullOr(Schema.String),
-    lastSyncError: Schema.NullOr(Schema.String),
-  }),
-});
-
-export const ReadingPositionCache = Schema.Record(Schema.String, ReadingPositionRecord);
-
 export type SourceReadingPosition = typeof SourceReadingPosition.Type;
 export type StoredReadingPosition = typeof StoredReadingPosition.Type;
-export interface ReadingPositionRecord extends Schema.Schema.Type<typeof ReadingPositionRecord> {}

@@ -1,4 +1,4 @@
-import { Effect, Option, Queue, Schedule, Schema, Stream } from "effect";
+import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Mount, Subscription } from "foldkit";
 import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
@@ -15,10 +15,11 @@ import {
 import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { getRenderSnapshot } from "../logic/reader/renderSnapshot.ts";
-import { browserReaderBookmarks, type ReaderBookmarks } from "../logic/settings/bookmarks.ts";
+import { localBookmarks, setBookmark, syncBookmarks } from "../logic/settings/bookmarks.ts";
 import {
-  browserReaderPositions,
-  type ReaderPositions,
+  pushPosition,
+  recordPosition,
+  restorePosition,
   type ReaderRef,
 } from "../logic/settings/readingPositions.ts";
 import { buttonView } from "./button.ts";
@@ -102,6 +103,8 @@ export const ReaderWorkspace = Schema.Struct({
   loading: Schema.Boolean,
   positionStatus: Schema.Literals(["idle", "loading", "ready"]),
   position: Schema.NullOr(SourceReadingPosition),
+  /** How often the reader has moved since the book opened. */
+  moves: Schema.Number,
   bookmarks: Schema.Array(StoredBookmark),
   bookmarksStatus: Schema.Literals(["idle", "loading", "ready"]),
   epubPlace: Schema.NullOr(EpubPlace),
@@ -204,6 +207,7 @@ export const RestoredReaderPosition = m("RestoredReaderPosition", {
   position: Schema.NullOr(SourceReadingPosition),
 });
 export const RequestedPositionSync = m("RequestedPositionSync");
+export const SettledReaderPosition = m("SettledReaderPosition");
 export const PressedBookmarkButton = m("PressedBookmarkButton");
 export const ChangedBookmarkColor = m("ChangedBookmarkColor", { color: BookmarkColor });
 export const RemovedBookmark = m("RemovedBookmark");
@@ -277,6 +281,7 @@ export const ReaderMessage = Schema.Union([
   ClearedReaderIdentity,
   RestoredReaderPosition,
   RequestedPositionSync,
+  SettledReaderPosition,
   PressedBookmarkButton,
   ChangedBookmarkColor,
   RemovedBookmark,
@@ -405,17 +410,12 @@ const loadBookBytes = async (sourceId: string, groupRef: string): Promise<ArrayB
  *  constructed rather than passed through the Model. */
 export interface ReaderEnvironment {
   loadSource: (sourceId: string, groupRef: string) => Promise<ArrayBuffer>;
-  /** Where the reader's place is kept. */
-  positions: ReaderPositions;
-  bookmarks: ReaderBookmarks;
   /** The last rendered page for a source, used as an opening placeholder. */
   snapshotFor: (sourceId: string) => Promise<ReaderSnapshotImage | null>;
 }
 
 export const browserReaderEnvironment: ReaderEnvironment = {
   loadSource: loadBookBytes,
-  positions: browserReaderPositions,
-  bookmarks: browserReaderBookmarks,
   snapshotFor: async (sourceId) => {
     const snapshot = await getRenderSnapshot(sourceId);
     return snapshot === null
@@ -717,6 +717,12 @@ const searchResults = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Messag
 const liveBookmarks = (reader: ReaderWorkspace) =>
   reader.bookmarks.filter((bookmark) => bookmark.deletedAt === null);
 
+/** Whether two places are on the same page: a PDF is only ever reopened by page. */
+const samePlace = (a: SourceReadingPosition | null, b: SourceReadingPosition): boolean =>
+  a?.kind === "pdf" && b.kind === "pdf"
+    ? a.page === b.page
+    : a?.kind === "epub" && b.kind === "epub" && a.cfi === b.cfi;
+
 /** The bookmark the edit control acts on: with one on each page of a PDF
  *  spread, the left-hand one. */
 const bookmarkAtCurrentPlace = (reader: ReaderWorkspace): StoredBookmark | null => {
@@ -897,6 +903,7 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   loading: true,
   positionStatus: "idle",
   position: null,
+  moves: 0,
   bookmarks: [],
   bookmarksStatus: "idle",
   epubPlace: null,
@@ -1068,6 +1075,14 @@ export const makeReaderSubscriptions = <Model>(
           : Option.some(message()),
     });
 
+  const whenPageIs = (state: DocumentVisibilityState, message: () => ReaderMessage) =>
+    Subscription.fromEventFilterMap<Event, ReaderMessage>({
+      target: globalThis.document,
+      type: "visibilitychange",
+      toMessage: () =>
+        document.visibilityState === state ? Option.some(message()) : Option.none(),
+    });
+
   return Subscription.make<Model, ReaderMessage>()((entry) => ({
     readerKeyboard: entry(
       { open: Schema.Boolean, searchOpen: Schema.Boolean, searchMarked: Schema.Boolean },
@@ -1123,21 +1138,25 @@ export const makeReaderSubscriptions = <Model>(
           selecting ? pressOutside(".selection-actions", DismissedReaderSelection) : Stream.empty,
       },
     ),
-    readerPositionSync: entry(
-      { syncing: Schema.Boolean },
+    readerPositionSettled: entry(
+      { moves: Schema.Number },
       {
-        modelToDependencies: (model) => {
-          const reader = modelToReader(model);
-          return { syncing: reader !== null && accountScopeOf(reader) !== null };
-        },
-        // The place is written locally on every move; this is the slower beat
-        // that pushes whatever the server has not seen.
-        dependenciesToStream: ({ syncing }) =>
-          syncing
-            ? Stream.map(Stream.fromSchedule(Schedule.spaced("3 seconds")), () =>
-                RequestedPositionSync(),
-              )
-            : Stream.empty,
+        modelToDependencies: (model) => ({ moves: modelToReader(model)?.moves ?? 0 }),
+        dependenciesToStream: ({ moves }) =>
+          moves === 0
+            ? Stream.empty
+            : Stream.fromEffect(Effect.as(Effect.sleep("3 seconds"), SettledReaderPosition())).pipe(
+                Stream.merge(whenPageIs("hidden", SettledReaderPosition)),
+                Stream.take(1),
+              ),
+      },
+    ),
+    readerReturned: entry(
+      { open: Schema.Boolean },
+      {
+        modelToDependencies: (model) => ({ open: modelToReader(model) !== null }),
+        dependenciesToStream: ({ open }) =>
+          open ? whenPageIs("visible", RequestedPositionSync) : Stream.empty,
       },
     ),
     readerSwipe: entry(
@@ -1158,12 +1177,7 @@ export const makeReaderSubscriptions = <Model>(
  * act on whichever document is live, and the update and view built over them.
  * One slice per running application — the Mounts hold the live handles.
  */
-export const makeReaderSlice = ({
-  loadSource,
-  positions,
-  bookmarks,
-  snapshotFor,
-}: ReaderEnvironment) => {
+export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) => {
   const epub = makeEpubMount({ loadSource });
   const pdf = makePdfMount(browserPdfMountEnvironment(loadSource));
   const backendFor = (kind: SourceKind): ReaderBackend => (kind === "epub" ? epub : pdf);
@@ -1257,29 +1271,20 @@ export const makeReaderSlice = ({
   );
 
   const RestoreReaderPosition = Command.define("RestoreReaderPosition", {
-    args: { ...readerAccountScope, kind: SourceKind, policy: ReadingPositionOpenPolicy },
+    args: { ...readerAccountScope, policy: ReadingPositionOpenPolicy },
     messages: [RestoredReaderPosition],
-    execute: ({ kind, policy, ...scope }) =>
-      positions
-        .restore({ ...scope, kind, policy })
-        .pipe(Effect.map((position) => RestoredReaderPosition({ ...scope, position }))),
+    execute: ({ policy, ...scope }) =>
+      restorePosition(scope, policy).pipe(
+        Effect.map((position) => RestoredReaderPosition({ ...scope, position })),
+      ),
   });
 
   const RecordReaderPosition = readerAction(
     "RecordReaderPosition",
     { ...readerAccountScope, position: SourceReadingPosition },
-    positions.record,
+    ({ position, ...scope }) => Effect.sync(() => recordPosition(scope, position)),
   );
-  const SyncReaderPosition = readerAction("SyncReaderPosition", readerAccountScope, positions.sync);
-
-  const RestoreReaderBookmarks = Command.define("RestoreReaderBookmarks", {
-    args: readerAccountScope,
-    messages: [RestoredReaderBookmarks],
-    execute: (input) =>
-      bookmarks
-        .restore(input)
-        .pipe(Effect.map((stored) => RestoredReaderBookmarks({ ...input, bookmarks: stored }))),
-  });
+  const PushReaderPosition = readerAction("PushReaderPosition", readerAccountScope, pushPosition);
 
   const SaveReaderBookmark = Command.define("SaveReaderBookmark", {
     args: {
@@ -1289,24 +1294,23 @@ export const makeReaderSlice = ({
       newColor: Schema.NullOr(BookmarkColor),
     },
     messages: [RestoredReaderBookmarks],
+    // Shown from this device at once; the account hears about it in the background.
     execute: ({ oldColor, newColor, position, ...scope }) =>
       Effect.gen(function* () {
-        let stored: StoredBookmark[] = [];
-        if (oldColor !== null)
-          stored = yield* bookmarks.set({ ...scope, position, color: oldColor, deleted: true });
-        if (newColor !== null)
-          stored = yield* bookmarks.set({ ...scope, position, color: newColor, deleted: false });
-        return RestoredReaderBookmarks({ ...scope, bookmarks: stored });
+        if (oldColor !== null) setBookmark(scope, oldColor, position, true);
+        if (newColor !== null) setBookmark(scope, newColor, position, false);
+        yield* Effect.forkDetach(syncBookmarks(scope));
+        return RestoredReaderBookmarks({ ...scope, bookmarks: localBookmarks(scope) });
       }),
   });
 
   const SyncReaderBookmarks = Command.define("SyncReaderBookmarks", {
     args: readerAccountScope,
     messages: [RestoredReaderBookmarks],
-    execute: (input) =>
-      bookmarks
-        .sync(input)
-        .pipe(Effect.map((stored) => RestoredReaderBookmarks({ ...input, bookmarks: stored }))),
+    execute: (scope) =>
+      syncBookmarks(scope).pipe(
+        Effect.map((bookmarks) => RestoredReaderBookmarks({ ...scope, bookmarks })),
+      ),
   });
 
   const LoadReaderSnapshot = Command.define("LoadReaderSnapshot", {
@@ -1328,19 +1332,27 @@ export const makeReaderSlice = ({
       }),
   });
 
-  const placed = (reader: ReaderWorkspace, place: EpubPlace): ReaderWorkspace => ({
-    ...reader,
-    epubPlace: place,
-    page: place.count.page,
-    totalPages: place.count.total,
-    percentage: place.count.percentage,
-    atStart: place.atStart,
-    atEnd: place.atEnd,
-    position:
-      place.cfi === null
-        ? reader.position
-        : { kind: "epub", cfi: place.cfi, percentage: place.count.percentage },
-  });
+  const placed = (reader: ReaderWorkspace, place: EpubPlace): ReaderWorkspace => {
+    // The page's first line changes with the window and the text size. While the
+    // place the reader had is still on the page, that stays their place.
+    const { position } = reader;
+    const stayed =
+      position?.kind === "epub" &&
+      place.cfi !== null &&
+      place.endCfi !== undefined &&
+      cfiIsVisible(position.cfi, place.cfi, place.endCfi);
+    const cfi = stayed ? position.cfi : place.cfi;
+    return {
+      ...reader,
+      epubPlace: place,
+      page: place.count.page,
+      totalPages: place.count.total,
+      percentage: place.count.percentage,
+      atStart: place.atStart,
+      atEnd: place.atEnd,
+      position: cfi === null ? position : { kind: "epub", cfi, percentage: place.count.percentage },
+    };
+  };
 
   /** The renderer navigates by anchor, and a stored place is one in all but
    *  name: a CFI for an epub, a page for a PDF. */
@@ -1369,13 +1381,14 @@ export const makeReaderSlice = ({
         ? []
         : [SaveReaderBookmark({ ...scope, position, oldColor, newColor })];
     };
-    /** Recording is local and cheap, so every reported place is written; the
-     *  server only hears about it on the sync tick. */
+    /** A renderer reports its place after every layout. Only a new one is dated
+     *  and kept, or merely opening a book would outrank reading done elsewhere. */
     const moveTo = (moved: ReaderWorkspace): ReaderUpdate => {
       const scope = accountScopeOf(moved);
-      return scope === null || moved.position === null
+      const { position } = moved;
+      return scope === null || position === null || samePlace(reader.position, position)
         ? [moved, []]
-        : [moved, [RecordReaderPosition({ ...scope, position: moved.position })]];
+        : [{ ...moved, moves: moved.moves + 1 }, [RecordReaderPosition({ ...scope, position })]];
     };
     // News of another book means nothing to this one. For a highlight jump, the
     // host opens that book and replays the jump once it is ready.
@@ -1478,9 +1491,16 @@ export const makeReaderSlice = ({
         const { userId, groupId, positionPolicy: policy } = message;
         const scope = { userId, groupId, sourceId: reader.sourceId };
         return set(
-          { ...scope, positionStatus: "loading", bookmarksStatus: "loading" },
-          RestoreReaderPosition({ ...scope, kind, policy }),
-          RestoreReaderBookmarks(scope),
+          {
+            ...scope,
+            // The Mount is withheld until the place is known, then opens there.
+            loading: true,
+            positionStatus: "loading",
+            bookmarksStatus: "loading",
+            moves: 0,
+          },
+          RestoreReaderPosition({ ...scope, policy }),
+          SyncReaderBookmarks(scope),
         );
       }
       case "ClearedReaderIdentity":
@@ -1496,21 +1516,16 @@ export const makeReaderSlice = ({
         });
       case "RestoredReaderPosition": {
         if (!matchesReaderAccount(reader, message)) return unchanged;
-        const { position } = message;
-        if (position === null) return set({ positionStatus: "ready" });
-        // Before the first paint, the withheld Mount will receive this place as
-        // its initial position. Once open, navigation stays in the live session
-        // instead of downloading and rebuilding the book.
-        return set(
-          { position, positionStatus: "ready" },
-          ...(reader.loading ? [] : [goToPlace(kind, position)]),
-        );
+        return set({ position: message.position ?? reader.position, positionStatus: "ready" });
       }
+      case "SettledReaderPosition":
       case "RequestedPositionSync": {
         const scope = accountScopeOf(reader);
-        return scope === null
-          ? unchanged
-          : [reader, [SyncReaderPosition(scope), SyncReaderBookmarks(scope)]];
+        if (scope === null) return unchanged;
+        const push = PushReaderPosition(scope);
+        return message._tag === "SettledReaderPosition"
+          ? [reader, [push]]
+          : [reader, [push, SyncReaderBookmarks(scope)]];
       }
       case "RestoredReaderBookmarks":
         return matchesReaderAccount(reader, message)
