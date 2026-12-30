@@ -1,18 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 import { targetBaseUrl } from "./e2e/src/ports.ts";
 
-// A launchd session that is not attached to the user's GUI session refuses the
-// mach service registration Chromium's multi-process startup does, and the
-// browser aborts before it opens a page. Single-process startup skips that
-// registration. Set PW_DETACHED_SESSION=1 to run there; leave it unset in CI and
-// in a normal terminal, where multi-process is faster and closer to production.
+// Chromium's multi-process startup aborts in a launchd session detached from the user's GUI
+// session. Set PW_DETACHED_SESSION=1 to run there.
 const detachedSession = !!process.env.PW_DETACHED_SESSION;
 const chromiumLaunch = detachedSession ? { args: ["--single-process", "--no-zygote"] } : {};
 const desktop = { width: 1280, height: 900 };
 
-// Journeys run against the built client on a fresh e2e worker
-// (e2e/setup/browser.globalsetup.ts), never a developer's dev server, and every
-// journey mints its own identities, so they are safe to run in parallel.
 export default defineConfig({
   testDir: "e2e/browser",
   testMatch: "**/*.pw.ts",

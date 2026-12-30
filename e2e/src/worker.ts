@@ -6,11 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shouldBoot, targetBaseUrl, targetPort } from "./ports.ts";
 
-// Boots the product exactly as a user meets it: the production client bundle
-// served by the worker under `wrangler dev` on the e2e-only config
-// (wrangler.e2e.jsonc — isolated SQLite exports, never deployed), against a
-// throwaway persist dir so every run starts from clean state. Set
-// E2E_<TARGET>_URL to attach to an already-running instance instead.
+// Boots the production client bundle and worker under `wrangler dev`, on a throwaway
+// persist dir. Set E2E_<TARGET>_URL to attach to an already-running instance instead.
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const LOG_DIR = fileURLToPath(new URL("../runs/.wrangler/", import.meta.url));

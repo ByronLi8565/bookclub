@@ -8,19 +8,16 @@ import {
   type Page,
 } from "@playwright/test";
 import { ulid } from "ulidx";
+import { groupUrlName } from "../../src/shared/groupUrls.ts";
+import type { GroupSummary } from "../../src/shared/types/groups.ts";
 import { UPLOAD_FILE_FIELD } from "../../src/shared/http/uploads.ts";
 import { targetBaseUrl } from "../src/ports.ts";
 import { makeNotesSurface, type NoteSession } from "../src/surfaces/notes.ts";
 
 const BASE_URL = targetBaseUrl("browser");
 
-/**
- * Playwright sends every API request in a worker process through one shared
- * keep-alive agent, and wrangler dev closes a socket after 5 s idle without
- * advertising it. A test's first request can reuse a socket at the moment it
- * closes, which fails as ECONNRESET ("socket hang up") before the worker reads
- * it. `maxRetries` retries exactly that error and nothing else.
- */
+/** wrangler dev closes an idle keep-alive socket after 5 s unannounced, so a test's first API
+ *  request can fail as ECONNRESET. `maxRetries` retries that error and nothing else. */
 const STALE_CONNECTION_RETRIES = 1;
 
 /** `expect` for anything the worker, a book's renderer, or another browser has to produce first. */
@@ -91,12 +88,6 @@ export interface BrowserIdentity {
   name: string;
 }
 
-interface GroupSummary {
-  groupId: string;
-  slug: string;
-  publicId: string;
-}
-
 export async function authenticateContext(
   context: BrowserContext,
   label = "workspace",
@@ -122,7 +113,7 @@ export async function createClub(
   expect(created.status(), "the signed-in user can create a club").toBe(201);
   // SAFETY: the checked successful group creation response uses the shared group envelope.
   const { group } = (await created.json()) as { group: GroupSummary };
-  return { group, ref: `${group.slug}-${group.publicId}` };
+  return { group, ref: groupUrlName(group) };
 }
 
 export async function seedWorkspace(
@@ -319,9 +310,7 @@ export async function turnForward(page: Page): Promise<number | null> {
   return currentPage(page);
 }
 
-/** Common journeys should fail on browser/runtime faults even when the final
- * element happens to render. Assertions at the end keep intentional setup
- * requests readable while making silent console and transport failures fatal. */
+/** Fails a journey on console, transport, and server errors that its own assertions miss. */
 export function watchForUnexpectedBrowserFailures(page: Page) {
   const failures: string[] = [];
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));

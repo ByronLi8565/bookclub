@@ -1,10 +1,8 @@
 import { spawn } from "node:child_process";
 import { startWorker, type RunningWorker } from "../e2e/src/worker.ts";
 
-// The whole gate in one command. Static checks, unit tests, and the worker boot
-// share no state, so they start together; the worker scenarios and browser
-// journeys then share that one fresh worker, which is safe because every test
-// mints its own identities.
+// The whole gate. The worker scenarios and browser journeys share one fresh worker, which is
+// safe because every test mints its own identities.
 
 interface Stage {
   readonly name: string;

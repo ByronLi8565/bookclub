@@ -1,11 +1,5 @@
-// Pre-deploy safety net: snapshot the currently-deployed prod Durable Object
-// state to R2 before `wrangler deploy` ships new code, so a bad deploy or
-// migration can be rolled back via /admin/restore. The backup endpoint also
-// prunes stale snapshots, so this keeps retention tidy too.
-//
-// Required by default: any failure (missing token, unreachable prod, non-2xx)
-// aborts the deploy. Opt out with PREDEPLOY_BACKUP_OPTIONAL=1 — e.g. the very
-// first deploy, where there is no prod yet to back up.
+// Snapshots production before new code ships, so a bad deploy can be rolled back through
+// /admin/restore. A failure aborts the deploy unless PREDEPLOY_BACKUP_OPTIONAL=1.
 
 const url = process.env.DEPLOY_BACKUP_URL ?? "https://bookclub.byron.land/admin/backup";
 const token = process.env.ADMIN_API_TOKEN;

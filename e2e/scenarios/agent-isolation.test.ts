@@ -5,8 +5,7 @@ import { scenario } from "../src/scenario.ts";
 import type { Identity } from "../src/surfaces/api.ts";
 import type { Note } from "../../src/shared/types/notes.ts";
 
-/** Opens a raw Agents SDK socket and reports how the worker answered: the
- *  upgrade's HTTP status. */
+/** Opens a raw Agents SDK socket and reports the upgrade's HTTP status. */
 function probeAgent(baseUrl: string, path: string, who: Identity, send?: unknown): Promise<number> {
   const ws = new WebSocket(`${baseUrl.replace(/^http/u, "ws")}${path}`, {
     headers: { Cookie: who.cookie },
