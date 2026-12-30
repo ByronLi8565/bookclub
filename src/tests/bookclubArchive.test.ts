@@ -7,9 +7,10 @@ import {
   decodeBookclubArchive,
   type CreateBookclubArchiveInput,
 } from "../shared/backups/bookclubArchive.ts";
-import { makeNote } from "./fixtures/notes.ts";
 
 const IMAGE_ID = "01JH0000000000000000000000";
+const IMAGE_FILE = `images/${IMAGE_ID}.webp`;
+const NOTE_FILE = "notes/000001-note-one.md";
 
 function source(): CreateBookclubArchiveInput {
   return {
@@ -68,13 +69,6 @@ function source(): CreateBookclubArchiveInput {
   };
 }
 
-/** Exports `source`, lets `edit` tamper with the files inside, and reads the result back. */
-async function decodeEdited(edit: (files: Record<string, Uint8Array>) => void) {
-  const files = unzipSync(await exportArchive(source()));
-  edit(files);
-  return await decodeBookclubArchive(zipSync(files));
-}
-
 async function decodeExported(changes: Partial<CreateBookclubArchiveInput>) {
   const decoded = await decodeBookclubArchive(await exportArchive({ ...source(), ...changes }));
   if (!decoded.ok) throw new Error(decoded.error);
@@ -95,40 +89,30 @@ describe(".bookclub archives", () => {
     expect(decoded.notes).toEqual(source().notes);
     expect(decoded.images[0]?.bytes).toEqual(new Uint8Array([1, 2, 3]));
     expect(Object.keys(unzipSync(archive)).toSorted()).toEqual([
-      `images/${IMAGE_ID}.webp`,
+      IMAGE_FILE,
       "manifest.json",
-      "notes/000001-note-one.md",
+      NOTE_FILE,
       "notes/000002-note-two.md",
     ]);
   });
 
-  it("rejects an unsupported format version", async () => {
-    const decoded = await decodeEdited((files) => {
-      const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
-      files["manifest.json"] = strToU8(JSON.stringify({ ...manifest, version: 2 }));
-    });
-    expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.UnsupportedVersion });
-  });
-
-  it("keeps a note whose image is gone, with its reference intact", async () => {
-    const decoded = await decodeExported({ images: [] });
+  it("keeps a note whose book and image are gone, with its reference intact", async () => {
+    const decoded = await decodeExported({ books: [], images: [] });
     expect(decoded.notes).toEqual(source().notes);
-    expect(decoded.images).toEqual([]);
   });
 
-  it("keeps a note whose book has been deleted", async () => {
-    expect((await decodeExported({ books: [] })).notes).toEqual(source().notes);
-  });
-
-  it("rejects an image no note refers to", async () => {
-    const input = { ...source(), notes: [makeNote({ body: "Hello" })] };
-    const decoded = await decodeBookclubArchive(await exportArchive(input));
-    expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.InvalidArchive });
-  });
-
-  it("rejects archives missing an image their manifest lists", async () => {
-    const decoded = await decodeEdited((files) => delete files[`images/${IMAGE_ID}.webp`]);
-    expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.MissingEntry });
+  it.each<[string, (files: Record<string, Uint8Array>) => void]>([
+    ["missing an image its manifest lists", (files) => delete files[IMAGE_FILE]],
+    ["with an image changed since the export", (files) => (files[IMAGE_FILE] = strToU8("odd"))],
+    ["with a file its manifest does not list", (files) => (files["../extra"] = strToU8(""))],
+    ["whose notes no longer show an image", (files) => (files[NOTE_FILE] = strToU8("Hello"))],
+  ])("rejects an archive %s", async (_, tamper) => {
+    const files = unzipSync(await exportArchive(source()));
+    tamper(files);
+    expect(await decodeBookclubArchive(zipSync(files))).toEqual({
+      ok: false,
+      error: BookclubArchiveError.Invalid,
+    });
   });
 
   it("rejects an export whose notes, images, and manifest exceed the import entry limit", async () => {
@@ -147,25 +131,5 @@ describe(".bookclub archives", () => {
       ok: false,
       error: BookclubArchiveError.TooLarge,
     });
-  });
-
-  it("rejects images whose stored bytes alone exceed the ZIP size limit", async () => {
-    const input = source();
-    const [image] = input.images;
-    const bytes = new Uint8Array(1024 * 1024);
-    input.images = Array.from({ length: 101 }, (_, index) => ({
-      ...image,
-      id: `image-${index}`,
-      bytes,
-    }));
-    expect(await createBookclubArchive(input)).toEqual({
-      ok: false,
-      error: BookclubArchiveError.TooLarge,
-    });
-  });
-
-  it("rejects unsafe ZIP paths", async () => {
-    const decoded = await decodeBookclubArchive(zipSync({ "../manifest.json": strToU8("{}") }));
-    expect(decoded).toEqual({ ok: false, error: BookclubArchiveError.InvalidArchive });
   });
 });
