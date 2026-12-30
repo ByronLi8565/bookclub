@@ -20,16 +20,6 @@ export interface UserCommand<Message> {
   readonly message: Message;
 }
 
-export type CommandProvider<Context, Message> = (
-  context: Context,
-) => readonly UserCommand<Message>[];
-
-/** Controls and the palette resolve the same live registry at invocation time. */
-export const commandRegistry =
-  <Context, Message>(...providers: readonly CommandProvider<Context, Message>[]) =>
-  (context: Context): readonly UserCommand<Message>[] =>
-    providers.flatMap((provide) => provide(context));
-
 export const InvokedUserCommand = m("InvokedUserCommand", { id: Schema.String });
 
 export const shortcutLabel = ({ key, modifier }: CommandBinding): string => {

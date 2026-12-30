@@ -31,3 +31,9 @@ export const apiFailure = (error: unknown): ApiFailure => {
   if (status === 404) return "notfound";
   return status === 401 ? "signedout" : "refused";
 };
+
+/** The code a refusal names, which the forms turn into a sentence. */
+export const apiErrorCode = (error: unknown): string =>
+  typeof error === "object" && error !== null && "error" in error && typeof error.error === "string"
+    ? error.error
+    : "unknown";

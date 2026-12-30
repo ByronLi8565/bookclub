@@ -92,6 +92,11 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await expect(page.locator(".login-email")).toHaveText(email);
   await expect(dialog).toHaveCount(0);
 
+  await page.getByRole("button", { name: "settings" }).click();
+  await expect(dialog.getByTitle("Change password")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
   // A club is reached by its URL now, so the entry is a link and the click has
   // to leave the address bar pointing at the club.
   await page.locator(".home-club-list").getByRole("link", { name: DISPLAY_NAME }).click();
@@ -112,16 +117,6 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await page.getByRole("button", { name: "open info" }).click();
   await expect(page.locator("dialog.modal.home-info-panel[open]")).toBeVisible();
   await page.getByRole("button", { name: "close" }).click();
-  await expect(page.locator("dialog.modal")).toHaveCount(0);
-
-  const accountSecurity = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/me/passkeys",
-  );
-  await page.getByRole("button", { name: "settings" }).click();
-  await expect(page.locator("dialog.modal[open]")).toBeVisible();
-  expect((await accountSecurity).status()).toBe(200);
-  await expect(page.locator(".toast--error")).toHaveCount(0);
-  await page.keyboard.press("Escape");
   await expect(page.locator("dialog.modal")).toHaveCount(0);
 
   await page.getByRole("button", { name: /people online/u }).click();

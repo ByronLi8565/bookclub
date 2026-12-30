@@ -4,12 +4,12 @@ import {
   CommandBinding,
   InvokedUserCommand,
   matchesCommandBinding,
-  type CommandProvider,
+  type UserCommand,
 } from "./userCommands.ts";
 
 /** The registry owns shortcuts too, so adding an action never needs a second key table. */
 export const makeCommandShortcutSubscriptions = <Model, Message>(
-  discover: CommandProvider<Model, Message>,
+  discover: (model: Model) => readonly UserCommand<Message>[],
   isActive: (model: Model) => boolean,
 ) =>
   Subscription.make<Model, typeof InvokedUserCommand.Type>()((entry) => ({

@@ -1,13 +1,11 @@
 import { Schema } from "effect";
-import type { Command } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { infoCards } from "../logic/info/infoCards.ts";
-import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView, type ModalTab } from "./modal.ts";
 import { noteBodyView } from "./noteBody.ts";
 
-const InfoPage = Schema.Literals(["info", "release"]);
+export const InfoPage = Schema.Literals(["info", "release"]);
 type InfoPage = typeof InfoPage.Type;
 
 interface InfoPageTab extends ModalTab<InfoPage> {
@@ -23,31 +21,7 @@ const PAGES: readonly [InfoPageTab, InfoPageTab] = [
 /** Empty, so a `[[1]]` in a card stays literal text. */
 const NO_REFS: ReadonlyMap<number, string> = new Map();
 
-export const InfoModel = Schema.Struct({ page: InfoPage });
-export type InfoModel = typeof InfoModel.Type;
-
-export const initialInfoModel = (): InfoModel => ({ page: "info" });
-
 export const SelectedInfoPage = m("SelectedInfoPage", { page: InfoPage });
-
-export const InfoMessage = Schema.Union([SelectedInfoPage]);
-export type InfoMessage = typeof InfoMessage.Type;
-
-export const isInfoMessage = tagGuard(InfoMessage);
-
-export const updateInfo = (
-  model: InfoModel,
-  message: InfoMessage,
-): readonly [InfoModel, readonly Command.Command<InfoMessage>[]] => {
-  switch (message._tag) {
-    case "SelectedInfoPage":
-      return [{ ...model, page: message.page }, []];
-  }
-};
-
-export interface InfoViewContext<Message> {
-  readonly onClose: Message;
-}
 
 const infoCardView = <Message>(
   seq: number,
@@ -75,12 +49,12 @@ const infoCardView = <Message>(
   );
 
 export const infoView = <Message>(
-  model: InfoModel,
-  { onClose }: InfoViewContext<Message>,
-  h: HtmlBuilder<Message | InfoMessage>,
+  page: InfoPage,
+  onClose: Message,
+  h: HtmlBuilder<Message | typeof SelectedInfoPage.Type>,
 ): Html => {
-  const activePage = PAGES.find((page) => page.id === model.page) ?? PAGES[0];
-  const cards = infoCards.filter((card) => card.page === model.page);
+  const activePage = PAGES.find(({ id }) => id === page) ?? PAGES[0];
+  const cards = infoCards.filter((card) => card.page === page);
 
   return modalView({ title: activePage.label, className: "home-info-panel", onClose }, h, [
     h.div(
@@ -99,6 +73,6 @@ export const infoView = <Message>(
             ),
           ],
     ),
-    modalTabsView(PAGES, model.page, (page) => SelectedInfoPage({ page }), h),
+    modalTabsView(PAGES, page, (id) => SelectedInfoPage({ page: id }), h),
   ]);
 };

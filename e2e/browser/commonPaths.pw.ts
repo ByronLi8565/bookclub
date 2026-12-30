@@ -43,11 +43,7 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
   await uploadThroughUi(page, "pdf", true);
   await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
 
-  const securityResponse = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/me/passkeys",
-  );
   await page.getByRole("button", { name: "settings" }).click();
-  expect((await securityResponse).status()).toBe(200);
   await page.getByTitle("Reader settings").click();
   await page.getByRole("radio", { name: "Dark" }).click();
   await page.getByTitle("User settings").click();

@@ -1,158 +1,93 @@
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Queue, Schema, Stream } from "effect";
 import { Command, Subscription, type Update } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { formatBytes } from "../../shared/format.ts";
-import { groupUrlName, type GroupUrlParts } from "../../shared/groupUrls.ts";
 import { MAX_BOOK_UPLOAD_BYTES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import type { SourceHealth } from "../../shared/types/sourceHealth.ts";
 import { inspectSource } from "../logic/sources/checkHealth.ts";
-// The reader and the presence modal both import this outright, so it is in the
-// bundle either way; loading it lazily here only split the graph on paper.
 import { putCachedSource } from "../logic/groups/sourceCache.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { inlineEditView } from "./inlineEdit.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
+import { type RaisedToast, errorToast } from "./toast.ts";
 
 const ACCEPT = ".epub,application/epub+zip,.pdf,application/pdf";
 
-/**
- * The Model stays JSON-serializable, so the chosen file never lands in it. It
- * rides a Message into a Command, is parked here under a token, and is read back
- * by the Command that finally sends the bytes. Only the token travels through
- * update, and a fresh choice replaces the previous file rather than piling up.
- */
-const selectedFiles = new Map<string, File>();
-
-const rememberSelectedFile = (token: string, file: File): void => {
-  selectedFiles.clear();
-  selectedFiles.set(token, file);
-};
-
-interface InspectionProgress {
-  readonly token: string;
-  readonly percent: number;
-}
-
-const INSPECTION_PROGRESS_EVENT = "inspection-progress";
-
-/** A Command answers with one Message, so how far `InspectBook` has got goes out
- *  as events that a Subscription turns into Messages. */
-const inspections = new EventTarget();
-
-/** A book reports every page or chapter; only a changed percent is worth a render. */
-const announceProgress = (token: string): ((fraction: number) => void) => {
-  let announced = 0;
-  return (fraction) => {
-    const percent = Math.round(fraction * 100);
-    if (percent === announced) return;
-    announced = percent;
-    const detail: InspectionProgress = { token, percent };
-    inspections.dispatchEvent(new CustomEvent(INSPECTION_PROGRESS_EVENT, { detail }));
-  };
-};
-
-const BookCapabilities = Schema.Struct({
-  selectableText: Schema.Boolean,
-  textAnchors: Schema.Boolean,
-  rectAnchors: Schema.Boolean,
-  pageNavigation: Schema.Boolean,
-});
-
-const BookHealthIssue = Schema.Struct({ code: Schema.String, message: Schema.String });
-
-/**
- * `SourceHealth` is a union whose error arm carries no capabilities; flattened
- * here so the Model is one shape. An erroring book has no capabilities to show
- * and its issues read as problems, which is the only branch the rows care about.
- */
-export const BookHealth = Schema.Struct({
+const HealthRow = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
   status: Schema.Literals(["ok", "warn", "error"]),
-  capabilities: Schema.NullOr(BookCapabilities),
-  issues: Schema.Array(BookHealthIssue),
 });
-export type BookHealth = typeof BookHealth.Type;
+type HealthRow = typeof HealthRow.Type;
 
 export const InspectedBook = Schema.Struct({
-  token: Schema.String,
-  fileName: Schema.String,
-  fileSize: Schema.Number,
   title: Schema.NullOr(Schema.String),
   author: Schema.NullOr(Schema.String),
   wordCount: Schema.NullOr(Schema.Number),
   cover: Schema.NullOr(Schema.String),
-  health: BookHealth,
+  readable: Schema.Boolean,
+  health: Schema.Array(HealthRow),
 });
 export type InspectedBook = typeof InspectedBook.Type;
 
+const BookFieldEdit = Schema.Struct({
+  field: Schema.Literals(["title", "author"]),
+  draft: Schema.String,
+});
+
 export const UploadModel = Schema.Struct({
   status: Schema.Literals(["idle", "checking", "ready", "uploading"]),
-  /** The file the reader picked last. An earlier, slower inspection can finish
-   *  after it, and adopting that one would upload a book they replaced. */
-  inspectingToken: Schema.NullOr(Schema.String),
+  file: Schema.NullOr(FoldkitFile.File),
   inspectedPercent: Schema.Number,
   inspected: Schema.NullOr(InspectedBook),
   error: Schema.NullOr(Schema.String),
   dragging: Schema.Boolean,
-  /** React's `RenamableText` keeps its own editing state; here the modal owns it
-   *  so the title and author cells stay serializable. */
-  editingField: Schema.NullOr(Schema.Literals(["title", "author"])),
-  editDraft: Schema.String,
+  editing: Schema.NullOr(BookFieldEdit),
 });
 export type UploadModel = typeof UploadModel.Type;
 
 export const initialUploadModel = (): UploadModel => ({
   status: "idle",
-  inspectingToken: null,
+  file: null,
   inspectedPercent: 0,
   inspected: null,
   error: null,
   dragging: false,
-  editingField: null,
-  editDraft: "",
+  editing: null,
 });
 
-export const DraggedOverBookDrop = m("DraggedOverBookDrop");
-export const LeftBookDrop = m("LeftBookDrop");
-export const SelectedBookFile = m("SelectedBookFile", { file: FoldkitFile.File });
-export const AdvancedBookInspection = m("AdvancedBookInspection", {
-  token: Schema.String,
-  percent: Schema.Number,
+/** The replies name their file: the reader may have picked another by the time they arrive. */
+const ForFile = { file: FoldkitFile.File };
+
+const DraggedBook = m("DraggedBook", { over: Schema.Boolean });
+export const SelectedBookFile = m("SelectedBookFile", ForFile);
+const AdvancedBookInspection = m("AdvancedBookInspection", { ...ForFile, percent: Schema.Number });
+export const CompletedBookInspection = m("CompletedBookInspection", {
+  ...ForFile,
+  book: InspectedBook,
 });
-export const CompletedBookInspection = m("CompletedBookInspection", { book: InspectedBook });
-export const FailedBookInspection = m("FailedBookInspection", {
-  token: Schema.String,
-  message: Schema.String,
-});
-export const StartedBookFieldEdit = m("StartedBookFieldEdit", {
-  field: Schema.Literals(["title", "author"]),
-});
-export const ChangedBookFieldDraft = m("ChangedBookFieldDraft", { value: Schema.String });
-export const CancelledBookFieldEdit = m("CancelledBookFieldEdit");
+const FailedBookInspection = m("FailedBookInspection", { ...ForFile, message: Schema.String });
+export const EditedBookField = m("EditedBookField", { editing: Schema.NullOr(BookFieldEdit) });
 export const CommittedBookFieldEdit = m("CommittedBookFieldEdit");
 export const SubmittedBookUpload = m("SubmittedBookUpload", { groupRef: Schema.String });
 export const UploadedBook = m("UploadedBook", {
+  ...ForFile,
   groupRef: Schema.String,
-  token: Schema.String,
   sourceId: Schema.String,
 });
-export const FailedBookUpload = m("FailedBookUpload", {
-  token: Schema.String,
-  message: Schema.String,
-});
+export const FailedBookUpload = m("FailedBookUpload", { ...ForFile, message: Schema.String });
 
-export const UploadMessage = Schema.Union([
-  DraggedOverBookDrop,
-  LeftBookDrop,
+const UploadMessage = Schema.Union([
+  DraggedBook,
   SelectedBookFile,
   AdvancedBookInspection,
   CompletedBookInspection,
   FailedBookInspection,
-  StartedBookFieldEdit,
-  ChangedBookFieldDraft,
-  CancelledBookFieldEdit,
+  EditedBookField,
   CommittedBookFieldEdit,
   SubmittedBookUpload,
   UploadedBook,
@@ -162,286 +97,175 @@ export type UploadMessage = typeof UploadMessage.Type;
 
 export const isUploadMessage = tagGuard(UploadMessage);
 
-const bookHealth = (health: SourceHealth): BookHealth =>
-  health.status === "error"
-    ? { status: "error", capabilities: null, issues: health.errors }
-    : {
-        status: health.status,
-        capabilities: health.capabilities,
-        issues: health.status === "warn" ? health.warnings : [],
-      };
+const healthRows = (health: SourceHealth): readonly HealthRow[] => {
+  if (health.status === "error")
+    return health.errors.map(({ message }) => ({
+      label: "Problem",
+      value: message,
+      status: "error",
+    }));
+  const { selectableText, textAnchors, rectAnchors, pageNavigation } = health.capabilities;
+  const capability = (label: string, has: boolean): HealthRow => ({
+    label,
+    value: has ? "yes" : "no",
+    status: has ? "ok" : "error",
+  });
+  const warnings = health.status === "warn" ? health.warnings : [];
+  return [
+    capability("Selectable text", selectableText),
+    capability("Text anchors", textAnchors),
+    capability("Position anchors", rectAnchors),
+    capability("Page navigation", pageNavigation),
+    ...warnings.map(
+      ({ message }): HealthRow => ({ label: "Warning", value: message, status: "warn" }),
+    ),
+  ];
+};
 
-// An open reader can outlive a deployment's hashed assets. Keep inspection in
-// the application graph so choosing a book cannot fetch a retired inspector chunk.
-export const InspectBook = Command.define("InspectBook", {
-  args: { token: Schema.String, file: FoldkitFile.File },
-  messages: [CompletedBookInspection, FailedBookInspection],
-  execute: ({ token, file }) =>
-    Effect.promise(() => {
-      rememberSelectedFile(token, file);
-      return inspectSource(file, announceProgress(token));
-    }).pipe(
-      Effect.map((inspection) =>
+type InspectionMessage =
+  | typeof AdvancedBookInspection.Type
+  | typeof CompletedBookInspection.Type
+  | typeof FailedBookInspection.Type;
+
+/** Every page or chapter is reported; only a changed percent is worth a render. */
+const inspectBook = (file: File) =>
+  Stream.callback<InspectionMessage>((messages) =>
+    Effect.gen(function* () {
+      let announced = 0;
+      const inspection = yield* Effect.promise(() =>
+        inspectSource(file, (fraction) => {
+          const percent = Math.round(fraction * 100);
+          if (percent === announced) return;
+          announced = percent;
+          Queue.offerUnsafe(messages, AdvancedBookInspection({ file, percent }));
+        }),
+      );
+      yield* Queue.offer(
+        messages,
         inspection.ok
           ? CompletedBookInspection({
+              file,
               book: {
-                token,
-                fileName: file.name,
-                fileSize: file.size,
                 ...inspection.metadata,
-                health: bookHealth(inspection.health),
+                readable: inspection.health.status !== "error",
+                health: healthRows(inspection.health),
               },
             })
-          : FailedBookInspection({ token, message: inspection.message }),
-      ),
-    ),
-});
+          : FailedBookInspection({ file, message: inspection.message }),
+      );
+    }),
+  );
+
+/** Browser files have no fields of their own, so any two would compare as equal. */
+const CheckedFile = FoldkitFile.File.pipe(Schema.overrideToEquivalence(() => (a, b) => a === b));
 
 export const makeUploadSubscriptions = <Model>(selectUpload: (model: Model) => UploadModel) =>
-  Subscription.make<Model, typeof AdvancedBookInspection.Type>()((entry) => ({
-    bookInspectionProgress: entry(
-      { checking: Schema.Boolean },
+  Subscription.make<Model, InspectionMessage>()((entry) => ({
+    bookInspection: entry(
+      { checking: Schema.NullOr(CheckedFile) },
       {
-        modelToDependencies: (model) => ({ checking: selectUpload(model).status === "checking" }),
+        modelToDependencies: (model) => {
+          const { status, file } = selectUpload(model);
+          return { checking: status === "checking" ? file : null };
+        },
         dependenciesToStream: ({ checking }) =>
-          Stream.when(
-            Subscription.fromEvent<
-              CustomEvent<InspectionProgress>,
-              typeof AdvancedBookInspection.Type
-            >({
-              target: inspections,
-              type: INSPECTION_PROGRESS_EVENT,
-              toMessage: ({ detail }) => AdvancedBookInspection(detail),
-            }),
-            Effect.sync(() => checking),
-          ),
+          checking === null ? Stream.empty : inspectBook(checking),
       },
     ),
   }));
 
-/**
- * The book rides the generated client on the shared contract as a multipart
- * part, so the browser streams it from disk and the file never lands in the
- * Model. The reader opens the book straight after uploading it, so the bytes go
- * into the source cache rather than being fetched back down again.
- */
-export const UploadBook = Command.define("UploadBook", {
+/** The reader opens the book straight after uploading it, so the bytes go into the
+ *  source cache rather than being fetched back down again. */
+const UploadBook = Command.define("UploadBook", {
   args: {
+    ...ForFile,
     groupRef: Schema.String,
-    token: Schema.String,
     title: Schema.NullOr(Schema.String),
     author: Schema.NullOr(Schema.String),
     wordCount: Schema.NullOr(Schema.Number),
   },
   messages: [UploadedBook, FailedBookUpload],
-  execute: ({ groupRef, token, title, author, wordCount }) => {
-    const failed = (message: string) => Effect.succeed(FailedBookUpload({ token, message }));
-    const file = selectedFiles.get(token);
-    if (file === undefined) {
-      return failed("no_file");
-    }
+  execute: ({ groupRef, file, title, author, wordCount }) => {
+    const failed = (message: string) => () => Effect.succeed(FailedBookUpload({ file, message }));
     const payload = new FormData();
     payload.append(UPLOAD_FILE_FIELD, file);
-    // The metadata rides headers rather than the body so the part stays the file
-    // itself, and a field the reader left empty is left off rather than sent blank.
     const headers: Record<string, string> = {};
-    if (title !== null && title !== "") headers["x-source-title"] = encodeURIComponent(title);
-    if (author !== null && author !== "") headers["x-source-author"] = encodeURIComponent(author);
+    if (title) headers["x-source-title"] = encodeURIComponent(title);
+    if (author) headers["x-source-author"] = encodeURIComponent(author);
     if (wordCount !== null) headers["x-source-word-count"] = String(wordCount);
-    return bookclubClient.pipe(
-      Effect.flatMap((client) =>
-        client.groups.uploadBook({ params: { groupRef }, headers, payload }),
-      ),
-      Effect.flatMap(({ hash }) =>
-        Effect.promise(async () => {
-          try {
-            await putCachedSource(hash, file);
-          } catch {
-            // A book that failed to cache is still uploaded; it downloads again.
-          }
-          return UploadedBook({ groupRef, token, sourceId: hash });
-        }),
-      ),
-      Effect.catchTag("Unauthenticated", () =>
+    return Effect.gen(function* () {
+      const client = yield* bookclubClient;
+      const { hash } = yield* client.groups.uploadBook({ params: { groupRef }, headers, payload });
+      // A book that failed to cache is still uploaded; it downloads again.
+      yield* Effect.ignore(Effect.tryPromise(() => putCachedSource(hash, file)));
+      return UploadedBook({ groupRef, file, sourceId: hash });
+    }).pipe(
+      Effect.catchTag(
+        "Unauthenticated",
         failed("Your session expired. Sign in again to upload this book."),
       ),
-      Effect.catchTag("Forbidden", () =>
+      Effect.catchTag(
+        "Forbidden",
         failed("You no longer have permission to upload books to this club."),
       ),
-      Effect.catchTag("TooLarge", () =>
+      Effect.catchTag(
+        "TooLarge",
         failed(`That book is over the ${formatBytes(MAX_BOOK_UPLOAD_BYTES)} limit.`),
       ),
-      Effect.catch(() => failed("Couldn't upload that file. Try again.")),
+      Effect.catch(failed("Couldn't upload that file. Try again.")),
     );
   },
 });
 
-const isBusy = (model: UploadModel): boolean =>
-  model.status === "checking" || model.status === "uploading";
-
-/** An upload outlives its modal, and a reopened modal may already hold another book. */
-export const showsBook = (model: UploadModel, token: string): boolean =>
-  model.inspected?.token === token;
-
-export const canUploadBook = (model: UploadModel): boolean =>
-  model.inspected !== null && model.inspected.health.status !== "error";
-
-type EditableField = NonNullable<UploadModel["editingField"]>;
-
 export const updateUpload = (
   model: UploadModel,
   message: UploadMessage,
-): Update.Return<UploadModel, UploadMessage> => {
+): Update.Return<UploadModel, UploadMessage | typeof RaisedToast.Type> => {
   switch (message._tag) {
-    case "DraggedOverBookDrop":
-      return [{ ...model, dragging: true }, []];
-    case "LeftBookDrop":
-      return [{ ...model, dragging: false }, []];
-    case "SelectedBookFile": {
-      if (model.status === "uploading") return [model, []];
-      const token = crypto.randomUUID();
-      return [
-        { ...initialUploadModel(), status: "checking", inspectingToken: token },
-        [InspectBook({ token, file: message.file })],
-      ];
-    }
+    case "DraggedBook":
+      return [{ ...model, dragging: message.over }, []];
+    case "SelectedBookFile":
+      return model.status === "uploading"
+        ? [model, []]
+        : [{ ...initialUploadModel(), status: "checking", file: message.file }, []];
     case "AdvancedBookInspection":
-      return model.status === "checking" && message.token === model.inspectingToken
+      return message.file === model.file
         ? [{ ...model, inspectedPercent: message.percent }, []]
         : [model, []];
     case "CompletedBookInspection":
-      return message.book.token === model.inspectingToken
-        ? [{ ...model, status: "ready", inspected: message.book, error: null }, []]
+      return message.file === model.file
+        ? [{ ...model, status: "ready", inspected: message.book }, []]
         : [model, []];
     case "FailedBookInspection":
-      return message.token === model.inspectingToken
-        ? [{ ...model, status: "idle", inspected: null, error: message.message }, []]
+      return message.file === model.file
+        ? [{ ...model, status: "idle", error: message.message }, []]
         : [model, []];
-    case "StartedBookFieldEdit":
-      return [
-        {
-          ...model,
-          editingField: message.field,
-          editDraft: model.inspected === null ? "" : (model.inspected[message.field] ?? ""),
-        },
-        [],
-      ];
-    case "ChangedBookFieldDraft":
-      return [{ ...model, editDraft: message.value }, []];
-    case "CancelledBookFieldEdit":
-      return [{ ...model, editingField: null, editDraft: "" }, []];
+    case "EditedBookField":
+      return [{ ...model, editing: message.editing }, []];
     case "CommittedBookFieldEdit": {
-      const { inspected, editingField } = model;
-      if (inspected === null || editingField === null) {
-        return [{ ...model, editingField: null, editDraft: "" }, []];
-      }
-      const next = model.editDraft.trim();
-      const unchanged = next === (inspected[editingField] ?? "");
-      return [
-        {
-          ...model,
-          inspected: unchanged ? inspected : { ...inspected, [editingField]: next || null },
-          editingField: null,
-          editDraft: "",
-        },
-        [],
-      ];
+      const { inspected, editing } = model;
+      if (inspected === null || editing === null) return [model, []];
+      const value = editing.draft.trim() || null;
+      return [{ ...model, editing: null, inspected: { ...inspected, [editing.field]: value } }, []];
     }
     case "SubmittedBookUpload": {
-      const book = model.inspected;
-      if (book === null || !canUploadBook(model) || isBusy(model)) return [model, []];
+      const { file, inspected } = model;
+      if (file === null || !inspected?.readable || model.status !== "ready") return [model, []];
+      const { title, author, wordCount } = inspected;
       return [
         { ...model, status: "uploading" },
-        [
-          UploadBook({
-            groupRef: message.groupRef,
-            token: book.token,
-            title: book.title,
-            author: book.author,
-            wordCount: book.wordCount,
-          }),
-        ],
+        [UploadBook({ groupRef: message.groupRef, file, title, author, wordCount })],
       ];
     }
     case "UploadedBook":
-      // The book is stored; the club reloads and the modal closes on the host's
-      // side, so what is left here is a modal ready to take the next book.
-      return [showsBook(model, message.token) ? initialUploadModel() : model, []];
+      return [message.file === model.file ? initialUploadModel() : model, []];
     case "FailedBookUpload":
-      return showsBook(model, message.token)
-        ? [{ ...model, status: "ready", error: message.message }, []]
-        : [model, []];
+      return [
+        message.file === model.file ? { ...model, status: "ready", error: message.message } : model,
+        [errorToast("Upload failed", message.message)],
+      ];
   }
 };
-
-interface InfoRow {
-  readonly key: string;
-  readonly label: string;
-  readonly value: string;
-  readonly editable?: EditableField;
-  readonly placeholder?: string;
-  readonly status?: "ok" | "warn" | "error";
-}
-
-const CAPABILITY_ROWS: readonly {
-  readonly key: keyof typeof BookCapabilities.Type;
-  readonly label: string;
-}[] = [
-  { key: "selectableText", label: "Selectable text" },
-  { key: "textAnchors", label: "Text anchors" },
-  { key: "rectAnchors", label: "Position anchors" },
-  { key: "pageNavigation", label: "Page navigation" },
-];
-
-const healthRows = (health: BookHealth): readonly InfoRow[] => {
-  if (health.status === "error") {
-    return health.issues.map((issue) => ({
-      key: `error:${issue.code}`,
-      label: "Problem",
-      value: issue.message,
-      status: "error" as const,
-    }));
-  }
-  const capabilities = health.capabilities;
-  return [
-    ...(capabilities === null
-      ? []
-      : CAPABILITY_ROWS.map(({ key, label }) => ({
-          key: `capability:${key}`,
-          label,
-          value: capabilities[key] ? "yes" : "no",
-          status: capabilities[key] ? ("ok" as const) : ("error" as const),
-        }))),
-    ...health.issues.map((issue) => ({
-      key: `warning:${issue.code}`,
-      label: "Warning",
-      value: issue.message,
-      status: "warn" as const,
-    })),
-  ];
-};
-
-const infoRows = (book: InspectedBook): readonly InfoRow[] => [
-  {
-    key: "title",
-    label: "Title",
-    value: book.title ?? "",
-    editable: "title",
-    placeholder: "untitled",
-  },
-  {
-    key: "author",
-    label: "Author",
-    value: book.author ?? "",
-    editable: "author",
-    placeholder: "unknown",
-  },
-  ...(book.wordCount === null
-    ? []
-    : [{ key: "words", label: "Words", value: book.wordCount.toLocaleString() }]),
-  { key: "size", label: "Size", value: formatBytes(book.fileSize) },
-  ...healthRows(book.health),
-];
 
 const uploadIcon = <Message>(h: HtmlBuilder<Message>): Html =>
   h.svg(
@@ -473,61 +297,51 @@ const uploadIcon = <Message>(h: HtmlBuilder<Message>): Html =>
     ],
   );
 
-export interface UploadViewContext<Message> {
-  /** The club itself rather than a reference to it: the server resolves a club
-   *  by the segment after the last `-`, so the reference is built here. */
-  readonly group: GroupUrlParts;
-  readonly onClose: Message;
-}
-
 /** Clearing the picker must not throw the inspected book away. */
-const chooseBook = (files: readonly File[]): UploadMessage =>
-  files[0] === undefined ? LeftBookDrop() : SelectedBookFile({ file: files[0] });
+const chooseBook = ([file]: readonly File[]): UploadMessage =>
+  file === undefined ? DraggedBook({ over: false }) : SelectedBookFile({ file });
 
 export const uploadView = <Message>(
   model: UploadModel,
-  { group, onClose }: UploadViewContext<Message>,
+  { groupRef, onClose }: { readonly groupRef: string; readonly onClose: Message },
   h: HtmlBuilder<Message | UploadMessage>,
 ): Html => {
-  const book = model.inspected;
-  const busy = isBusy(model);
-  const groupRef = groupUrlName(group);
+  const { file, inspected: book, editing } = model;
 
-  const editableCell = (row: InfoRow, field: EditableField): Html =>
-    model.editingField === field
-      ? h.input([
-          h.Class("upload-info-edit"),
-          h.Autofocus(true),
-          h.Value(model.editDraft),
-          h.AriaLabel(row.label.toLowerCase()),
-          ...(row.placeholder === undefined ? [] : [h.Placeholder(row.placeholder)]),
-          h.OnInput((value) => ChangedBookFieldDraft({ value })),
-          h.OnBlur(CommittedBookFieldEdit()),
-          h.OnKeyDownPreventDefault((key) =>
-            key === "Enter"
-              ? Option.some(CommittedBookFieldEdit())
-              : key === "Escape"
-                ? Option.some(CancelledBookFieldEdit())
-                : Option.none(),
-          ),
-        ])
-      : h.span(
-          [
-            h.Title(`Double-click to edit ${row.label.toLowerCase()}`),
-            h.OnDoubleClick(StartedBookFieldEdit({ field })),
-          ],
-          [row.value === "" ? (row.placeholder ?? "") : row.value],
-        );
-
-  const infoRow = (row: InfoRow): Html =>
+  const infoRow = (label: string, value: string | Html, status?: HealthRow["status"]): Html =>
     h.div(
-      [h.Key(row.key), h.Class("upload-info-row")],
+      [h.Class("upload-info-row")],
       [
-        h.dt([], [row.label]),
-        h.dd(row.status === undefined ? [] : [h.Class(`upload-status--${row.status}`)], [
-          row.editable === undefined ? row.value : editableCell(row, row.editable),
-        ]),
+        h.dt([], [label]),
+        h.dd(status === undefined ? [] : [h.Class(`upload-status--${status}`)], [value]),
       ],
+    );
+
+  const editableRow = (
+    label: string,
+    field: "title" | "author",
+    value: string,
+    placeholder: string,
+  ): Html =>
+    infoRow(
+      label,
+      editing?.field === field
+        ? inlineEditView<Message | UploadMessage>(h, {
+            className: "upload-info-edit",
+            label: field,
+            value: editing.draft,
+            attributes: [h.Placeholder(placeholder)],
+            onInput: (draft) => EditedBookField({ editing: { field, draft } }),
+            onCommit: CommittedBookFieldEdit(),
+            onCancel: EditedBookField({ editing: null }),
+          })
+        : h.span(
+            [
+              h.Title(`Double-click to edit ${field}`),
+              h.OnDoubleClick(EditedBookField({ editing: { field, draft: value } })),
+            ],
+            [value || placeholder],
+          ),
     );
 
   return modalView<Message | UploadMessage>(
@@ -540,8 +354,8 @@ export const uploadView = <Message>(
           h.label(
             [
               h.Class(model.dragging ? "upload-drop is-dragging" : "upload-drop"),
-              h.OnDragOver(DraggedOverBookDrop()),
-              h.OnDragLeave(LeftBookDrop()),
+              h.OnDragOver(DraggedBook({ over: true })),
+              h.OnDragLeave(DraggedBook({ over: false })),
               h.OnDropFiles(chooseBook),
             ],
             [
@@ -550,13 +364,13 @@ export const uploadView = <Message>(
                 : uploadIcon(h),
               h.span(
                 [h.Class("upload-drop-label")],
-                [book === null ? "attach book here" : book.fileName],
+                [book === null || file === null ? "attach book here" : file.name],
               ),
               h.span([h.Class("upload-drop-hint")], ["supported filetypes: pdf, epub"]),
               h.input([
                 h.Type("file"),
                 h.Accept(ACCEPT),
-                h.Disabled(busy),
+                h.Disabled(model.status === "checking" || model.status === "uploading"),
                 h.Hidden(true),
                 h.OnFileChange(chooseBook),
               ]),
@@ -591,13 +405,26 @@ export const uploadView = <Message>(
                 ],
               )
             : null,
-          book === null
+          book === null || file === null
             ? null
             : h.div(
                 [h.Class("upload-info")],
                 [
                   h.h2([h.Class("upload-info-head")], ["upload info"]),
-                  h.dl([h.Class("upload-info-table")], infoRows(book).map(infoRow)),
+                  h.dl(
+                    [h.Class("upload-info-table")],
+                    [
+                      editableRow("Title", "title", book.title ?? "", "untitled"),
+                      editableRow("Author", "author", book.author ?? "", "unknown"),
+                      book.wordCount === null
+                        ? null
+                        : infoRow("Words", book.wordCount.toLocaleString()),
+                      infoRow("Size", formatBytes(file.size)),
+                      ...book.health.map(({ label, value, status }) =>
+                        infoRow(label, value, status),
+                      ),
+                    ],
+                  ),
                 ],
               ),
           h.div(
@@ -607,7 +434,7 @@ export const uploadView = <Message>(
                 [
                   h.Type("button"),
                   h.Class("primary upload-submit"),
-                  h.Disabled(!canUploadBook(model) || busy),
+                  h.Disabled(!book?.readable || model.status !== "ready"),
                   h.OnClick(SubmittedBookUpload({ groupRef })),
                   h.Title("Upload book"),
                 ],

@@ -4,12 +4,11 @@ import { expect, it } from "vitest";
 import {
   CreatedGroup,
   LoadedGroup,
-  LoadedSession,
   Navigated,
-  SignedOut,
   update,
   type Model,
 } from "../../client/foldkit/application.ts";
+import { LoadedSession, SignedOut } from "../../client/foldkit/login.ts";
 import { ChangedNoteDraft } from "../../client/foldkit/mounts/lexical.ts";
 import { DiscardNoteImage, UploadedNoteImage } from "../../client/foldkit/notes.ts";
 import { Club, Home } from "../../client/foldkit/routes.ts";
@@ -28,6 +27,7 @@ const enter = (model: Model, publicId: string) => {
       group: club(publicId),
       membership: { isMember: true, role: "member" },
       members: [],
+      lastSourceId: null,
     }),
   );
 };

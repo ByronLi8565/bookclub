@@ -286,9 +286,15 @@ test("Commands · the palette follows the theme while reading an EPUB", async ({
   await assertHealthy();
 });
 
-test("Theme · every text field stays legible in the dark theme", async ({ page }) => {
+test("Theme · a dark theme chosen elsewhere arrives on tab return and keeps every text field legible", async ({
+  page,
+}) => {
   await openClub(page);
-  await runCommand(page, "dark theme", "Use Dark theme");
+  const { prefs } = await (await page.context().request.get("/me/prefs")).json();
+  await page
+    .context()
+    .request.put("/me/prefs", { data: { prefs: { ...prefs, appearance: { themeId: "dark" } } } });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const expectLegible = async (field: Locator) => {
     await expect(field).toHaveCSS("color", "rgb(242, 242, 242)");
     await expect(field).toHaveCSS("background-color", "rgb(36, 36, 36)");

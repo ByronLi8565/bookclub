@@ -19,7 +19,7 @@ vi.stubGlobal("fetch", (input: string | URL, init?: RequestInit) =>
 );
 
 const { LoadSession, LoadedSession, NoSession, SignOut, SignedOut } =
-  await import("../../client/foldkit/application.ts");
+  await import("../../client/foldkit/login.ts");
 const { setSessionToken } = await import("../../client/logic/net/api.ts");
 
 const user = { id: "reader-1", email: "reader@example.com", name: "Reader" };

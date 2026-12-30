@@ -13,12 +13,15 @@ import {
 } from "./userCommands.ts";
 
 export const PaletteModel = Schema.Struct({
+  /** It covers whatever overlay is up rather than replacing it. */
+  open: Schema.Boolean,
   query: Schema.String,
   selected: Schema.Number,
   history: CommandHistory,
 });
 export type PaletteModel = typeof PaletteModel.Type;
 export const initialPaletteModel = (): PaletteModel => ({
+  open: false,
   query: "",
   selected: 0,
   history: readCommandHistory(),
@@ -81,12 +84,12 @@ const FocusCommandPalette = Mount.define(
   ).pipe(Effect.andThen(Effect.never)),
 );
 
-export const makePaletteSubscriptions = <Model>(isOpen: (model: Model) => boolean) =>
+export const makePaletteSubscriptions = <Model>(selectPalette: (model: Model) => PaletteModel) =>
   Subscription.make<Model, PaletteMessage>()((entry) => ({
     commandPaletteKeyboard: entry(
       { open: Schema.Boolean },
       {
-        modelToDependencies: (model) => ({ open: isOpen(model) }),
+        modelToDependencies: (model) => ({ open: selectPalette(model).open }),
         keepAliveEquivalence: () => true,
         dependenciesToStream: (_, readDependencies) =>
           Subscription.fromEventFilterMap<KeyboardEvent, PaletteMessage>({

@@ -16,46 +16,53 @@ import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { downloadFile } from "../logic/files/browserDownload.ts";
-import { bookclubClient } from "../logic/net/bookclubClient.ts";
+import { requestApi } from "../logic/net/bookclubClient.ts";
 import { isNative } from "../logic/net/api.ts";
 import { buttonView } from "./button.ts";
 import { confirmRowView } from "./confirmRow.ts";
 import { toolIconView, trashIconView } from "./icons.ts";
+import { type InviteMessage, type InviteModel, inviteControlsView } from "./invite.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView } from "./modal.ts";
 import { radioMenuView } from "./radioMenu.ts";
 import { sessionImageView } from "./sessionImage.ts";
-import { counted } from "./settings.ts";
+import {
+  type SettingsMessage,
+  type SettingsModel,
+  backupControlsView,
+  counted,
+} from "./settings.ts";
 import { textSubmitView } from "./textSubmit.ts";
-import { ChangedNoteAgentPresence } from "./resources/noteAgent.ts";
+import { type RaisedToast, errorToast } from "./toast.ts";
+import type { ChangedNoteAgentPresence } from "./resources/noteAgent.ts";
 
-const OnlinePeers = ChangedNoteAgentPresence.fields.peers;
-/** The peer shape the note-agent socket publishes; presence never opens its own. */
-export type OnlinePeer = (typeof OnlinePeers.Type)[number];
+type OnlinePeers = (typeof ChangedNoteAgentPresence.Type)["peers"];
 
-const PendingBookDelete = Schema.Struct({ sourceId: Schema.String, title: Schema.String });
+const RoleChange = Schema.Struct({ memberId: Schema.String, role: GroupRoleSchema });
+const BookTools = Schema.Struct({
+  sourceId: Schema.String,
+  author: Schema.String,
+  saving: Schema.Boolean,
+});
+/** Asked twice: a popover on the row, then a modal that wants the title typed out. */
+const BookDelete = Schema.Struct({
+  sourceId: Schema.String,
+  title: Schema.String,
+  typedTitle: Schema.NullOr(Schema.String),
+});
 
 const PresencePage = Schema.Literals(["people", "books", "images"]);
 
-/** `update` has no view context, so the club reference every server call needs
- *  travels in the Model. */
 export const PresenceModel = Schema.Struct({
   groupRef: Schema.String,
   page: PresencePage,
   openRoleMenuId: Schema.NullOr(Schema.String),
-  pendingRoleMemberId: Schema.NullOr(Schema.String),
-  pendingRole: Schema.NullOr(GroupRoleSchema),
+  roleChange: Schema.NullOr(RoleChange),
   savingRole: Schema.Boolean,
+  tools: Schema.NullOr(BookTools),
+  bookDelete: Schema.NullOr(BookDelete),
   /** The book or image whose deletion is in flight. */
   deletingId: Schema.NullOr(Schema.String),
-  /** The book whose inline `.delete-confirm` popover is open. */
-  confirmingDeleteSourceId: Schema.NullOr(Schema.String),
-  pendingBookDelete: Schema.NullOr(PendingBookDelete),
-  bookDeleteTitleDraft: Schema.String,
-  editingMetadataSourceId: Schema.NullOr(Schema.String),
-  authorDraft: Schema.String,
-  savingAuthor: Schema.Boolean,
-  /** Every book whose copy is on its way: the tools can move on to another meanwhile. */
   downloadingSourceIds: Schema.Array(Schema.String),
   images: Schema.NullOr(Schema.Array(GroupImage)),
   imageError: Schema.NullOr(Schema.String),
@@ -63,252 +70,219 @@ export const PresenceModel = Schema.Struct({
 });
 export type PresenceModel = typeof PresenceModel.Type;
 
-export const initialPresenceModel = (): PresenceModel => ({
-  groupRef: "",
+export const initialPresenceModel = (groupRef = ""): PresenceModel => ({
+  groupRef,
   page: "people",
   openRoleMenuId: null,
-  pendingRoleMemberId: null,
-  pendingRole: null,
+  roleChange: null,
   savingRole: false,
+  tools: null,
+  bookDelete: null,
   deletingId: null,
-  confirmingDeleteSourceId: null,
-  pendingBookDelete: null,
-  bookDeleteTitleDraft: "",
-  editingMetadataSourceId: null,
-  authorDraft: "",
-  savingAuthor: false,
   downloadingSourceIds: [],
   images: null,
   imageError: null,
   visibleImages: [],
 });
 
-export const OpenedPresence = m("OpenedPresence", { groupRef: Schema.String });
-export const ChangedPresencePage = m("ChangedPresencePage", { page: PresencePage });
+const OfClub = { groupRef: Schema.String };
+const OfBook = { ...OfClub, sourceId: Schema.String };
 
-export const ToggledRoleMenu = m("ToggledRoleMenu", { memberId: Schema.String });
-export const ChoseMemberRole = m("ChoseMemberRole", {
-  memberId: Schema.String,
-  role: GroupRoleSchema,
-});
-export const CancelledRoleChange = m("CancelledRoleChange");
-export const ConfirmedRoleChange = m("ConfirmedRoleChange");
+export const OpenedPresence = m("OpenedPresence", OfClub);
+const ChangedPresencePage = m("ChangedPresencePage", { page: PresencePage });
+const ToggledRoleMenu = m("ToggledRoleMenu", { memberId: Schema.String });
+const ChoseRoleChange = m("ChoseRoleChange", { roleChange: Schema.NullOr(RoleChange) });
+const ConfirmedRoleChange = m("ConfirmedRoleChange");
 export const ChangedMemberRole = m("ChangedMemberRole", {
-  groupRef: Schema.String,
+  ...OfClub,
   members: Schema.Array(RosterEntry),
 });
-export const FailedRoleChange = m("FailedRoleChange", { groupRef: Schema.String });
-
-export const ToggledBookTools = m("ToggledBookTools", {
-  sourceId: Schema.String,
-  author: Schema.NullOr(Schema.String),
-});
-export const ChangedBookAuthor = m("ChangedBookAuthor", { author: Schema.String });
+export const ChangedBookTools = m("ChangedBookTools", { tools: Schema.NullOr(BookTools) });
 export const SubmittedBookAuthor = m("SubmittedBookAuthor");
-export const SavedBookMetadata = m("SavedBookMetadata", {
-  groupRef: Schema.String,
-  sourceId: Schema.String,
-  group: GroupSummary,
-});
-export const FailedBookMetadata = m("FailedBookMetadata", {
-  groupRef: Schema.String,
-  sourceId: Schema.String,
-});
-export const RequestedBookDownload = m("RequestedBookDownload", { sourceId: Schema.String });
-export const CompletedBookDownload = m("CompletedBookDownload", {
-  groupRef: Schema.String,
-  sourceId: Schema.String,
-});
-export const FailedBookDownload = m("FailedBookDownload", {
-  groupRef: Schema.String,
-  sourceId: Schema.String,
-});
+export const SavedBookMetadata = m("SavedBookMetadata", { ...OfBook, group: GroupSummary });
+const RequestedBookDownload = m("RequestedBookDownload", { sourceId: Schema.String });
+export const CompletedBookDownload = m("CompletedBookDownload", OfBook);
+const ChangedBookDelete = m("ChangedBookDelete", { bookDelete: Schema.NullOr(BookDelete) });
+const SubmittedBookDelete = m("SubmittedBookDelete");
+export const DeletedBook = m("DeletedBook", { ...OfClub, group: GroupSummary });
 
-export const StartedBookDeleteConfirm = m("StartedBookDeleteConfirm", { sourceId: Schema.String });
-export const CancelledBookDeleteConfirm = m("CancelledBookDeleteConfirm");
-export const ConfirmedBookDeleteConfirm = m("ConfirmedBookDeleteConfirm", {
-  sourceId: Schema.String,
-  title: Schema.String,
+const FAILURES = {
+  role: ["Role change failed", "Couldn't change that member's role."],
+  author: ["Save failed", "Couldn't save that author."],
+  delete: ["Delete failed", "Couldn't delete that book."],
+  download: ["Download failed", "Couldn't download that book."],
+} as const;
+export const FailedClubChange = m("FailedClubChange", {
+  ...OfClub,
+  change: Schema.Literals(["role", "author", "delete", "download"]),
+  sourceId: Schema.NullOr(Schema.String),
 });
-export const ChangedBookDeleteTitle = m("ChangedBookDeleteTitle", { title: Schema.String });
-export const CancelledBookDelete = m("CancelledBookDelete");
-export const SubmittedBookDelete = m("SubmittedBookDelete");
-export const DeletedBook = m("DeletedBook", { groupRef: Schema.String, group: GroupSummary });
-export const FailedBookDelete = m("FailedBookDelete", { groupRef: Schema.String });
 
 export const LoadedGroupImages = m("LoadedGroupImages", {
-  groupRef: Schema.String,
-  images: Schema.Array(GroupImage),
+  ...OfClub,
+  images: Schema.NullOr(Schema.Array(GroupImage)),
 });
-export const FailedGroupImages = m("FailedGroupImages", { groupRef: Schema.String });
-export const ToggledImagePreview = m("ToggledImagePreview", { imageId: Schema.String });
-export const RequestedImageDelete = m("RequestedImageDelete", {
+const ToggledImagePreview = m("ToggledImagePreview", { imageId: Schema.String });
+const RequestedImageDelete = m("RequestedImageDelete", {
   imageId: Schema.String,
   index: Schema.Number,
 });
-export const ConfirmedImageDelete = m("ConfirmedImageDelete", { imageId: Schema.String });
-export const DeclinedImageDelete = m("DeclinedImageDelete");
-export const DeletedGroupImage = m("DeletedGroupImage", {
-  groupRef: Schema.String,
-  imageId: Schema.String,
+export const DeletedGroupImage = m("DeletedGroupImage", { ...OfClub, imageId: Schema.String });
+export const KeptGroupImage = m("KeptGroupImage", {
+  ...OfClub,
+  error: Schema.NullOr(Schema.String),
 });
-export const FailedGroupImageDelete = m("FailedGroupImageDelete", { groupRef: Schema.String });
 
-export const PresenceMessage = Schema.Union([
+const PresenceMessage = Schema.Union([
   OpenedPresence,
   ChangedPresencePage,
   ToggledRoleMenu,
-  ChoseMemberRole,
-  CancelledRoleChange,
+  ChoseRoleChange,
   ConfirmedRoleChange,
   ChangedMemberRole,
-  FailedRoleChange,
-  ToggledBookTools,
-  ChangedBookAuthor,
+  ChangedBookTools,
   SubmittedBookAuthor,
   SavedBookMetadata,
-  FailedBookMetadata,
   RequestedBookDownload,
   CompletedBookDownload,
-  FailedBookDownload,
-  StartedBookDeleteConfirm,
-  CancelledBookDeleteConfirm,
-  ConfirmedBookDeleteConfirm,
-  ChangedBookDeleteTitle,
-  CancelledBookDelete,
+  ChangedBookDelete,
   SubmittedBookDelete,
   DeletedBook,
-  FailedBookDelete,
+  FailedClubChange,
   LoadedGroupImages,
-  FailedGroupImages,
   ToggledImagePreview,
   RequestedImageDelete,
-  ConfirmedImageDelete,
-  DeclinedImageDelete,
   DeletedGroupImage,
-  FailedGroupImageDelete,
+  KeptGroupImage,
 ]);
 export type PresenceMessage = typeof PresenceMessage.Type;
 
 export const isPresenceMessage = tagGuard(PresenceMessage);
 
-export const SetMemberRole = Command.define("SetMemberRole", {
-  args: { groupRef: Schema.String, memberId: Schema.String, role: GroupRoleSchema },
-  messages: [ChangedMemberRole, FailedRoleChange],
+const SetMemberRole = Command.define("SetMemberRole", {
+  args: { ...OfClub, ...RoleChange.fields },
+  messages: [ChangedMemberRole, FailedClubChange],
   execute: ({ groupRef, memberId, role }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
+    requestApi(
+      (client) =>
         client.groups.setMemberRole({ params: { groupRef, memberId }, payload: { role } }),
-      ),
-      Effect.map(({ members }) => ChangedMemberRole({ groupRef, members })),
-      Effect.orElseSucceed(() => FailedRoleChange({ groupRef })),
+      ({ members }) => ChangedMemberRole({ groupRef, members }),
+      () => FailedClubChange({ groupRef, change: "role", sourceId: null }),
     ),
 });
 
-export const LoadGroupImages = Command.define("LoadGroupImages", {
-  args: { groupRef: Schema.String },
-  messages: [LoadedGroupImages, FailedGroupImages],
+const LoadGroupImages = Command.define("LoadGroupImages", {
+  args: OfClub,
+  messages: [LoadedGroupImages],
   execute: ({ groupRef }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.images({ params: { groupRef } })),
-      Effect.map(({ images }) => LoadedGroupImages({ groupRef, images })),
-      Effect.orElseSucceed(() => FailedGroupImages({ groupRef })),
+    requestApi(
+      (client) => client.groups.images({ params: { groupRef } }),
+      ({ images }) => LoadedGroupImages({ groupRef, images }),
+      () => LoadedGroupImages({ groupRef, images: null }),
     ),
 });
 
-/** The `window.confirm` prompt is a side effect, so it runs as a Command rather
- *  than inside `update`. */
-export const AskToDeleteImage = Command.define("AskToDeleteImage", {
-  args: { imageId: Schema.String, index: Schema.Number },
-  messages: [ConfirmedImageDelete, DeclinedImageDelete],
-  execute: ({ imageId, index }) =>
-    Effect.sync(() =>
+const DeleteGroupImage = Command.define("DeleteGroupImage", {
+  args: { ...OfClub, imageId: Schema.String, index: Schema.Number },
+  messages: [DeletedGroupImage, KeptGroupImage],
+  execute: ({ groupRef, imageId, index }) =>
+    Effect.suspend(() =>
       globalThis.confirm(`Delete image ${index + 1} from this club and all notes?`)
-        ? ConfirmedImageDelete({ imageId })
-        : DeclinedImageDelete(),
+        ? requestApi(
+            (client) => client.groups.deleteImage({ params: { groupRef, imageId } }),
+            () => DeletedGroupImage({ groupRef, imageId }),
+            () => KeptGroupImage({ groupRef, error: "Could not delete image." }),
+          )
+        : Effect.succeed(KeptGroupImage({ groupRef, error: null })),
     ),
 });
 
-export const DeleteGroupImage = Command.define("DeleteGroupImage", {
-  args: { groupRef: Schema.String, imageId: Schema.String },
-  messages: [DeletedGroupImage, FailedGroupImageDelete],
-  execute: ({ groupRef, imageId }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.deleteImage({ params: { groupRef, imageId } })),
-      Effect.as(DeletedGroupImage({ groupRef, imageId })),
-      Effect.orElseSucceed(() => FailedGroupImageDelete({ groupRef })),
-    ),
-});
-
-export const DeleteGroupBook = Command.define("DeleteGroupBook", {
-  args: { groupRef: Schema.String, sourceId: Schema.String },
-  messages: [DeletedBook, FailedBookDelete],
+const DeleteGroupBook = Command.define("DeleteGroupBook", {
+  args: OfBook,
+  messages: [DeletedBook, FailedClubChange],
   execute: ({ groupRef, sourceId }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) => client.groups.deleteBook({ params: { groupRef, sourceId } })),
-      Effect.map(({ group }) => DeletedBook({ groupRef, group })),
-      Effect.orElseSucceed(() => FailedBookDelete({ groupRef })),
+    requestApi(
+      (client) => client.groups.deleteBook({ params: { groupRef, sourceId } }),
+      ({ group }) => DeletedBook({ groupRef, group }),
+      () => FailedClubChange({ groupRef, change: "delete", sourceId }),
     ),
 });
 
-export const UpdateBookMetadata = Command.define("UpdateBookMetadata", {
-  args: { groupRef: Schema.String, sourceId: Schema.String, author: Schema.NullOr(Schema.String) },
-  messages: [SavedBookMetadata, FailedBookMetadata],
+const UpdateBookMetadata = Command.define("UpdateBookMetadata", {
+  args: { ...OfBook, author: Schema.NullOr(Schema.String) },
+  messages: [SavedBookMetadata, FailedClubChange],
   execute: ({ groupRef, sourceId, author }) =>
-    bookclubClient.pipe(
-      Effect.flatMap((client) =>
+    requestApi(
+      (client) =>
         client.groups.updateBookMetadata({ params: { groupRef, sourceId }, payload: { author } }),
-      ),
-      Effect.map(({ group }) => SavedBookMetadata({ groupRef, sourceId, group })),
-      Effect.orElseSucceed(() => FailedBookMetadata({ groupRef, sourceId })),
+      ({ group }) => SavedBookMetadata({ groupRef, sourceId, group }),
+      () => FailedClubChange({ groupRef, change: "author", sourceId }),
     ),
 });
-
-const fetchBookFile = (groupRef: string, sourceId: string) =>
-  Effect.gen(function* () {
-    const cached = yield* Effect.tryPromise(() => getCachedSource(sourceId));
-    if (cached !== null) return cached;
-    const file = yield* downloadBook(groupRef, sourceId);
-    yield* Effect.tryPromise(() => putCachedSource(sourceId, file));
-    return file;
-  });
 
 /** On the web the copy lands in the browser's downloads; natively the cache the
  *  reader opens from *is* the offline copy, so filling it is the whole job. */
-export const DownloadBookCopy = Command.define("DownloadBookCopy", {
-  args: { groupRef: Schema.String, sourceId: Schema.String },
-  messages: [CompletedBookDownload, FailedBookDownload],
+const DownloadBookCopy = Command.define("DownloadBookCopy", {
+  args: OfBook,
+  messages: [CompletedBookDownload, FailedClubChange],
   execute: ({ groupRef, sourceId }) =>
-    fetchBookFile(groupRef, sourceId).pipe(
-      Effect.map((file) => {
-        if (!isNative) downloadFile(file);
-        return CompletedBookDownload({ groupRef, sourceId });
-      }),
-      Effect.orElseSucceed(() => FailedBookDownload({ groupRef, sourceId })),
+    Effect.gen(function* () {
+      let file = yield* Effect.tryPromise(() => getCachedSource(sourceId));
+      if (file === null) {
+        const downloaded = yield* downloadBook(groupRef, sourceId);
+        yield* Effect.tryPromise(() => putCachedSource(sourceId, downloaded));
+        file = downloaded;
+      }
+      if (!isNative) downloadFile(file);
+      return CompletedBookDownload({ groupRef, sourceId });
+    }).pipe(
+      Effect.orElseSucceed(() => FailedClubChange({ groupRef, change: "download", sourceId })),
     ),
 });
 
-export const updatePresence = (
+type Fold = Update.Return<PresenceModel, PresenceMessage | typeof RaisedToast.Type>;
+
+const withoutDownload = (model: PresenceModel, sourceId: string | null): PresenceModel => ({
+  ...model,
+  downloadingSourceIds: model.downloadingSourceIds.filter((id) => id !== sourceId),
+});
+
+const settledFailure = (
   model: PresenceModel,
-  message: PresenceMessage,
-): Update.Return<PresenceModel, PresenceMessage> => {
+  { change, sourceId }: typeof FailedClubChange.Type,
+): PresenceModel => {
+  switch (change) {
+    case "role":
+      return { ...model, savingRole: false };
+    case "author":
+      return model.tools?.sourceId === sourceId
+        ? { ...model, tools: { ...model.tools, saving: false } }
+        : model;
+    case "delete":
+      return { ...model, deletingId: null };
+    case "download":
+      return withoutDownload(model, sourceId);
+  }
+};
+
+export const updatePresence = (model: PresenceModel, message: PresenceMessage): Fold => {
   // Every other Message that names a club answers a Command, and an answer about
   // the club the reader has left says nothing about this one.
-  if (
+  const stale =
     message._tag !== "OpenedPresence" &&
     "groupRef" in message &&
-    message.groupRef !== model.groupRef
-  ) {
-    return [model, []];
+    message.groupRef !== model.groupRef;
+  if (message._tag === "FailedClubChange") {
+    const [title, body] = FAILURES[message.change];
+    return [stale ? model : settledFailure(model, message), [errorToast(title, body)]];
   }
+  if (stale) return [model, []];
   switch (message._tag) {
     case "OpenedPresence":
-      // Nothing a reader was part way through on the last club survives into this one.
-      return [{ ...initialPresenceModel(), groupRef: message.groupRef }, []];
+      return [initialPresenceModel(message.groupRef), []];
     case "ChangedPresencePage":
       return [
         { ...model, page: message.page },
-        // The images page loads once and keeps what it found.
         message.page === "images" && model.images === null
           ? [LoadGroupImages({ groupRef: model.groupRef })]
           : [],
@@ -321,131 +295,59 @@ export const updatePresence = (
         },
         [],
       ];
-    case "ChoseMemberRole":
-      return [
-        {
-          ...model,
-          openRoleMenuId: null,
-          pendingRoleMemberId: message.memberId,
-          pendingRole: message.role,
-        },
-        [],
-      ];
-    case "CancelledRoleChange":
-      return [{ ...model, pendingRoleMemberId: null, pendingRole: null }, []];
+    case "ChoseRoleChange":
+      return [{ ...model, openRoleMenuId: null, roleChange: message.roleChange }, []];
     case "ConfirmedRoleChange":
-      return model.pendingRoleMemberId === null || model.pendingRole === null
+      return model.roleChange === null
         ? [model, []]
         : [
             { ...model, savingRole: true },
-            [
-              SetMemberRole({
-                groupRef: model.groupRef,
-                memberId: model.pendingRoleMemberId,
-                role: model.pendingRole,
-              }),
-            ],
+            [SetMemberRole({ groupRef: model.groupRef, ...model.roleChange })],
           ];
     case "ChangedMemberRole":
-      return [{ ...model, savingRole: false, pendingRoleMemberId: null, pendingRole: null }, []];
-    case "FailedRoleChange":
-      return [{ ...model, savingRole: false }, []];
-    case "ToggledBookTools":
+      return [{ ...model, savingRole: false, roleChange: null }, []];
+    case "ChangedBookTools":
+      return [{ ...model, tools: message.tools }, []];
+    case "SubmittedBookAuthor": {
+      const { tools, groupRef } = model;
+      if (tools === null) return [model, []];
+      const { sourceId, author } = tools;
       return [
-        model.editingMetadataSourceId === message.sourceId
-          ? { ...model, editingMetadataSourceId: null }
-          : {
-              ...model,
-              editingMetadataSourceId: message.sourceId,
-              authorDraft: message.author ?? "",
-              savingAuthor: false,
-            },
-        [],
+        { ...model, tools: { ...tools, saving: true } },
+        [UpdateBookMetadata({ groupRef, sourceId, author: author.trim() || null })],
       ];
-    case "ChangedBookAuthor":
-      return [{ ...model, authorDraft: message.author }, []];
-    case "SubmittedBookAuthor":
-      return model.editingMetadataSourceId === null
-        ? [model, []]
-        : [
-            { ...model, savingAuthor: true },
-            [
-              UpdateBookMetadata({
-                groupRef: model.groupRef,
-                sourceId: model.editingMetadataSourceId,
-                author: model.authorDraft.trim() || null,
-              }),
-            ],
-          ];
-    // The editor may have moved to another book while the last one was saving.
+    }
     case "SavedBookMetadata":
-      return message.sourceId === model.editingMetadataSourceId
-        ? [{ ...model, savingAuthor: false, editingMetadataSourceId: null }, []]
-        : [model, []];
-    case "FailedBookMetadata":
-      return message.sourceId === model.editingMetadataSourceId
-        ? [{ ...model, savingAuthor: false }, []]
-        : [model, []];
+      // The editor may have moved to another book while the last one was saving.
+      return [message.sourceId === model.tools?.sourceId ? { ...model, tools: null } : model, []];
     case "RequestedBookDownload":
       return [
         { ...model, downloadingSourceIds: [...model.downloadingSourceIds, message.sourceId] },
         [DownloadBookCopy({ groupRef: model.groupRef, sourceId: message.sourceId })],
       ];
     case "CompletedBookDownload":
-    case "FailedBookDownload":
-      return [
-        {
-          ...model,
-          downloadingSourceIds: model.downloadingSourceIds.filter((id) => id !== message.sourceId),
-        },
-        [],
-      ];
-    case "StartedBookDeleteConfirm":
-      return [{ ...model, confirmingDeleteSourceId: message.sourceId }, []];
-    case "CancelledBookDeleteConfirm":
-      return [{ ...model, confirmingDeleteSourceId: null }, []];
-    case "ConfirmedBookDeleteConfirm":
-      return [
-        {
-          ...model,
-          confirmingDeleteSourceId: null,
-          pendingBookDelete: { sourceId: message.sourceId, title: message.title },
-          bookDeleteTitleDraft: "",
-        },
-        [],
-      ];
-    case "ChangedBookDeleteTitle":
-      return [{ ...model, bookDeleteTitleDraft: message.title }, []];
-    case "CancelledBookDelete":
+      return [withoutDownload(model, message.sourceId), []];
+    case "ChangedBookDelete":
       // A delete already in flight owns the modal until it settles.
-      return model.deletingId === null
-        ? [{ ...model, pendingBookDelete: null, bookDeleteTitleDraft: "" }, []]
-        : [model, []];
-    case "SubmittedBookDelete":
-      return model.pendingBookDelete === null ||
-        model.bookDeleteTitleDraft !== model.pendingBookDelete.title ||
-        model.deletingId !== null
-        ? [model, []]
-        : [
-            { ...model, deletingId: model.pendingBookDelete.sourceId },
-            [
-              DeleteGroupBook({
-                groupRef: model.groupRef,
-                sourceId: model.pendingBookDelete.sourceId,
-              }),
-            ],
-          ];
+      return [model.deletingId === null ? { ...model, bookDelete: message.bookDelete } : model, []];
+    case "SubmittedBookDelete": {
+      const { bookDelete, deletingId, groupRef } = model;
+      if (bookDelete === null || bookDelete.typedTitle !== bookDelete.title || deletingId !== null)
+        return [model, []];
+      const { sourceId } = bookDelete;
+      return [{ ...model, deletingId: sourceId }, [DeleteGroupBook({ groupRef, sourceId })]];
+    }
     case "DeletedBook":
+      return [{ ...model, deletingId: null, bookDelete: null }, []];
+    case "LoadedGroupImages":
       return [
-        { ...model, deletingId: null, pendingBookDelete: null, bookDeleteTitleDraft: "" },
+        {
+          ...model,
+          images: message.images,
+          imageError: message.images === null ? "Could not load images." : null,
+        },
         [],
       ];
-    case "FailedBookDelete":
-      return [{ ...model, deletingId: null }, []];
-    case "LoadedGroupImages":
-      return [{ ...model, images: message.images, imageError: null }, []];
-    case "FailedGroupImages":
-      return [{ ...model, imageError: "Could not load images." }, []];
     case "ToggledImagePreview":
       return [
         {
@@ -456,45 +358,38 @@ export const updatePresence = (
         },
         [],
       ];
-    case "RequestedImageDelete":
-      return [model, [AskToDeleteImage({ imageId: message.imageId, index: message.index })]];
-    case "ConfirmedImageDelete":
+    case "RequestedImageDelete": {
+      const { imageId, index } = message;
       return [
-        { ...model, deletingId: message.imageId },
-        [DeleteGroupImage({ groupRef: model.groupRef, imageId: message.imageId })],
+        { ...model, deletingId: imageId },
+        [DeleteGroupImage({ groupRef: model.groupRef, imageId, index })],
       ];
-    case "DeclinedImageDelete":
-      return [model, []];
+    }
     case "DeletedGroupImage":
       return [
         {
           ...model,
           deletingId: null,
           images: model.images?.filter((image) => image.id !== message.imageId) ?? null,
-          visibleImages: model.visibleImages.filter((id) => id !== message.imageId),
           imageError: null,
         },
         [],
       ];
-    case "FailedGroupImageDelete":
-      return [{ ...model, deletingId: null, imageError: "Could not delete image." }, []];
+    case "KeptGroupImage":
+      return [{ ...model, deletingId: null, imageError: message.error }, []];
   }
 };
 
-export interface PresencePerson {
-  readonly id: string;
-  readonly name: string;
-  readonly email: string;
+type PresencePerson = Omit<RosterEntry, "role"> & {
   readonly role: GroupRole;
   readonly isOnline: boolean;
-  readonly avatarImageId?: string;
-}
+};
 
 /** The roster is who belongs, the socket is who is here, and whoever is here
  *  sorts first. */
 const presencePeople = (
   members: readonly RosterEntry[],
-  online: readonly OnlinePeer[],
+  online: OnlinePeers,
 ): readonly PresencePerson[] => {
   const onlineIds = new Set(online.map((person) => person.id));
   const byId = new Map<string, PresencePerson>();
@@ -510,7 +405,7 @@ const presencePeople = (
 
 const ASSIGNABLE_ROLES = [GroupRole.Visitor, GroupRole.Member, GroupRole.Admin] as const;
 
-export const assignableRoles = (viewerRole: GroupRole, currentRole: GroupRole): GroupRole[] => {
+const assignableRoles = (viewerRole: GroupRole, currentRole: GroupRole): GroupRole[] => {
   if (currentRole === GroupRole.Owner) return [];
   if (viewerRole === GroupRole.Owner) return [...ASSIGNABLE_ROLES];
   if (viewerRole === GroupRole.Admin && currentRole !== GroupRole.Admin) {
@@ -519,37 +414,31 @@ export const assignableRoles = (viewerRole: GroupRole, currentRole: GroupRole): 
   return [];
 };
 
-/** What `presencePeopleView` needs to draw the roster on its own, which is all
- *  the invite slice needs to nest it between its form and its share row. */
-export interface PresenceRosterContext {
-  readonly members: readonly RosterEntry[];
-  /** The note-agent socket's peer list, handed over rather than re-derived:
-   *  presence rides that connection and never opens a second one. */
-  readonly peers: readonly OnlinePeer[];
-  readonly viewerRole: GroupRole;
-}
+type PanelMessage = PresenceMessage | InviteMessage | SettingsMessage;
 
-export interface PresenceViewContext<Message> extends PresenceRosterContext {
+interface PresenceViewContext<Message> {
   readonly group: GroupSummary;
+  readonly members: readonly RosterEntry[];
+  readonly peers: OnlinePeers;
+  readonly viewerRole: GroupRole;
   readonly viewerId: string;
+  /** The people page sits between the invite form and its link, and the books page
+   *  under the club's backups, so both of those slices are drawn here. */
+  readonly invite: InviteModel;
+  readonly settings: SettingsModel;
   readonly onClose: Message;
-  /** Shared with the invite modal, so the invite slice owns it; the roster is
-   *  nested inside as its children. */
-  readonly inviteControls: readonly Html[];
-  /** Their state is settings state, so the settings slice owns them. */
-  readonly backupControls: readonly Html[];
 }
 
 const roleControlView = <Message>(
   model: PresenceModel,
   person: PresencePerson,
   viewerRole: GroupRole,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
   const roles = assignableRoles(viewerRole, person.role);
   if (roles.length === 0) return h.span([h.Class("invite-person-role label")], [person.role]);
 
-  const pending = model.pendingRoleMemberId === person.id ? model.pendingRole : null;
+  const pending = model.roleChange?.memberId === person.id ? model.roleChange.role : null;
 
   return h.div(
     [h.Class("invite-person-role-control")],
@@ -567,7 +456,7 @@ const roleControlView = <Message>(
         triggerClassName: "invite-person-role label",
         disabled: model.savingRole,
         onToggle: ToggledRoleMenu({ memberId: person.id }),
-        onSelect: (role) => ChoseMemberRole({ memberId: person.id, role }),
+        onSelect: (role) => ChoseRoleChange({ roleChange: { memberId: person.id, role } }),
       }),
       pending === null || pending === person.role
         ? null
@@ -578,7 +467,7 @@ const roleControlView = <Message>(
             cancel: {
               ariaLabel: "cancel role change",
               title: "Keep current role",
-              message: CancelledRoleChange(),
+              message: ChoseRoleChange({ roleChange: null }),
             },
             confirm: {
               ariaLabel: "confirm role change",
@@ -591,10 +480,10 @@ const roleControlView = <Message>(
   );
 };
 
-export const presencePeopleView = <Message>(
+const presencePeopleView = <Message>(
   model: PresenceModel,
-  context: PresenceRosterContext,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  context: PresenceViewContext<Message>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
   const people = presencePeople(context.members, context.peers);
   const onlineCount = people.filter((person) => person.isOnline).length;
@@ -644,10 +533,11 @@ export const presencePeopleView = <Message>(
 
 const bookMetadataView = <Message>(
   model: PresenceModel,
-  sourceId: string,
+  tools: typeof BookTools.Type,
   canEdit: boolean,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
+  const { sourceId } = tools;
   const downloading = model.downloadingSourceIds.includes(sourceId);
   return h.div(
     [h.Class("group-book-metadata")],
@@ -658,12 +548,12 @@ const bookMetadataView = <Message>(
             textSubmitView(h, {
               input: [
                 h.Id(`book-author-${sourceId}`),
-                h.Value(model.authorDraft),
+                h.Value(tools.author),
                 h.Placeholder("Author name"),
-                h.OnInput((author) => ChangedBookAuthor({ author })),
+                h.OnInput((author) => ChangedBookTools({ tools: { ...tools, author } })),
               ],
               action: "Save author",
-              disabled: model.savingAuthor,
+              disabled: tools.saving,
               onSubmit: SubmittedBookAuthor(),
             }),
           ]
@@ -685,7 +575,7 @@ const bookRowView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
   sourceId: string,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
   const meta: SourceMeta | undefined = context.group.sourceMeta[sourceId];
   const title = context.group.bookTitles[sourceId] ?? meta?.title ?? "Untitled book";
@@ -696,8 +586,11 @@ const bookRowView = <Message>(
   const canDelete = may(GroupAction.DeleteOwnBook, GroupAction.DeleteAnyBook);
   const canEditMetadata = may(GroupAction.EditOwnBookMetadata, GroupAction.EditAnyBookMetadata);
   const canUseBookTools = permits(context.viewerRole, GroupAction.ReadBook);
-  const metadataOpen = model.editingMetadataSourceId === sourceId;
-  const confirming = model.confirmingDeleteSourceId === sourceId;
+  const tools = model.tools?.sourceId === sourceId ? model.tools : null;
+  const confirming =
+    model.bookDelete?.sourceId === sourceId && model.bookDelete.typedTitle === null;
+  const askToDelete = (typedTitle: string | null) =>
+    ChangedBookDelete({ bookDelete: { sourceId, title, typedTitle } });
 
   return h.li(
     [h.Key(sourceId)],
@@ -728,8 +621,15 @@ const bookRowView = <Message>(
                         [
                           h.Type("button"),
                           h.Class("group-book-icon"),
-                          h.OnClick(ToggledBookTools({ sourceId, author: meta?.author ?? null })),
-                          h.AriaExpanded(metadataOpen),
+                          h.OnClick(
+                            ChangedBookTools({
+                              tools:
+                                tools === null
+                                  ? { sourceId, author: meta?.author ?? "", saving: false }
+                                  : null,
+                            }),
+                          ),
+                          h.AriaExpanded(tools !== null),
                           h.AriaLabel(canEditMetadata ? "Edit book metadata" : "Book tools"),
                           h.Title("Book tools"),
                         ],
@@ -745,7 +645,7 @@ const bookRowView = <Message>(
                               h.Type("button"),
                               h.Class("group-book-icon"),
                               h.Disabled(model.deletingId !== null),
-                              h.OnClick(StartedBookDeleteConfirm({ sourceId })),
+                              h.OnClick(askToDelete(null)),
                               h.AriaLabel(`Delete ${title}`),
                               h.AriaExpanded(confirming),
                               h.Title("Delete book"),
@@ -760,12 +660,12 @@ const bookRowView = <Message>(
                                 cancel: {
                                   ariaLabel: "cancel delete",
                                   title: "Keep book",
-                                  message: CancelledBookDeleteConfirm(),
+                                  message: ChangedBookDelete({ bookDelete: null }),
                                 },
                                 confirm: {
                                   ariaLabel: "confirm delete",
                                   title: "Delete book",
-                                  message: ConfirmedBookDeleteConfirm({ sourceId, title }),
+                                  message: askToDelete(""),
                                   disabled: model.deletingId !== null,
                                 },
                               })
@@ -778,7 +678,7 @@ const bookRowView = <Message>(
             : null,
         ],
       ),
-      metadataOpen ? bookMetadataView(model, sourceId, canEditMetadata, h) : null,
+      tools === null ? null : bookMetadataView(model, tools, canEditMetadata, h),
     ],
   );
 };
@@ -789,12 +689,14 @@ const summaryOf = (noun: string, sizes: readonly number[]): string =>
 const booksView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html =>
   h.div(
     [h.Class("group-books")],
     [
-      ...(permits(context.viewerRole, GroupAction.ManageBackups) ? context.backupControls : []),
+      permits(context.viewerRole, GroupAction.ManageBackups)
+        ? backupControlsView(context.settings, context.group, h)
+        : null,
       h.p(
         [h.Class("group-books-summary label")],
         [
@@ -814,7 +716,7 @@ const booksView = <Message>(
 const imagesView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html =>
   h.div(
     [h.Class("group-images")],
@@ -903,61 +805,53 @@ const imagesView = <Message>(
 
 const bookDeleteModalView = <Message>(
   model: PresenceModel,
-  pending: { readonly sourceId: string; readonly title: string },
-  h: HtmlBuilder<Message | PresenceMessage>,
+  pending: typeof BookDelete.Type,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
   const deleting = model.deletingId === pending.sourceId;
-  const matches = model.bookDeleteTitleDraft === pending.title;
+  const matches = pending.typedTitle === pending.title;
+  const cancel = ChangedBookDelete({ bookDelete: null });
 
-  return modalView(
-    { title: "delete book", className: "book-delete-modal", onClose: CancelledBookDelete() },
-    h,
-    [
-      h.form(
-        [h.Class("modal-body book-delete-confirm-body"), h.OnSubmit(SubmittedBookDelete())],
-        [
-          h.p(
-            [],
-            [
-              "Deleting this book will permanently remove ",
-              h.strong([], [pending.title]),
-              " and all of its notes for everyone in the club.",
-            ],
-          ),
-          h.p(
-            [h.Class("book-delete-backup-warning")],
-            [
-              "We strongly recommend backing up your notes before continuing. This cannot be undone.",
-            ],
-          ),
-          h.label(
-            [h.For("book-delete-title")],
-            ["Type the full book name, ", h.strong([], [pending.title]), ", to confirm."],
-          ),
-          h.input([
-            h.Id("book-delete-title"),
-            h.Value(model.bookDeleteTitleDraft),
-            h.Autocomplete("off"),
-            h.Autofocus(true),
-            h.OnInput((title) => ChangedBookDeleteTitle({ title })),
-          ]),
-          h.div(
-            [h.Class("book-delete-final-actions")],
-            [
-              h.button(
-                [h.Type("button"), h.Disabled(deleting), h.OnClick(CancelledBookDelete())],
-                ["cancel"],
-              ),
-              h.button(
-                [h.Type("submit"), h.Disabled(!matches || deleting)],
-                [deleting ? "deleting…" : "delete book and notes"],
-              ),
-            ],
-          ),
-        ],
-      ),
-    ],
-  );
+  return modalView({ title: "delete book", className: "book-delete-modal", onClose: cancel }, h, [
+    h.form(
+      [h.Class("modal-body book-delete-confirm-body"), h.OnSubmit(SubmittedBookDelete())],
+      [
+        h.p(
+          [],
+          [
+            "Deleting this book will permanently remove ",
+            h.strong([], [pending.title]),
+            " and all of its notes for everyone in the club.",
+          ],
+        ),
+        h.p(
+          [h.Class("book-delete-backup-warning")],
+          ["We strongly recommend backing up your notes before continuing. This cannot be undone."],
+        ),
+        h.label(
+          [h.For("book-delete-title")],
+          ["Type the full book name, ", h.strong([], [pending.title]), ", to confirm."],
+        ),
+        h.input([
+          h.Id("book-delete-title"),
+          h.Value(pending.typedTitle ?? ""),
+          h.Autocomplete("off"),
+          h.Autofocus(true),
+          h.OnInput((typedTitle) => ChangedBookDelete({ bookDelete: { ...pending, typedTitle } })),
+        ]),
+        h.div(
+          [h.Class("book-delete-final-actions")],
+          [
+            h.button([h.Type("button"), h.Disabled(deleting), h.OnClick(cancel)], ["cancel"]),
+            h.button(
+              [h.Type("submit"), h.Disabled(!matches || deleting)],
+              [deleting ? "deleting…" : "delete book and notes"],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ]);
 };
 
 const PRESENCE_TABS = [
@@ -969,15 +863,16 @@ const PRESENCE_TABS = [
 export const presenceView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
-  h: HtmlBuilder<Message | PresenceMessage>,
+  h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
-  if (model.pendingBookDelete !== null) {
-    return bookDeleteModalView(model, model.pendingBookDelete, h);
+  const { bookDelete } = model;
+  if (bookDelete !== null && bookDelete.typedTitle !== null) {
+    return bookDeleteModalView(model, bookDelete, h);
   }
 
   const page =
     model.page === "people"
-      ? context.inviteControls
+      ? inviteControlsView(context.invite, [presencePeopleView(model, context, h)], h)
       : model.page === "books"
         ? [booksView(model, context, h)]
         : [imagesView(model, context, h)];
@@ -988,8 +883,6 @@ export const presenceView = <Message>(
   ]);
 };
 
-/** The always-on header affordance: how many readers are here, and the press
- *  that opens the modal above. */
 export const presenceIndicatorView = <Message>(
   onlineCount: number,
   onShowPeople: Message,

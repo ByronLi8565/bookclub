@@ -6,7 +6,7 @@ import type { GroupSummary } from "../../shared/types/groups.ts";
 
 export const reader = { id: "reader-1", email: "reader@example.com", name: "Reader" };
 
-export const [initial] = init();
+export const initial = init();
 
 /** A club holding one book of each named kind. */
 export const clubWith = (
@@ -49,10 +49,10 @@ export const run = <A, E>(command: { readonly effect: Effect.Effect<A, E> }) =>
 
 /** The generated client resolves `fetch` once and holds it, so one stub that
  *  delegates to a swappable answer is what lets each test choose one. */
-let respond: () => Promise<Response>;
-vi.stubGlobal("fetch", () => respond());
+let respond: (path: string) => Promise<Response>;
+vi.stubGlobal("fetch", (url: string | URL) => respond(new URL(url, "http://localhost").pathname));
 
-export const respondWith = (answer: () => Promise<Response>): void => {
+export const respondWith = (answer: (path: string) => Promise<Response>): void => {
   respond = answer;
 };
 
