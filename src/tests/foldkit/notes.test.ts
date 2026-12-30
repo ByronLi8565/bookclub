@@ -52,7 +52,7 @@ const editNote = StartedNoteEdit({
 });
 
 const notesChanged = (notes: Note[]) =>
-  ChangedNotes({ ready: true, notes, pendingNoteIds: [], failedNoteIds: [] });
+  ChangedNotes({ notes, pendingNoteIds: [], failedNoteIds: [] });
 
 const imageFile = () => new File([Uint8Array.from([1, 2, 3])], "shot.png", { type: "image/png" });
 

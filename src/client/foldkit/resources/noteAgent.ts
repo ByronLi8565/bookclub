@@ -10,32 +10,17 @@ import { ManagedResource, Subscription } from "foldkit";
 import { m } from "foldkit/message";
 import type { NoteAgent, OnlinePeer } from "../../../server/state/NoteAgent.ts";
 import type { NoteState } from "../../../shared/notes/noteState.ts";
-import { NOTES_CHANGED, NoteChanges, type NoteCursor } from "../../../shared/notes/noteSync.ts";
+import { NOTES_CHANGED, NoteChanges } from "../../../shared/notes/noteSync.ts";
 import { GroupRoleSchema } from "../../../shared/types/groups.ts";
-import {
-  NoteAuthor,
-  type ApplyOpsResult,
-  type Note,
-  type NoteOp,
-} from "../../../shared/types/notes.ts";
+import { NoteAuthor, type Note, type NoteOp } from "../../../shared/types/notes.ts";
 import { apiOrigin, isNative, loadSessionToken } from "../../logic/net/api.ts";
-import { NoteStore, type NotePersistence } from "../../logic/notes/noteStore.ts";
+import { NoteStore } from "../../logic/notes/noteStore.ts";
 
-const SessionMode = Schema.Literals(["web", "native"]);
-export type SessionMode = typeof SessionMode.Type;
-
-export const currentSessionMode = (): SessionMode => (isNative ? "native" : "web");
-
-/**
- * The authenticated identity of a connection. A different group, a different
- * reader, a different ownership role, or a different session mode is a
- * different socket, so all four take part in the resource key.
- */
+/** Whose notes, in which club. A change to any of it is a different socket. */
 export const NoteAgentRequirements = Schema.Struct({
   groupId: Schema.String,
   author: NoteAuthor,
   isOwner: Schema.Boolean,
-  sessionMode: SessionMode,
 });
 export type NoteAgentRequirements = typeof NoteAgentRequirements.Type;
 
@@ -47,10 +32,6 @@ const OnlinePeerSchema = Schema.Struct({
 });
 
 export const ConnectedNoteAgent = m("ConnectedNoteAgent", { groupId: Schema.String });
-export const FailedNoteAgentConnection = m("FailedNoteAgentConnection", {
-  groupId: Schema.String,
-  reason: Schema.String,
-});
 export const ReleasedNoteAgent = m("ReleasedNoteAgent");
 export const ChangedNoteAgentPresence = m("ChangedNoteAgentPresence", {
   peers: Schema.Array(OnlinePeerSchema),
@@ -64,125 +45,56 @@ const DecodedNotes = Schema.declare(
 );
 
 export const ChangedNotes = m("ChangedNotes", {
-  ready: Schema.Boolean,
   notes: DecodedNotes,
   pendingNoteIds: Schema.Array(Schema.String),
   failedNoteIds: Schema.Array(Schema.String),
 });
-export const RejectedNoteOperations = m("RejectedNoteOperations", { count: Schema.Number });
-export const QueuedNoteOperation = m("QueuedNoteOperation", { noteId: Schema.String });
-export const DroppedNoteOperation = m("DroppedNoteOperation", {
-  noteId: Schema.String,
-  reason: Schema.String,
-});
+export const RejectedNoteOperations = m("RejectedNoteOperations");
+export const CompletedNoteOperation = m("CompletedNoteOperation");
 
-export type NoteAgentMessage =
+type NoteAgentMessage =
   | typeof ConnectedNoteAgent.Type
-  | typeof FailedNoteAgentConnection.Type
   | typeof ReleasedNoteAgent.Type
   | typeof ChangedNoteAgentPresence.Type
   | typeof ChangedNotes.Type
   | typeof RejectedNoteOperations.Type
-  | typeof QueuedNoteOperation.Type
-  | typeof DroppedNoteOperation.Type;
+  | typeof CompletedNoteOperation.Type;
 
 // Decoded once here, at the socket: everything past it trusts the shape.
 const decodeNoteChanges = Schema.decodeUnknownSync(NoteChanges);
 
-export type SocketState = "connecting" | "open" | "closed";
-
-/**
- * The narrow slice of `AgentClient` this resource depends on. Keeping it this
- * small lets tests supply a transport without a live worker, and keeps the
- * partysocket surface from leaking into the Foldkit application.
- */
-export interface NoteAgentSocket {
-  readonly state: () => SocketState;
-  readonly applyOperations: (ops: NoteOp[]) => Promise<ApplyOpsResult>;
-  /** What changed since `cursor`, or everything when the cursor is null or stale. */
-  readonly syncNotes: (cursor: NoteCursor | null) => Promise<NoteChanges>;
-  readonly close: () => void;
-}
-
-export interface NoteAgentConnectOptions {
+interface NoteAgentConnection {
   readonly groupId: string;
-  readonly sessionMode: SessionMode;
-  readonly onChanges: (changes: NoteChanges) => void;
-  readonly onPresence: (peers: OnlinePeer[]) => void;
-  readonly onSocketState: () => void;
-}
-
-export type NoteAgentConnect = (options: NoteAgentConnectOptions) => NoteAgentSocket;
-
-export const connectNoteAgent: NoteAgentConnect = ({
-  groupId,
-  sessionMode,
-  onChanges,
-  onPresence,
-  onSocketState,
-}) => {
-  const native = sessionMode === "native";
-  const client = new AgentClient<NoteAgent, Partial<NoteState>>({
-    agent: "note-agent",
-    name: groupId,
-    host: native ? new URL(apiOrigin).host : window.location.host,
-    // null tokens are dropped by partysocket's query serializer, so an
-    // unauthenticated socket simply omits the param (and the gate 401s).
-    query: native ? async () => ({ token: await loadSessionToken() }) : undefined,
-  });
-  client.addEventListener("message", (event) => {
-    // SAFETY: the Agent websocket protocol sends JSON text messages with this envelope.
-    const parsed = JSON.parse(event.data as string) as {
-      type?: string;
-      users?: OnlinePeer[];
-      changes?: unknown;
-    };
-    if (parsed.type === "presence" && parsed.users) onPresence(parsed.users);
-    if (parsed.type === NOTES_CHANGED) onChanges(decodeNoteChanges(parsed.changes));
-  });
-  client.addEventListener("open", onSocketState);
-  client.addEventListener("close", onSocketState);
-  client.addEventListener("error", onSocketState);
-  return {
-    state: () =>
-      client.readyState === client.OPEN
-        ? "open"
-        : client.readyState === client.CONNECTING
-          ? "connecting"
-          : "closed",
-    applyOperations: (ops) => client.stub.applyOperations(ops),
-    syncNotes: async (cursor) => decodeNoteChanges(await client.stub.syncNotes(cursor)),
-    close: () => {
-      // Aborting a handshake makes WebKit log a console error, and a quick club
-      // switch releases sockets mid-handshake all the time. Letting it settle
-      // first costs one round trip on a socket nobody reads any more.
-      if (client.readyState !== client.CONNECTING) return client.close();
-      const settle = (): void => client.close();
-      client.addEventListener("open", settle, { once: true });
-      client.addEventListener("error", settle, { once: true });
-    },
-  };
-};
-
-export interface NoteAgentConnection {
-  readonly groupId: string;
-  readonly socket: NoteAgentSocket;
-  readonly store: NoteStore;
   readonly events: Queue.Dequeue<NoteAgentMessage>;
   readonly enqueue: (op: NoteOp) => Effect.Effect<void>;
 }
 
-export const NoteAgentResource = ManagedResource.tag<NoteAgentConnection>()("NoteAgent");
+const NoteAgentResource = ManagedResource.tag<NoteAgentConnection>()("NoteAgent");
 export type NoteAgentService = ManagedResource.ServiceOf<typeof NoteAgentResource>;
 
-export class NoteAgentConnectionError extends Schema.TaggedError<NoteAgentConnectionError>()(
-  "NoteAgent.ConnectionError",
-  { groupId: Schema.String, cause: Schema.Defect() },
-) {}
+const openSocket = (groupId: string) =>
+  new AgentClient<NoteAgent, Partial<NoteState>>({
+    agent: "note-agent",
+    name: groupId,
+    host: isNative ? new URL(apiOrigin).host : window.location.host,
+    // null tokens are dropped by partysocket's query serializer, so an
+    // unauthenticated socket simply omits the param (and the gate 401s).
+    query: isNative ? async () => ({ token: await loadSessionToken() }) : undefined,
+  });
 
-// Same bound as the React reference: at most four retries of a jittered
-// exponential backoff before the operations are parked for the next reconnect.
-const defaultRetrySchedule = Schedule.exponential("300 millis").pipe(
+const closeSocket = (socket: ReturnType<typeof openSocket>): void => {
+  // Aborting a handshake makes WebKit log a console error, and a quick club
+  // switch releases sockets mid-handshake all the time. Letting it settle
+  // first costs one round trip on a socket nobody reads any more.
+  if (socket.readyState !== socket.CONNECTING) return socket.close();
+  const settle = (): void => socket.close();
+  socket.addEventListener("open", settle, { once: true });
+  socket.addEventListener("error", settle, { once: true });
+};
+
+// The client reconnects a dropped socket by itself; this is for a call that
+// failed on a live one. Ops past it wait on disk for the next open or write.
+const RETRY = Schedule.exponential("300 millis").pipe(
   Schedule.jittered,
   Schedule.upTo({ times: 4 }),
 );
@@ -194,209 +106,132 @@ const EVENT_BUFFER = 128;
 const scopedQueue = <A>(capacity: number) =>
   Effect.acquireRelease(Queue.sliding<A>(capacity), Queue.shutdown);
 
-/** Asks for `work` to run in the background; asks that arrive while it is
- *  already due collapse into one. */
-const makeSignal = Effect.gen(function* () {
-  const asks = yield* scopedQueue<true>(1);
-  return {
-    ask: (): void => {
-      Queue.offerUnsafe(asks, true);
-    },
-    serve: (work: Effect.Effect<void>) =>
-      Effect.forkScoped(Stream.fromQueue(asks).pipe(Stream.runForEach(() => work))),
-  };
-});
-
-export interface NoteAgentResourceConfig<Model> extends NoteAgentAcquireOptions {
-  readonly modelToRequirements: (model: Model) => Option.Option<NoteAgentRequirements>;
-}
-
-export interface NoteAgentAcquireOptions {
-  readonly connect?: NoteAgentConnect;
-  readonly retrySchedule?: typeof defaultRetrySchedule;
-  readonly persistence?: NotePersistence;
-}
-
-export const acquireNoteAgent = (
-  requirements: NoteAgentRequirements,
-  options: NoteAgentAcquireOptions = {},
-): Effect.Effect<NoteAgentConnection, NoteAgentConnectionError, Scope.Scope> =>
+/** Resolves on the notes this device already holds, not on the handshake: a
+ *  reader with no connection still reads and writes those. */
+export const acquireNoteAgent = ({
+  groupId,
+  author,
+  isOwner,
+}: NoteAgentRequirements): Effect.Effect<NoteAgentConnection, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const { groupId, author, isOwner, sessionMode } = requirements;
-    const connect = options.connect ?? connectNoteAgent;
-    const retrySchedule = options.retrySchedule ?? defaultRetrySchedule;
-
     const events = yield* scopedQueue<NoteAgentMessage>(EVENT_BUFFER);
     const publish = (event: NoteAgentMessage): void => {
       Queue.offerUnsafe(events, event);
     };
-    const flushSignal = yield* makeSignal;
-    const syncSignal = yield* makeSignal;
+    // Asks that arrive while an exchange is running collapse into one more.
+    const asks = yield* scopedQueue<true>(1);
+    const askToExchange = (): void => {
+      Queue.offerUnsafe(asks, true);
+    };
 
-    const store = new NoteStore(groupId, author, isOwner, options.persistence);
-    yield* Effect.addFinalizer(() => store.release());
-
-    const ingest = (changes: NoteChanges) =>
-      store
-        .ingestChanges(changes)
-        .pipe(Effect.tap((outcome) => Effect.sync(() => outcome === "gap" && syncSignal.ask())));
-
-    const unsubscribe = store.subscribe(() => {
-      const view = store.getView();
-      publish(
-        ChangedNotes({
-          ready: view.ready,
-          notes: view.notes,
-          pendingNoteIds: [...view.pendingNoteIds],
-          failedNoteIds: [...view.failedNoteIds],
-        }),
-      );
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-
-    const live = yield* Effect.try({
-      try: () =>
-        connect({
-          groupId,
-          sessionMode,
-          onChanges: (changes) => {
-            Effect.runFork(ingest(changes));
-          },
-          onPresence: (peers) => publish(ChangedNoteAgentPresence({ peers })),
-          onSocketState: () => {
-            // A reconnect re-triggers the flush the previous socket parked, and
-            // catches up on whatever changed while it was away.
-            flushSignal.ask();
-            syncSignal.ask();
-          },
-        }),
-      catch: (cause) => new NoteAgentConnectionError({ groupId, cause }),
-    });
-
-    // A handshake that never resolves must still release the socket when the
-    // scope closes.
-    yield* Effect.addFinalizer(() => Effect.sync(() => live.close()));
-
-    const flush = Effect.gen(function* () {
-      if (live.state() !== "open") return; // park; reconnect re-triggers
-      const ops = store.pending();
-      if (ops.length === 0) return;
-      const result = yield* Effect.tryPromise(() => live.applyOperations(ops)).pipe(
-        Effect.retry(retrySchedule),
-      );
-      yield* store.settle(result);
-      if (result.rejectedOps.length > 0) {
-        publish(RejectedNoteOperations({ count: result.rejectedOps.length }));
-      }
-      if (store.hasPending()) flushSignal.ask();
-    }).pipe(
-      // Pending operations remain persisted and reconnect will retry them.
-      Effect.ignore,
+    const store = yield* Effect.acquireRelease(
+      NoteStore.open(groupId, { author, isOwner }, (view) => publish(ChangedNotes(view))),
+      (opened) => opened.release(),
     );
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => openSocket(groupId)),
+      (opened) => Effect.sync(() => closeSocket(opened)),
+    );
+    const isOpen = (): boolean => socket.readyState === socket.OPEN;
 
-    yield* flushSignal.serve(flush);
+    let behind = true;
+    const fallBehind = (): void => {
+      behind = true;
+      askToExchange();
+    };
+    const ingest = (changes: unknown): void => {
+      if (!store.ingest(decodeNoteChanges(changes))) fallBehind();
+    };
+    socket.addEventListener("open", fallBehind);
+    socket.addEventListener("message", (event) => {
+      // Frames still in flight on a released socket must not reach its store,
+      // which would save over the record of the one that replaced it.
+      if (!isOpen()) return;
+      // SAFETY: the Agent websocket protocol sends JSON text messages with this envelope.
+      const parsed = JSON.parse(event.data as string) as {
+        type?: string;
+        users?: OnlinePeer[];
+        changes?: unknown;
+      };
+      if (parsed.type === "presence" && parsed.users) {
+        publish(ChangedNoteAgentPresence({ peers: parsed.users }));
+      }
+      if (parsed.type === NOTES_CHANGED) ingest(parsed.changes);
+    });
 
-    if (yield* store.hydrate()) flushSignal.ask();
+    const sendPending = Effect.gen(function* () {
+      const ops = store.pending;
+      if (!isOpen() || ops.length === 0) return;
+      const result = yield* Effect.tryPromise(() => socket.stub.applyOperations(ops));
+      store.settle(result);
+      if (result.rejectedOps.length > 0) publish(RejectedNoteOperations());
+    });
+    const catchUp = Effect.gen(function* () {
+      if (!isOpen() || !behind) return;
+      const changes = yield* Effect.tryPromise(() => socket.stub.syncNotes(store.cursor));
+      behind = false;
+      ingest(changes);
+    });
+    const exchange = Effect.forEach([sendPending, catchUp], (step) =>
+      step.pipe(Effect.retry(RETRY), Effect.ignore),
+    );
+    yield* Queue.take(asks).pipe(Effect.andThen(exchange), Effect.forever, Effect.forkScoped);
 
-    // Started only once the disk copy is in, so a reopened club asks for what
-    // changed since that copy rather than for its whole history.
-    const sync = Effect.gen(function* () {
-      if (live.state() !== "open") return; // the next open asks again
-      const changes = yield* Effect.tryPromise(() => live.syncNotes(store.cursor()));
-      yield* ingest(changes);
-    }).pipe(Effect.ignore);
-    yield* syncSignal.serve(sync);
-    syncSignal.ask();
-
-    // Acquisition ends at the notes this device already holds, not at the
-    // handshake. A reader with no connection has their notes on disk, and
-    // waiting for a socket that will never open left them looking at a loading
-    // pane instead — the one thing the offline banner promises they can do.
     return {
       groupId,
-      socket: live,
-      store,
       events,
-      enqueue: (op: NoteOp) => store.enqueue(op).pipe(Effect.andThen(Effect.sync(flushSignal.ask))),
-    } satisfies NoteAgentConnection;
+      enqueue: (op) => store.enqueue(op).pipe(Effect.andThen(Effect.sync(askToExchange))),
+    };
   });
 
-export const makeNoteAgentResources = <Model>(config: NoteAgentResourceConfig<Model>) =>
+export const makeNoteAgentResources = <Model>(
+  modelToMaybeRequirements: (model: Model) => Option.Option<NoteAgentRequirements>,
+) =>
   ManagedResource.make<Model, NoteAgentMessage>()((entry) => ({
     noteAgent: entry(Schema.Option(NoteAgentRequirements), {
       resource: NoteAgentResource,
-      modelToMaybeRequirements: config.modelToRequirements,
-      acquire: (requirements) => acquireNoteAgent(requirements, config),
-      // Teardown is registered inside `acquire` as scope finalizers so that an
-      // unfinished acquisition releases exactly like a finished one.
+      modelToMaybeRequirements,
+      acquire: acquireNoteAgent,
       release: () => Effect.void,
       onAcquired: ({ groupId }) => ConnectedNoteAgent({ groupId }),
-      onAcquireError: (error) =>
-        FailedNoteAgentConnection({
-          groupId: error instanceof NoteAgentConnectionError ? error.groupId : "",
-          reason: String(error),
-        }),
+      onAcquireError: () => ReleasedNoteAgent(),
       onReleased: () => ReleasedNoteAgent(),
     }),
   }));
 
 /**
- * Streams the live connection's callbacks into the Message loop.
- *
- * `modelToConnectionKey` returns the key of the connection the model believes
- * is live — null while none is. It must be null until `ConnectedNoteAgent`
- * arrives, because a stream started before acquisition finishes has nothing to
- * read, and it must change with the resource key, because a group switch hands
- * out a new event queue. Events published before the stream starts stay
- * buffered, so no presence update is lost to the gap.
+ * Streams the live connection's events into the Message loop. The key is null
+ * until `ConnectedNoteAgent` arrives, because a stream started before that has
+ * no queue to read, and changes with the club, whose queue is a new one.
  */
 export const makeNoteAgentSubscriptions = <Model>(
   modelToConnectionKey: (model: Model) => string | null,
-) => {
-  const noMessages: Stream.Stream<NoteAgentMessage> = Stream.empty;
-  return Subscription.make<Model, NoteAgentMessage, NoteAgentService>()((entry) => ({
+) =>
+  Subscription.make<Model, NoteAgentMessage, NoteAgentService>()((entry) => ({
     noteAgentEvents: entry(
       { connectionKey: Schema.NullOr(Schema.String) },
       {
         modelToDependencies: (model) => ({ connectionKey: modelToConnectionKey(model) }),
         dependenciesToStream: ({ connectionKey }) =>
           connectionKey === null
-            ? noMessages
+            ? Stream.empty
             : Stream.unwrap(
-                NoteAgentResource.get.pipe(
-                  Effect.map((connection) =>
-                    Stream.fromQueue(connection.events).pipe(
-                      // Leaving a club shuts this queue down from the resource's
-                      // finalizer, which reaches the reader here as an
-                      // interruption before the Model has dropped the connection
-                      // key. That is the ordinary end of the stream, not a
-                      // failure — left to propagate it crashes the application
-                      // on the way back to the clubs card.
-                      Stream.catchCause(() => noMessages),
-                    ),
-                  ),
-                  // A model that claims a connection before acquisition
-                  // finishes simply has nothing to stream yet.
-                  Effect.catch(() => Effect.succeed(noMessages)),
-                ),
+                Effect.map(NoteAgentResource.get, ({ events }) => Stream.fromQueue(events)),
+              ).pipe(
+                // Leaving a club shuts the queue down before the Model has
+                // dropped the key, which reaches the reader here as an
+                // interruption. Left to propagate, it crashes the application.
+                Stream.catchCause(() => Stream.empty),
               ),
       },
     ),
   }));
-};
 
-/** Commands enqueue through the live connection; an absent one is a Message, not a defect. */
 export const enqueueNoteOperation = (
   op: NoteOp,
-): Effect.Effect<
-  typeof QueuedNoteOperation.Type | typeof DroppedNoteOperation.Type,
-  never,
-  NoteAgentService
-> =>
+): Effect.Effect<typeof CompletedNoteOperation.Type, never, NoteAgentService> =>
   NoteAgentResource.get.pipe(
     Effect.flatMap((connection) => connection.enqueue(op)),
-    Effect.as(QueuedNoteOperation({ noteId: op.noteId })),
-    Effect.catch((error) =>
-      Effect.succeed(DroppedNoteOperation({ noteId: op.noteId, reason: String(error) })),
-    ),
+    Effect.ignore,
+    Effect.as(CompletedNoteOperation()),
   );

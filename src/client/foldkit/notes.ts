@@ -21,8 +21,13 @@ import {
   type NoteAuthor,
 } from "../../shared/types/notes.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
-import { keepUnchangedNotes } from "../logic/notes/stableNotes.ts";
-import { blockquote, highlightMark, noteSnippet, noteTitle } from "../logic/notes/format.ts";
+import {
+  blockquote,
+  highlightMark,
+  noteSnippet,
+  noteText,
+  noteTitle,
+} from "../logic/notes/format.ts";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import {
   NoteFilterMode,
@@ -57,9 +62,7 @@ import {
   ChangedNoteAgentPresence,
   ChangedNotes,
   ConnectedNoteAgent,
-  DroppedNoteOperation,
-  FailedNoteAgentConnection,
-  QueuedNoteOperation,
+  CompletedNoteOperation,
   RejectedNoteOperations,
   ReleasedNoteAgent,
   enqueueNoteOperation,
@@ -186,13 +189,11 @@ export const NotesMessage = Schema.Union([
   ClearedNoteFilters,
   RetriedNoteImage,
   ConnectedNoteAgent,
-  FailedNoteAgentConnection,
   ReleasedNoteAgent,
   ChangedNoteAgentPresence,
   ChangedNotes,
   RejectedNoteOperations,
-  QueuedNoteOperation,
-  DroppedNoteOperation,
+  CompletedNoteOperation,
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
   FailedNoteEditor,
@@ -242,7 +243,7 @@ export const isNotesMessage = tagGuard(NotesMessage);
 
 export const EnqueueNoteOperation = Command.define("EnqueueNoteOperation", {
   args: { op: NoteOp },
-  messages: [QueuedNoteOperation, DroppedNoteOperation],
+  messages: [CompletedNoteOperation],
   execute: ({ op }) => enqueueNoteOperation(op),
 });
 
@@ -633,16 +634,14 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "ChangedNotes":
       return [
         {
-          ...(message.ready ? releaseLostTarget(model, message.notes) : model),
-          ready: message.ready,
-          notes: keepUnchangedNotes(model.notes, message.notes),
+          ...releaseLostTarget(model, message.notes),
+          ready: true,
+          notes: message.notes,
           pendingNoteIds: message.pendingNoteIds,
           failedNoteIds: message.failedNoteIds,
         },
         [],
       ];
-    case "FailedNoteAgentConnection":
-      return [{ ...model, connectionKey: null }, []];
     case "ReleasedNoteAgent":
       return [{ ...model, connectionKey: null, peers: [] }, []];
     case "ConnectedNoteAgent":
@@ -651,10 +650,9 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     // for a rejection; nothing here keeps a connection-wide status line.
     case "CompletedImageAction":
     case "CompletedNoteScroll":
-    case "DroppedNoteOperation":
+    case "CompletedNoteOperation":
     case "RejectedNoteOperations":
     case "FailedNoteEditor":
-    case "QueuedNoteOperation":
       return [model, []];
   }
 };
@@ -982,7 +980,7 @@ const noteRowHtml = <Message>(
       note.body === ""
         ? null
         : noteBodyView(
-            note.body,
+            noteText(note),
             { refs, onReference: (seq: number) => FollowedNoteReference({ seq }), imageUrlBase },
             h,
           ),

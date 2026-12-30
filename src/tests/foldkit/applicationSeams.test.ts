@@ -23,11 +23,7 @@ import {
   SelectedEpubText,
 } from "../../client/foldkit/mounts/epub.ts";
 import { FollowedNoteReference } from "../../client/foldkit/notes.ts";
-import {
-  ConnectedNoteAgent,
-  FailedNoteAgentConnection,
-  ReleasedNoteAgent,
-} from "../../client/foldkit/resources/noteAgent.ts";
+import { ConnectedNoteAgent, ReleasedNoteAgent } from "../../client/foldkit/resources/noteAgent.ts";
 import {
   ChangedBookTitleDraft,
   CommittedReaderSelection,
@@ -203,12 +199,6 @@ describe("Foldkit application slice seams", () => {
 
     const [released] = update(switched, ReleasedNoteAgent());
     expect(released.notes.connectionKey).toBeNull();
-
-    const [failed] = update(
-      connected,
-      FailedNoteAgentConnection({ groupId: "club-alpha", reason: "socket refused" }),
-    );
-    expect(failed.notes.connectionKey).toBeNull();
   });
 
   const openedReader = () => {

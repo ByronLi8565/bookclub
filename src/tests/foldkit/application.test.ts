@@ -893,7 +893,7 @@ it("describes a cancelled passkey setup as setup, not sign-in", () => {
 });
 
 it("schedules the dismissal of the toast about skipped note changes", () => {
-  const [rejected, commands] = update(inClub(), RejectedNoteOperations({ count: 1 }));
+  const [rejected, commands] = update(inClub(), RejectedNoteOperations());
   const [toast] = rejected.toasts;
   expect(commands).toContainEqual(
     expect.objectContaining({

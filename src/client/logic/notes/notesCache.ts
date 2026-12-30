@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { NoteOp } from "../../../shared/types/notes.ts";
 import { NoteState } from "../../../shared/notes/noteState.ts";
 import { NoteCursor } from "../../../shared/notes/noteSync.ts";
-import { idbGet, idbPut, NOTES_STORE, PersistError } from "../db.ts";
+import { idbGet, idbPut, NOTES_STORE } from "../db.ts";
 
 type SchemaType<S extends Schema.Top> = S["Type"];
 
@@ -22,27 +22,18 @@ export interface StoredNotes extends SchemaType<typeof StoredNotes> {}
 const accountKey = (groupId: string, userId: string): string =>
   `account:${JSON.stringify([groupId, userId])}`;
 
-interface NoteCacheStorage {
-  get: (key: string) => Effect.Effect<unknown, PersistError>;
-  put: (key: string, value: StoredNotes) => Effect.Effect<void, PersistError>;
-}
-
-export const makeNoteCache = ({ get, put }: NoteCacheStorage) => ({
-  load: Effect.fn("NotesCache.load")(function* (groupId: string, userId: string) {
-    const scoped = yield* get(accountKey(groupId, userId));
+/** What this device holds of a club for one account, or null for any other's. */
+export const loadNotes = Effect.fn("loadNotes")(
+  function* (groupId: string, userId: string) {
+    const scoped = yield* idbGet<unknown>(NOTES_STORE, accountKey(groupId, userId));
     // Older versions saved a single copy by group. Only the author can recover
     // it; the next normal save writes their merged copy under the account key.
-    const value = scoped === undefined ? yield* get(groupId) : scoped;
-    if (value === undefined) return null;
-    const stored = yield* Schema.decodeUnknownEffect(StoredNotes)(value).pipe(
-      Effect.mapError((cause) => new PersistError({ operation: "NotesCache.decode", cause })),
-    );
+    const value = scoped ?? (yield* idbGet<unknown>(NOTES_STORE, groupId));
+    const stored = yield* Schema.decodeUnknownEffect(StoredNotes)(value);
     return stored.userId === userId ? stored : null;
-  }),
-  save: (groupId: string, value: StoredNotes) => put(accountKey(groupId, value.userId), value),
-});
+  },
+  Effect.orElseSucceed(() => null),
+);
 
-export const { load: loadNotes, save: saveNotes } = makeNoteCache({
-  get: (key) => idbGet<unknown>(NOTES_STORE, key),
-  put: (key, value) => idbPut(NOTES_STORE, key, value),
-});
+export const saveNotes = (groupId: string, value: StoredNotes): Effect.Effect<void> =>
+  idbPut(NOTES_STORE, accountKey(groupId, value.userId), value).pipe(Effect.ignore);

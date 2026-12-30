@@ -9,7 +9,6 @@ import { PublicUser } from "../../shared/http/compatibility.ts";
 import { PasskeyInfo } from "../../shared/types/passkeys.ts";
 import { groupUrlName, publicIdFromGroupUrl } from "../../shared/groupUrls.ts";
 import {
-  currentSessionMode,
   makeNoteAgentResources,
   makeNoteAgentSubscriptions,
   type NoteAgentRequirements,
@@ -2309,12 +2308,9 @@ const modelToNoteAgentRequirements = (model: Model): Option.Option<NoteAgentRequ
         groupId: model.currentGroup.groupId,
         author: { id: model.session.user.id, name: model.session.user.name },
         isOwner: model.currentGroup.ownerId === model.session.user.id,
-        sessionMode: currentSessionMode(),
       });
 
-const noteAgentResources = makeNoteAgentResources<Model>({
-  modelToRequirements: modelToNoteAgentRequirements,
-});
+const noteAgentResources = makeNoteAgentResources(modelToNoteAgentRequirements);
 
 const noteAgentSubscriptions = makeNoteAgentSubscriptions<Model>(
   (model) => model.notes.connectionKey,

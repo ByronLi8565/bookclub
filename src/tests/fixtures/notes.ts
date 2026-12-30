@@ -1,5 +1,3 @@
-import * as Effect from "effect/Effect";
-import type { NotePersistence } from "../../client/logic/notes/noteStore.ts";
 import type { StoredNotes } from "../../client/logic/notes/notesCache.ts";
 import { emptyNoteState, type NoteState } from "../../shared/notes/noteState.ts";
 import type { NoteChanges } from "../../shared/notes/noteSync.ts";
@@ -61,13 +59,4 @@ export const makeStored = (userId: string, over: Partial<StoredNotes> = {}): Sto
   pendingOps: [],
   updatedAt: "2026-01-01T00:00:00.000Z",
   ...over,
-});
-
-/** A device's disk, keeping every record saved to it and loading the latest. */
-export const memoryDisk = (
-  ...saved: StoredNotes[]
-): NotePersistence & { readonly saved: StoredNotes[] } => ({
-  saved,
-  load: () => Effect.sync(() => saved.at(-1) ?? null),
-  save: (_groupId, value) => Effect.sync(() => void saved.push(value)),
 });

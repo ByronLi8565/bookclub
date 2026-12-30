@@ -13,6 +13,7 @@ export function blockquote(exact: string): string {
 export function highlightMark(exact: string): string {
   return `==${exact.replaceAll(/\s+/gu, " ").trim()}==`;
 }
+
 // `toLocaleString` with options builds a new formatter on every call, and the
 // notes panel formats every note's time on every render. Made on first use, so
 // it formats in the zone the page runs in.
@@ -28,13 +29,14 @@ function formatNoteTimestamp(createdAt: string): string {
   return noteTimestamp.format(new Date(createdAt));
 }
 
-/** Tombstones stored before the time moved here name it in the server's zone. */
-export function deletedNoteBody(deletedAt: string): string {
-  return `*This note was deleted on ${formatNoteTimestamp(deletedAt)}*`;
+/** What a note says. The server cannot word a deletion's time in the reader's
+ *  zone, and older tombstones name it in the server's. */
+export function noteText({ body, deletedAt }: Note): string {
+  return deletedAt === null ? body : `*This note was deleted on ${formatNoteTimestamp(deletedAt)}*`;
 }
 
 export function noteSnippet(note: Note, max = 80): string {
-  const body = note.body
+  const body = noteText(note)
     .replaceAll(REFERENCE_PATTERN, (_whole, digits: string) => `#${digits}`)
     .replaceAll(/[*>=]/gu, "")
     .replaceAll(/\s+/gu, " ")

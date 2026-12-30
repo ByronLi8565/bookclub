@@ -1,194 +1,168 @@
+import { disk } from "./fixtures/notesDisk.ts";
 import * as Effect from "effect/Effect";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { applyOperations, emptyNoteState } from "../shared/notes/noteState.ts";
-import { NoteStore, type NotePersistence } from "../client/logic/notes/noteStore.ts";
-import type { StoredNotes } from "../client/logic/notes/notesCache.ts";
-import type { NoteOp } from "../shared/types/notes.ts";
-import { addOp, everything, makeNote, makeStored, memoryDisk } from "./fixtures/notes.ts";
+import { NoteStore, type NoteView } from "../client/logic/notes/noteStore.ts";
+import type { NoteAuthor, NoteOp } from "../shared/types/notes.ts";
+import { addOp, everything, makeNote, makeStored } from "./fixtures/notes.ts";
 
-const author = { id: "u1", name: "Alice" };
-const bob = { id: "u2", name: "Bob" };
-const editOp = (opId: string, noteId: string, minute: number) =>
-  ({ opId, noteId, kind: "edit", body: opId, at: `2026-01-01T00:0${minute}:00.000Z` }) as const;
-const openStore = (persistence?: NotePersistence) =>
-  new NoteStore("g1", author, false, persistence);
+const alice = { id: "alice", name: "Alice" };
+const bob = { id: "bob", name: "Bob" };
+const groupId = "g1";
+
+const editOp = (opId: string, noteId: string, minute: number): NoteOp => ({
+  opId,
+  noteId,
+  kind: "edit",
+  body: opId,
+  at: `2026-01-01T00:0${minute}:00.000Z`,
+});
+const removeOp = (noteId: string): NoteOp => ({
+  opId: "remove",
+  noteId,
+  kind: "remove",
+  at: "2026-01-03T00:00:00.000Z",
+});
+
+/** Opens the club on this device, as a reload does. */
+const open = async (author: NoteAuthor = alice) => {
+  let view: NoteView = { notes: [], pendingNoteIds: [], failedNoteIds: [] };
+  const store = await Effect.runPromise(
+    NoteStore.open(groupId, { author, isOwner: false }, (next) => {
+      view = next;
+    }),
+  );
+  return {
+    store,
+    view: () => view,
+    bodies: () => view.notes.map((note) => note.body),
+    write: (op: NoteOp) => Effect.runPromise(store.enqueue(op)),
+    refuse: (...opIds: string[]) =>
+      store.settle({
+        appliedOpIds: [],
+        rejectedOps: opIds.map((opId) => ({ opId, reason: "gone" })),
+      }),
+    close: () => Effect.runPromise(store.release()),
+  };
+};
+
 /** The server's copy once `ops` by one of its members have landed. */
-const serverCopy = (ops: NoteOp[], member = author) =>
-  everything(applyOperations(emptyNoteState(), ops, { author: member, isOwner: false }).state);
-const bodies = (store: NoteStore) => store.getView().notes.map((note) => note.body);
-const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e);
+const serverCopy = (ops: NoteOp[], author = alice) =>
+  everything(applyOperations(emptyNoteState(), ops, { author, isOwner: false }).state);
 
-describe("NoteStore", () => {
-  it("renders an enqueued op optimistically", async () => {
-    const store = openStore();
-    await run(store.enqueue(addOp("op1", "n1", "hi")));
-    const view = store.getView();
-    expect(bodies(store)).toEqual(["hi"]);
-    expect(store.pending()).toHaveLength(1);
-    expect(view.pendingNoteIds.has("n1")).toBe(true);
+beforeEach(() => disk.clear());
+
+describe("notes the server has yet to take", () => {
+  it("show at once, survive a foreign server copy, and leave the queue once applied", async () => {
+    const reader = await open();
+    await reader.write(addOp("op1", "mine", "my note"));
+    expect(reader.view()).toMatchObject({ notes: [{ body: "my note" }], pendingNoteIds: ["mine"] });
+
+    reader.store.ingest(serverCopy([addOp("opX", "theirs", "their note")], bob));
+    expect(reader.bodies()).toEqual(["their note", "my note"]);
+    expect(reader.view().pendingNoteIds).toEqual(["mine"]);
+
+    reader.store.ingest({ ...serverCopy([addOp("op1", "mine", "my note")]), rev: 2 });
+    expect(reader.view()).toMatchObject({ notes: [{ body: "my note" }], pendingNoteIds: [] });
   });
 
-  it("preserves unsynced pending ops when a foreign server copy arrives", async () => {
-    const store = openStore();
-    await run(store.enqueue(addOp("op1", "mine", "my note")));
+  it("stay with the account that wrote them when two read one club on one device", async () => {
+    await (await open()).write(addOp("a", "a", "Alice's draft"));
+    const bobs = await open(bob);
+    expect(bobs.store.pending).toEqual([]);
+    expect(bobs.bodies()).toEqual([]);
+    await bobs.write(addOp("b", "b", "Bob's draft"));
 
-    // Another user's note arrives; it does NOT contain my still-unsynced op.
-    await run(store.ingestChanges(serverCopy([addOp("opX", "theirs", "their note")], bob)));
-
-    // Both my optimistic note and theirs are visible; nothing dropped.
-    expect(bodies(store).toSorted()).toEqual(["my note", "their note"]);
-    expect(store.pending()).toHaveLength(1);
+    expect((await open()).bodies()).toEqual(["Alice's draft"]);
+    expect((await open(bob)).bodies()).toEqual(["Bob's draft"]);
   });
 
-  it("prunes pending ops the server reports as applied", async () => {
-    const store = openStore();
-    await run(store.enqueue(addOp("op1", "n1", "hi")));
+  it("are recovered from the old per-club copy, only for their author", async () => {
+    const legacy = makeStored(alice.id, { pendingOps: [addOp("old", "old", "Legacy draft")] });
+    disk.set(groupId, legacy);
 
-    await run(store.ingestChanges(serverCopy([addOp("op1", "n1", "hi")])));
+    expect((await open(bob)).store.pending).toEqual([]);
+    const reader = await open();
+    expect(reader.store.pending).toEqual(legacy.pendingOps);
+    await reader.write(addOp("new", "new", "New draft"));
 
-    expect(store.pending()).toHaveLength(0);
-    expect(store.hasPending()).toBe(false);
-    expect(bodies(store)).toEqual(["hi"]);
+    expect((await open()).bodies()).toEqual(["Legacy draft", "New draft"]);
+    expect(disk.get(groupId)).toEqual(legacy);
+  });
+});
+
+describe("notes the server refused", () => {
+  it("stay on this device, marked, through edits and reloads until the reader deletes them", async () => {
+    const reader = await open();
+    await reader.write({
+      opId: "reply",
+      noteId: "reply",
+      kind: "reply",
+      sourceId: "source-1",
+      parent: "deleted-parent",
+      body: "My answer",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    await reader.write(addOp("other", "other", "Also refused"));
+    reader.refuse("reply", "other");
+    await reader.write(editOp("Reworded", "reply", 3));
+
+    for (const held of [reader, await open()]) {
+      expect(held.bodies()).toEqual(["Reworded", "Also refused"]);
+      expect(held.view().failedNoteIds).toEqual(["reply", "other"]);
+      expect(held.store.pending, "nothing is sent again").toEqual([]);
+    }
+
+    await reader.write(removeOp("reply"));
+    for (const held of [reader, await open()]) expect(held.bodies()).toEqual(["Also refused"]);
   });
 
-  it("keeps a newer server copy when IndexedDB hydration finishes later", async () => {
-    const cached = applyOperations(emptyNoteState(), [addOp("old", "old", "cached snapshot")], {
-      author,
-      isOwner: false,
-    }).state;
-    const hydration = await run(Deferred.make<StoredNotes | null>());
-    const persistence: NotePersistence = {
-      load: () => Deferred.await(hydration),
-      save: () => Effect.void,
-    };
-    const store = openStore(persistence);
-    const fiber = Effect.runFork(store.hydrate());
+  it("do not come back when the reader had already deleted them", async () => {
+    const answered = await open();
+    await answered.write(addOp("add", "n1", "Refused"));
+    await answered.write(removeOp("n1"));
+    answered.store.settle({
+      appliedOpIds: ["remove"],
+      rejectedOps: [{ opId: "add", reason: "gone" }],
+    });
+    expect(answered.bodies()).toEqual([]);
 
-    await run(store.ingestChanges(serverCopy([addOp("live", "live", "server copy")], bob)));
-    await run(
-      Deferred.succeed(
-        hydration,
-        makeStored(author.id, {
-          snapshot: cached,
-          pendingOps: [addOp("pending", "pending", "offline note")],
-        }),
-      ),
-    );
-    await run(Fiber.join(fiber));
-
-    expect(bodies(store).toSorted()).toEqual(["offline note", "server copy"]);
+    const broadcastFirst = await open(bob);
+    await broadcastFirst.write(addOp("add", "n1", "Refused"));
+    await broadcastFirst.write(removeOp("n1"));
+    broadcastFirst.store.ingest({ ...serverCopy([]), appliedOpIds: ["remove"] });
+    broadcastFirst.refuse("add");
+    expect(broadcastFirst.bodies()).toEqual([]);
+    expect(broadcastFirst.store.pending).toEqual([]);
   });
 
-  it("never overwrites offline ops on disk with a server copy that arrived before they were read", async () => {
-    const offline = addOp("pending", "pending", "offline note");
-    const persistence = memoryDisk(makeStored(author.id, { pendingOps: [offline] }));
-    const disk = persistence.saved;
-    const hydration = await run(Deferred.make<StoredNotes | null>());
-    const store = openStore({ ...persistence, load: () => Deferred.await(hydration) });
-    const fiber = Effect.runFork(store.hydrate());
-
-    await run(store.ingestChanges(everything(emptyNoteState())));
-    expect(disk.at(-1)?.pendingOps, "the unread disk copy still holds the offline op").toEqual([
-      offline,
-    ]);
-
-    await run(Deferred.succeed(hydration, disk[0]!));
-    expect(await run(Fiber.join(fiber)), "hydration reports it restored work to send").toBe(true);
-    expect(disk.at(-1)?.pendingOps, "the merged state is written back").toEqual([offline]);
-  });
-
-  it("moves rejected ops to the failed set instead of dropping them", async () => {
-    const store = openStore();
-    await run(store.enqueue(addOp("op1", "n1", "ok")));
-    await run(store.enqueue(addOp("op2", "n2", "bad")));
-
-    await run(
-      store.settle({ appliedOpIds: ["op1"], rejectedOps: [{ opId: "op2", reason: "forbidden" }] }),
-    );
-
-    const view = store.getView();
-    expect(store.pending()).toHaveLength(0);
-    expect(view.failedNoteIds.has("n2")).toBe(true);
-    expect(bodies(store)).toContain("bad");
-  });
-
-  it("drops a note's failure mark once a later change to it applies", async () => {
-    const store = openStore();
-    await run(store.ingestChanges(serverCopy([addOp("op1", "n1", "first")])));
-
-    await run(
-      store.enqueue({ opId: "refused", noteId: "n1", kind: "update-tags", add: ["x"], remove: [] }),
-    );
-    await run(
-      store.settle({ appliedOpIds: [], rejectedOps: [{ opId: "refused", reason: "forbidden" }] }),
-    );
-    expect([...store.getView().failedNoteIds]).toEqual(["n1"]);
-    expect(bodies(store)).toEqual(["first"]);
-
-    await run(store.enqueue(editOp("accepted", "n1", 2)));
-    await run(store.settle({ appliedOpIds: ["accepted"], rejectedOps: [] }));
-    expect([...store.getView().failedNoteIds]).toEqual([]);
+  const original = makeNote({
+    id: "n1",
+    author: alice,
+    sourceId: "src",
+    tags: ["theme"],
+    body: "first",
   });
 
   it.each([
-    ["removed", []],
-    [
-      "left as a tombstone",
-      [makeNote({ id: "n1", author, deletedAt: "2026-01-02T00:00:00.000Z" })],
-    ],
-  ])("keeps an offline edit to a note someone else deleted, once it is %s", async (_how, left) => {
-    const persistence = memoryDisk();
-    const store = openStore(persistence);
-    await run(store.hydrate());
-    const held = makeNote({ id: "n1", author, sourceId: "src", tags: ["theme"], body: "first" });
-    await run(store.ingestChanges(everything({ notes: [held], nextSeq: 2 })));
-    await run(store.enqueue(editOp("draft", "n1", 1)));
-    await run(store.enqueue(editOp("final words", "n1", 2)));
+    ["is removed", []],
+    ["becomes a tombstone", [{ ...original, deletedAt: "2026-01-02T00:00:00.000Z" }]],
+    ["is no longer theirs to edit", [original]],
+  ])("keep the text of offline edits when the note %s", async (_how, left) => {
+    const reader = await open();
+    reader.store.ingest(everything({ notes: [original], nextSeq: 2 }));
+    await reader.write(editOp("draft", "n1", 1));
+    await reader.write(editOp("final words", "n1", 2));
 
-    // Reconnecting brings the deletion before the server answers the edits.
-    await run(store.ingestChanges(everything({ notes: left, nextSeq: 2 }, 2)));
-    const rejectedOps = ["draft", "final words"].map((opId) => ({ opId, reason: "gone" as const }));
-    await run(store.settle({ appliedOpIds: [], rejectedOps }));
+    // Reconnecting brings the change before the server answers the edits.
+    reader.store.ingest(everything({ notes: left, nextSeq: 2 }, 2));
+    reader.refuse("draft", "final words");
+    await reader.close();
 
-    const reopened = openStore(persistence);
-    await run(reopened.hydrate());
-    for (const { notes, failedNoteIds } of [store.getView(), reopened.getView()]) {
-      const kept = notes.filter((note) => failedNoteIds.has(note.id));
+    for (const { view } of [reader, await open()]) {
+      const { notes, failedNoteIds } = view();
+      const kept = notes.filter((note) => failedNoteIds.includes(note.id));
       expect(kept).toMatchObject([{ body: "final words", sourceId: "src", tags: ["theme"] }]);
     }
-  });
-
-  it("keeps a refused edit beside the note it could not change, until the reader deletes it", async () => {
-    const store = openStore();
-    const held = makeNote({ id: "n1", author, body: "first" });
-    await run(store.ingestChanges(everything({ notes: [held], nextSeq: 2 })));
-    await run(store.enqueue(editOp("mine", "n1", 1)));
-    await run(
-      store.settle({ appliedOpIds: [], rejectedOps: [{ opId: "mine", reason: "forbidden" }] }),
-    );
-    expect(bodies(store)).toEqual(["first", "mine"]);
-
-    const copy = store.getView().notes[1]!;
-    const at = "2026-01-01T00:03:00.000Z";
-    await run(store.enqueue({ opId: "bin", noteId: copy.id, kind: "remove", at }));
-    expect(bodies(store)).toEqual(["first"]);
-    expect(store.getView().failedNoteIds.size).toBe(0);
-  });
-
-  it("words a deletion in the reader's own time, whatever the stored text says", async () => {
-    const store = openStore();
-    const deletedAt = "2026-03-04T01:00:00.000Z";
-    const tombstone = makeNote({ body: "*This note was deleted on Jan 1, 3:33 AM*", deletedAt });
-    await run(store.ingestChanges(everything({ notes: [tombstone], nextSeq: 2 })));
-
-    const local = new Date(deletedAt).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    expect(bodies(store)).toEqual([`*This note was deleted on ${local}*`]);
   });
 });
