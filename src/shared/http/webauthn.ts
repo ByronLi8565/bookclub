@@ -1,38 +1,27 @@
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { Schema } from "effect";
 
-const isRecord = (value: unknown): value is Record<PropertyKey, unknown> =>
-  typeof value === "object" && value !== null;
-const hasString = <K extends PropertyKey>(
-  value: Record<PropertyKey, unknown>,
-  key: K,
-): value is Record<PropertyKey, unknown> & Record<K, string> => typeof value[key] === "string";
+const credentialWith = (response: Record<string, typeof Schema.String>) =>
+  Schema.is(
+    Schema.Struct({
+      id: Schema.String,
+      rawId: Schema.String,
+      type: Schema.Literal("public-key"),
+      clientExtensionResults: Schema.Record(Schema.String, Schema.Unknown),
+      response: Schema.Struct({ clientDataJSON: Schema.String, ...response }),
+    }),
+  );
 
-type CredentialEnvelope = {
-  id: string;
-  rawId: string;
-  type: "public-key";
-  clientExtensionResults: Record<PropertyKey, unknown>;
-  response: Record<PropertyKey, unknown> & { clientDataJSON: string };
-};
+const isRegistration = credentialWith({ attestationObject: Schema.String });
+const isAuthentication = credentialWith({
+  authenticatorData: Schema.String,
+  signature: Schema.String,
+});
 
-const hasCredentialEnvelope = (value: unknown): value is CredentialEnvelope =>
-  isRecord(value) &&
-  hasString(value, "id") &&
-  hasString(value, "rawId") &&
-  value.type === "public-key" &&
-  isRecord(value.clientExtensionResults) &&
-  isRecord(value.response) &&
-  hasString(value.response, "clientDataJSON");
-
+// Declared rather than decoded, so the verifier receives the browser's whole answer.
 export const RegistrationResponse = Schema.declare<RegistrationResponseJSON>(
-  (value): value is RegistrationResponseJSON =>
-    hasCredentialEnvelope(value) && hasString(value.response, "attestationObject"),
+  (value): value is RegistrationResponseJSON => isRegistration(value),
 );
-
 export const AuthenticationResponse = Schema.declare<AuthenticationResponseJSON>(
-  (value): value is AuthenticationResponseJSON =>
-    hasCredentialEnvelope(value) &&
-    hasString(value.response, "authenticatorData") &&
-    hasString(value.response, "signature"),
+  (value): value is AuthenticationResponseJSON => isAuthentication(value),
 );

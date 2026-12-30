@@ -81,8 +81,8 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
         const group = yield* groupAgent(params.groupRef);
-        const { isMember } = yield* io(() => group.membership(me.id));
-        if (!isMember) return yield* new Forbidden({ error: "not_member" });
+        const member = yield* io(() => group.memberProfile(me.id));
+        if (!member) return yield* new Forbidden({ error: "not_member" });
         const user = yield* myAccount((account) =>
           account.setClubDisplayName(params.groupRef, displayName),
         );

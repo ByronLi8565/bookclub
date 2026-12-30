@@ -6,18 +6,18 @@ import type { NoteState } from "../../shared/notes/noteState.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 import { DEFAULT_USER_PREFS } from "../../shared/types/userPrefs.ts";
 import { makeNote } from "../fixtures/notes.ts";
-import { jsonBody, reader as user, send, sendSigned, workerEnv } from "../fixtures/worker.ts";
+import {
+  agents,
+  jsonBody,
+  reader as user,
+  send,
+  sendSigned,
+  workerEnv,
+} from "../fixtures/worker.ts";
 
-// The `agents` SDK resolves Durable Object stubs through a module-level
-// `getAgentByName` that every server handler imports directly, so there is no
-// injection point to stand in for. Replacing that hard-wired import with an
-// injectable locator is a server-wide refactor tracked separately; until then
-// this seam test substitutes the module.
-const agents = vi.hoisted(() => new Map<string, object>());
+// `agents` only loads inside workerd, and only the NoteAgent gate calls it.
 // oxlint-disable-next-line anti-slop/no-module-mocking
-vi.mock("agents", () => ({
-  getAgentByName: (_namespace: DurableObjectNamespace, name: string) => agents.get(name),
-}));
+vi.mock("agents", () => ({}));
 
 const API_PREFIXES = ["/auth", "/me", "/users", "/groups", "/admin"] as const;
 

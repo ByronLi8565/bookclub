@@ -11,7 +11,6 @@ vi.mock("agents", async () => await import("./fixtures/agents.ts"));
 
 const EMAIL = "reader@example.com";
 const CLUB = "club-1";
-const RETRY_MS = 60_000;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-01T00:00:00.900Z") });
@@ -29,15 +28,15 @@ function world() {
   let clears = 0;
   const env: Env = Object.assign(Object.create(null), {
     AuthAgent: {
-      named: () => {
+      getByName: () => {
         if (down.accounts) throw new Error("accounts are down");
         return account;
       },
     },
-    GroupAgent: { named: () => club },
-    GroupRegistry: { named: () => ({ releaseGroup: () => {} }) },
+    GroupAgent: { getByName: () => club },
+    GroupRegistry: { getByName: () => ({ releaseGroup: () => {} }) },
     NoteAgent: {
-      named: () => {
+      getByName: () => {
         if (down.notes) throw new Error("notes are down");
         return { clear: () => (clears += 1), updateMember: () => {} };
       },
@@ -88,35 +87,6 @@ it("keeps retrying a deleted club's cleanup until it succeeds", async () => {
   expect(scheduler(club).nextAlarm()).toBeNull();
 });
 
-it("resumes a deletion whose schedule was lost when the club next wakes", async () => {
-  const { club, owner, clears } = world();
-  await club.create("Club", "abc123", owner);
-  const { members: _members, ...state } = club.exportState();
-  club.importState({ ...state, groupId: "", members: {}, pendingDeletion: { members: [owner] } });
-
-  await club.onStart();
-  await club.onStart();
-  expect(await scheduler(club).listSchedules()).toHaveLength(1);
-  await runNextAlarm(club);
-  expect(clears()).toBe(1);
-  expect(club.exportState().pendingDeletion).toBeUndefined();
-});
-
-it("queues one retry however often a step fails while it waits", async () => {
-  const { club, owner, down } = world();
-  down.accounts = true;
-  await club.create("Club", "abc123", owner);
-
-  vi.setSystemTime(Date.now() + RETRY_MS / 2);
-  await club.indexMember(owner);
-  await club.indexMember(owner);
-  expect(await scheduler(club).listSchedules()).toHaveLength(1);
-
-  await runNextAlarm(club);
-  expect(await scheduler(club).listSchedules()).toHaveLength(1);
-  expect(scheduler(club).nextAlarm()).toBeGreaterThan(Date.now());
-});
-
 it("purges a replaced avatar on the run scheduled for it", async () => {
   const { account, owner, deletedImages } = world();
   await account.setAvatarImageId("old");
@@ -128,20 +98,15 @@ it("purges a replaced avatar on the run scheduled for it", async () => {
   expect(Date.now() - replacedAt).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 1000);
 });
 
-it("shows an avatar uploaded earlier in clubs created or joined later", async () => {
-  const created = world();
-  await created.account.setAvatarImageId("portrait");
-  await created.club.create("Club", "abc123", created.owner);
-  expect(created.club.memberProfile(created.owner.id)?.avatarImageId).toBe("portrait");
-
-  const joined = world();
-  await joined.account.setAvatarImageId("portrait");
+it("shows an avatar uploaded earlier in a club joined later", async () => {
+  const { account, club, owner: reader } = world();
+  await account.setAvatarImageId("portrait");
   const host = { id: "host", email: "host@example.com", name: "Host" };
-  await joined.club.create("Club", "abc123", host);
-  const invite = joined.club.openInvite(host.id, false);
+  await club.create("Club", "abc123", host);
+  const invite = club.openInvite(host.id, false);
   if (!invite.ok) throw new Error(invite.reason);
-  await joined.club.redeem(invite.token, joined.owner);
-  expect(joined.club.memberProfile(joined.owner.id)?.avatarImageId).toBe("portrait");
+  await club.redeem(invite.token, reader);
+  expect(club.memberProfile(reader.id)?.avatarImageId).toBe("portrait");
 });
 
 it("restores a member's missing avatar when they next open the club", async () => {

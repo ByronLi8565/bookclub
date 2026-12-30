@@ -1,4 +1,3 @@
-import { getAgentByName } from "agents";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import * as Encoding from "effect/Encoding";
 import * as Record from "effect/Record";
@@ -100,11 +99,6 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     createdAt: "",
   };
 
-  override async onStart(): Promise<void> {
-    if (!this.state.pendingDeletion) return;
-    await this.schedule(0, "finishDeletion", undefined, { idempotent: true });
-  }
-
   async create(displayName: string, publicId: string, owner: Identity): Promise<SummaryResult> {
     if (this.state.groupId !== "") return refuse(GroupFailureReason.Exists);
     const now = new Date().toISOString();
@@ -124,9 +118,6 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return this.answer();
   }
 
-  // The shared precondition for every member-only mutation: the group must
-  // exist and the caller must already belong to it. Returning the failure shape
-  // directly lets callers `if (!guard.ok) return guard;`.
   private requireMember(callerId: string): GroupResult<{ role: GroupRole }> {
     if (this.state.groupId === "") return refuse(GroupFailureReason.NotFound);
     const member = this.state.members[callerId];
@@ -237,8 +228,7 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
         members: [],
       };
     }
-    // Re-links a club list and refreshes a roster entry that drifted from the
-    // account. Off the response path: both are no-ops once the two agree.
+    // Repairs a club list or roster entry that drifted from the account; a no-op once they agree.
     this.ctx.waitUntil(this.indexMember(user));
     return {
       group: this.summary(),
@@ -313,17 +303,10 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return this.answer();
   }
 
-  membership(userId: string): { isMember: boolean; role: GroupRole | null } {
-    const member = this.state.members[userId];
-    return member ? { isMember: true, role: member.role } : { isMember: false, role: null };
-  }
-
   memberSourceKind(userId: string, sourceId: string): GroupResult<{ kind: SourceKind }> {
-    if (!this.membership(userId).isMember) {
-      return refuse(GroupFailureReason.NotMember);
-    }
-    const meta = this.state.sourceMeta?.[sourceId];
-    if (this.state.groupId === "" || !this.state.sources?.includes(sourceId) || !meta) {
+    if (!this.state.members[userId]) return refuse(GroupFailureReason.NotMember);
+    const meta = this.state.sourceMeta[sourceId];
+    if (!meta || !this.state.sources.includes(sourceId)) {
       return refuse(GroupFailureReason.BadSource);
     }
     return { ok: true, kind: meta.kind };
@@ -379,8 +362,7 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   async removeSourceNotes(sourceId: string): Promise<void> {
     await this.reconcile("removeSourceNotes", sourceId, async () => {
       if (this.state.sources.includes(sourceId)) return;
-      const notes = await getAgentByName(this.env.NoteAgent, this.name);
-      await notes.removeSource(sourceId);
+      await this.env.NoteAgent.getByName(this.name).removeSource(sourceId);
     });
   }
 
@@ -398,11 +380,7 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return this.answer();
   }
 
-  /**
-   * Deletion commits here first, so the Group is gone the moment this returns;
-   * everything that still refers to it is released afterwards by
-   * `finishDeletion`, which this object keeps retrying until it succeeds.
-   */
+  /** The Group is gone once this returns; `finishDeletion` then releases what refers to it. */
   async deleteGroup(callerId: string): Promise<GroupResult> {
     const guard = this.requireAction(callerId, GroupAction.DeleteClub);
     if (!guard.ok) return guard;
@@ -412,24 +390,20 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return { ok: true };
   }
 
-  // Every step is idempotent, and the tombstone is cleared last, so a retry
-  // after any partial failure finishes the same work rather than orphaning it.
+  // The tombstone is cleared last, so a retry after a partial failure repeats the same work.
   async finishDeletion(): Promise<void> {
     const pending = this.state.pendingDeletion;
     if (!pending) return;
     await this.reconcile("finishDeletion", undefined, async () => {
       await Promise.all(
-        pending.members.map(async (member) => {
-          const auth = await getAgentByName(this.env.AuthAgent, canonicalEmail(member.email));
-          await auth.removeGroup(this.name);
-        }),
+        pending.members.map((member) =>
+          this.env.AuthAgent.getByName(canonicalEmail(member.email)).removeGroup(this.name),
+        ),
       );
-      await (await getAgentByName(this.env.NoteAgent, this.name)).clear();
+      await this.env.NoteAgent.getByName(this.name).clear();
       await deleteImagesForScope(this.env, this.name);
-      // Last, because the backup sweep finds clubs through the registry, and
-      // waking this object is what resumes a deletion that lost its schedule.
-      const registry = await getAgentByName(this.env.GroupRegistry, REGISTRY_ID);
-      await registry.releaseGroup(this.name);
+      // Last, because the backup resumes unfinished deletions through the registry.
+      await this.env.GroupRegistry.getByName(REGISTRY_ID).releaseGroup(this.name);
       const { pendingDeletion: _finished, ...state } = this.state;
       this.setState(state);
     });
@@ -456,11 +430,11 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return this.state.groupId === "" ? null : this.summary();
   }
 
-  exportState(): GroupState {
+  override exportState(): GroupState {
     return { ...this.state, sourceMeta: attributed(this.state.sourceMeta, this.state.ownerId) };
   }
 
-  importState(state: GroupState): void {
+  override importState(state: GroupState): void {
     this.setState({ ...state, sourceMeta: attributed(state.sourceMeta, state.ownerId) });
   }
 
@@ -483,8 +457,8 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   async indexMember(user: Identity): Promise<void> {
     await this.reconcile("indexMember", user, async () => {
       if (!this.state.members[user.id]) return;
-      const auth = await getAgentByName(this.env.AuthAgent, canonicalEmail(user.email));
-      const { name, avatarImageId } = await auth.addGroup(this.name, user);
+      const account = this.env.AuthAgent.getByName(canonicalEmail(user.email));
+      const { name, avatarImageId } = await account.addGroup(this.name, user);
       await this.setMemberProfile(user.id, name, avatarImageId);
     });
   }
@@ -494,7 +468,7 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     await this.reconcile("projectMember", memberId, async () => {
       const member = this.state.members[memberId];
       if (!member) return;
-      const notes = await getAgentByName(this.env.NoteAgent, this.name);
+      const notes = this.env.NoteAgent.getByName(this.name);
       await notes.updateMember(memberId, member.name, member.role, member.avatarImageId);
     });
   }

@@ -3,22 +3,15 @@ import { normalizeEmail } from "../email.ts";
 import { MAX_DISPLAY_NAME_LENGTH } from "../types/profiles.ts";
 import { type ApiFailure, BadRequest, NotFound } from "./errors.ts";
 
-/**
- * The issue annotation naming the failure a field's parse answers with, so a
- * malformed value keeps the exact status and `error` code its endpoint has
- * always documented instead of collapsing into a bare 400.
- */
+/** Names the failure a malformed field answers with, in place of a bare 400. */
 export const FAILURE_ANNOTATION = "bookclub/failure";
 
 export const MAX_GROUP_TITLE_LENGTH = 100;
 const MIN_PASSWORD_LENGTH = 8;
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 
-/**
- * A string parsed on the server alone. Encoding is the identity, so a
- * generated client sends exactly what the reader typed and the server answers
- * with the specific wire code rather than the client failing locally.
- */
+/** A string parsed on the server alone: the generated client sends what the reader typed, so
+ *  the server's specific code answers it. */
 const parsedString = (parse: (raw: string) => string | ApiFailure) =>
   Schema.String.pipe(
     Schema.decode({

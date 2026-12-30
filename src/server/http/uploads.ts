@@ -1,10 +1,16 @@
+import { monotonicFactory } from "ulidx";
 import { Effect, Stream } from "effect";
 import { HttpServerResponse, Multipart } from "effect/unstable/http";
 import { BadRequest, TooLarge } from "../../shared/http/errors.ts";
-import { MAX_IMAGE_UPLOAD_BYTES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
-import { storeImage } from "../services/images.ts";
-import { CloudflareEnv } from "./cloudflare.ts";
-import { io } from "./io.ts";
+import {
+  IMAGE_CONTENT_TYPES,
+  MAX_IMAGE_UPLOAD_BYTES,
+  UPLOAD_FILE_FIELD,
+} from "../../shared/http/uploads.ts";
+import { putImage } from "../services/images.ts";
+import { withEnv } from "./io.ts";
+
+const ulid = monotonicFactory();
 
 export type Upload = Stream.Stream<Multipart.Part, Multipart.MultipartError>;
 
@@ -54,15 +60,17 @@ export const uploadedFile = Effect.fn("uploadedFile")(function* (
 export const storedImageUpload = Effect.fn("storedImageUpload")(function* (
   scope: string,
   payload: Upload,
-  uploadedBy?: string,
+  uploadedBy: string | null = null,
 ) {
-  const env = yield* CloudflareEnv;
-  const upload = yield* uploadedFile(payload, MAX_IMAGE_UPLOAD_BYTES);
-  const stored = yield* io(() =>
-    storeImage(env, scope, upload.bytes, upload.contentType, uploadedBy),
-  );
-  if (!stored.ok) return yield* new BadRequest({ error: stored.reason });
-  return stored.image;
+  const { bytes, contentType: declared } = yield* uploadedFile(payload, MAX_IMAGE_UPLOAD_BYTES);
+  if (bytes.byteLength === 0) return yield* new BadRequest({ error: "empty" });
+  const contentType = declared.split(";")[0]!.trim().toLowerCase();
+  if (!IMAGE_CONTENT_TYPES.includes(contentType)) {
+    return yield* new BadRequest({ error: "unsupported_type" });
+  }
+  const id = ulid();
+  yield* withEnv((env) => putImage(env, scope, id, bytes, contentType, uploadedBy));
+  return { id, contentType, size: bytes.byteLength };
 });
 
 export const imageResponse = (object: R2ObjectBody) =>

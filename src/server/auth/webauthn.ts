@@ -4,22 +4,14 @@ import * as Result from "effect/Result";
 
 export const RP_NAME = "Bookclub";
 
-// WebAuthn binds credentials to a Relying Party ID (a registrable domain) and
-// validates the ceremony against the calling origin. Both are derived from the
-// request URL so the same worker serves localhost dev, the custom domain, and
-// the workers.dev fallback — each an independent passkey scope.
-export interface RpConfig {
-  rpID: string;
-  origin: string;
-}
-
-export function rpConfig(requestUrl: string): RpConfig {
+/** Taken from the request, so localhost, the custom domain, and workers.dev each work as a
+ *  passkey scope of their own. */
+export function rpConfig(requestUrl: string) {
   const url = new URL(requestUrl);
   return { rpID: url.hostname, origin: url.origin };
 }
 
-// Stored form of a credential: DO state is JSON, so the public key bytes are
-// held as base64url and rehydrated into the Uint8Array the SDK expects.
+/** A credential as JSON state can hold it: the public key is base64url. */
 export interface StoredCredential {
   id: string;
   publicKey: string;

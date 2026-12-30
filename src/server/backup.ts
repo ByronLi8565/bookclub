@@ -1,4 +1,3 @@
-import { getAgentByName } from "agents";
 import * as Record from "effect/Record";
 import { canonicalEmail } from "../shared/email.ts";
 import type { NoteState } from "../shared/notes/noteState.ts";
@@ -10,9 +9,7 @@ import { REGISTRY_ID } from "./state/registryId.ts";
 import { listObjects } from "./services/r2.ts";
 import { selectStaleBackups } from "./backupRetention.ts";
 
-// A full, self-contained snapshot of every Durable Object's state. Durable
-// Objects are the only home for clubs, notes, memberships and user records, so
-// this is the canonical thing to back up. Books live in R2 already.
+/** Every Durable Object's state. Books and images live in R2 already. */
 export interface BackupSnapshot {
   version: 1;
   takenAt: string;
@@ -25,8 +22,6 @@ export interface BackupSnapshot {
 const PREFIX = "snapshots/";
 const LATEST_KEY = `${PREFIX}latest.json`;
 
-// The registry maps slugs and public ids to group ids; the union of both is the
-// set of all live groups.
 function groupIdsFrom(registry: RegistryState): string[] {
   return [
     ...new Set([
@@ -52,20 +47,23 @@ const counts = (snapshot: BackupSnapshot) => ({
 });
 
 async function collectSnapshot(env: Env): Promise<BackupSnapshot> {
-  const registry = await (await getAgentByName(env.GroupRegistry, REGISTRY_ID)).exportState();
+  const registry = await env.GroupRegistry.getByName(REGISTRY_ID).exportState();
 
-  const states = await readAll(groupIdsFrom(registry), async (id) =>
-    (await getAgentByName(env.GroupAgent, id)).exportState(),
+  const states = await readAll(groupIdsFrom(registry), (id) =>
+    env.GroupAgent.getByName(id).exportState(),
   );
   const groups = Record.filter(states, (state) => state.groupId !== "");
-  const notes = await readAll(Object.keys(groups), async (id) =>
-    (await getAgentByName(env.NoteAgent, id)).exportState(),
+  // A deletion normally retries itself; one whose schedule was lost resumes here.
+  const deleted = Object.keys(Record.filter(states, (state) => !!state.pendingDeletion));
+  await Promise.all(deleted.map((id) => env.GroupAgent.getByName(id).finishDeletion()));
+  const notes = await readAll(Object.keys(groups), (id) =>
+    env.NoteAgent.getByName(id).exportState(),
   );
   const emails = Object.values(groups).flatMap((group) =>
     Object.values(group.members).map((member) => canonicalEmail(member.email)),
   );
-  const auth = await readAll(new Set(emails), async (email) =>
-    (await getAgentByName(env.AuthAgent, email)).exportState(),
+  const auth = await readAll(new Set(emails), (email) =>
+    env.AuthAgent.getByName(email).exportState(),
   );
 
   return { version: 1, takenAt: new Date().toISOString(), registry, groups, notes, auth };
@@ -75,7 +73,6 @@ export async function backupAll(env: Env) {
   const snapshot = await collectSnapshot(env);
   const body = JSON.stringify(snapshot);
   const metadata = { httpMetadata: { contentType: "application/json" } };
-  // Timestamped key for history; `latest.json` always points at the newest.
   const key = `${PREFIX}${snapshot.takenAt.replaceAll(":", "-")}.json`;
   await Promise.all([
     env.BACKUPS.put(key, body, metadata),
@@ -111,25 +108,23 @@ export async function pruneBackups(env: Env) {
   return { deleted: stale.length, kept: objects.length - stale.length };
 }
 
-// Writes a snapshot back into the Durable Objects. This overwrites current
-// state for every key present in the snapshot, so callers must gate it.
-// Resolves `null` when no snapshot has that key.
+/** Overwrites the state of every object in the snapshot; `null` when no snapshot has that key. */
 export async function restoreFrom(env: Env, key: string) {
   const object = await env.BACKUPS.get(key);
   if (!object) return null;
   // SAFETY: this R2 object is written only by backupAll using the BackupSnapshot schema.
   const snapshot = (await object.json()) as BackupSnapshot;
 
-  await (await getAgentByName(env.GroupRegistry, REGISTRY_ID)).importState(snapshot.registry);
+  await env.GroupRegistry.getByName(REGISTRY_ID).importState(snapshot.registry);
   await Promise.all([
-    ...Object.entries(snapshot.groups).map(async ([id, state]) =>
-      (await getAgentByName(env.GroupAgent, id)).importState(state),
+    ...Object.entries(snapshot.groups).map(([id, state]) =>
+      env.GroupAgent.getByName(id).importState(state),
     ),
-    ...Object.entries(snapshot.notes).map(async ([id, state]) =>
-      (await getAgentByName(env.NoteAgent, id)).importState(state),
+    ...Object.entries(snapshot.notes).map(([id, state]) =>
+      env.NoteAgent.getByName(id).importState(state),
     ),
-    ...Object.entries(snapshot.auth).map(async ([email, state]) =>
-      (await getAgentByName(env.AuthAgent, email)).importState(state),
+    ...Object.entries(snapshot.auth).map(([email, state]) =>
+      env.AuthAgent.getByName(email).importState(state),
     ),
   ]);
 

@@ -10,8 +10,18 @@ export const reader = {
   createdAt: "2026-08-15T00:00:00.000Z",
 };
 
+/** Stands in for every Durable Object, by the name it is addressed with. */
+export const agents = new Map<string, object>();
+const namespace = { getByName: (name: string) => agents.get(name) };
+
 export const workerEnv = (): Env =>
-  Object.assign(Object.create(null), { SESSION_HMAC_SECRET: "test-secret" });
+  Object.assign(Object.create(null), {
+    SESSION_HMAC_SECRET: "test-secret",
+    AuthAgent: namespace,
+    GroupAgent: namespace,
+    GroupRegistry: namespace,
+    NoteAgent: namespace,
+  });
 
 /** Calls the Worker with no credentials beyond those in `init`. */
 export const send = (env: Env, path: string, init?: RequestInit): Promise<Response> =>

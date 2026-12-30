@@ -1,16 +1,8 @@
-import { monotonicFactory } from "ulidx";
 import type { GroupImage } from "../../shared/http/groups.ts";
-import { IMAGE_CONTENT_TYPES, type StoredImage } from "../../shared/http/uploads.ts";
 import type { Env } from "../env.ts";
 import { listObjects } from "./r2.ts";
 
-const ulid = monotonicFactory();
-
 type GroupImageObject = Omit<typeof GroupImage.Type, "uploaderName">;
-
-export type StoreImageResult =
-  | { ok: true; image: typeof StoredImage.Type }
-  | { ok: false; reason: "empty" | "unsupported_type" };
 
 export function imageKey(groupId: string, imageId: string): string {
   return `${groupId}/${imageId}`;
@@ -19,22 +11,6 @@ export function imageKey(groupId: string, imageId: string): string {
 /** Avatars share the images bucket under a per-account scope instead of a Group's. */
 export function avatarScope(userId: string): string {
   return `avatars/${userId}`;
-}
-
-export async function storeImage(
-  env: Env,
-  groupId: string,
-  bytes: ArrayBuffer,
-  contentType: string | null,
-  uploadedBy?: string,
-): Promise<StoreImageResult> {
-  if (bytes.byteLength === 0) return { ok: false, reason: "empty" };
-  const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!IMAGE_CONTENT_TYPES.includes(type)) return { ok: false, reason: "unsupported_type" };
-
-  const id = ulid();
-  await putImage(env, groupId, id, bytes, type, uploadedBy ?? null);
-  return { ok: true, image: { id, contentType: type, size: bytes.byteLength } };
 }
 
 export function getImage(env: Env, groupId: string, imageId: string): Promise<R2ObjectBody | null> {

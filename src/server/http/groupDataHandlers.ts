@@ -6,7 +6,6 @@ import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
   BOOKCLUB_ARCHIVE_EXTENSION,
   BookclubArchiveError,
-  MAX_BOOKCLUB_ARCHIVE_ENTRIES,
   type BookclubArchiveImage,
   createBookclubArchive,
   decodeBookclubArchive,
@@ -15,6 +14,7 @@ import { MAX_ARCHIVE_UPLOAD_BYTES, MAX_BOOK_UPLOAD_BYTES } from "../../shared/ht
 import { noteImageIds } from "../../shared/notes/images.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { currentSource, sourceById } from "../../shared/sources.ts";
+import { contentTypeFor, sniffSourceKind, sourceKindFor } from "../../shared/types/sources.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { storeSource } from "../services/sources.ts";
 import { deleteImages, getImage, imageKey, listImages, putImage } from "../services/images.ts";
@@ -57,21 +57,22 @@ export const uploadBook = Effect.fn("GroupData.uploadBook")(function* (
   const group = yield* resolveGroupAgent(params.groupRef);
   yield* groupCall(() => group.dataAccess(me.id, GroupAction.UploadBook));
   const upload = yield* uploadedFile(payload, MAX_BOOK_UPLOAD_BYTES);
-  const stored = yield* withEnv((env) => storeSource(env, upload.bytes, upload.contentType));
-  if (!stored.ok) return yield* new BadRequest({ error: stored.reason });
-  const source = stored.source;
+  if (upload.bytes.byteLength === 0) return yield* new BadRequest({ error: "empty" });
+  const kind = sniffSourceKind(upload.bytes) ?? sourceKindFor(upload.contentType);
+  if (!kind) return yield* new BadRequest({ error: "unsupported_type" });
+  const hash = yield* withEnv((env) => storeSource(env, upload.bytes));
   yield* groupCall(() =>
-    group.addSource(me.id, source.id, {
-      kind: source.kind,
-      contentType: source.contentType,
-      size: source.size,
+    group.addSource(me.id, hash, {
+      kind,
+      contentType: contentTypeFor(kind),
+      size: upload.bytes.byteLength,
       title: headers["x-source-title"] || null,
       author: headers["x-source-author"] || null,
       wordCount: wordCountHeader(headers["x-source-word-count"]),
       addedBy: me.id,
     }),
   );
-  return { hash: source.id };
+  return { hash };
 });
 
 export const book = Effect.fn("GroupData.book")(function* (
@@ -144,7 +145,6 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (reque
   const notes = yield* noteAgent(summary.groupId);
   const state = yield* io(() => notes.exportState());
   const tooLarge = new TooLarge({ error: "too_large" });
-  if (state.notes.length + 1 > MAX_BOOKCLUB_ARCHIVE_ENTRIES) return yield* tooLarge;
   const imageIds = new Set(state.notes.flatMap((note) => [...noteImageIds(note.body)]));
   // A note can outlive an image that was deleted underneath it; the backup
   // keeps every note and simply has no bytes for that image.
@@ -154,12 +154,7 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (reque
     const object = yield* io(() => getImage(env, summary.groupId, id));
     if (!object) continue;
     imageBytes += object.size;
-    if (
-      imageBytes > MAX_ARCHIVE_UPLOAD_BYTES ||
-      state.notes.length + archived.length + 2 > MAX_BOOKCLUB_ARCHIVE_ENTRIES
-    ) {
-      return yield* tooLarge;
-    }
+    if (imageBytes > MAX_ARCHIVE_UPLOAD_BYTES) return yield* tooLarge;
     archived.push({
       id,
       contentType: object.httpMetadata?.contentType ?? "application/octet-stream",

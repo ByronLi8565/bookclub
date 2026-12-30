@@ -35,8 +35,8 @@ const noteGate = Effect.gen(function* () {
   const { groupId } = yield* HttpRouter.params;
   if (!groupId) return HttpServerResponse.text("not found", { status: 404 });
   const group = yield* groupAgent(groupId);
-  const { isMember } = yield* io(() => group.membership(me.id));
-  if (!isMember) return HttpServerResponse.text("forbidden", { status: 403 });
+  const member = yield* io(() => group.memberProfile(me.id));
+  if (!member) return HttpServerResponse.text("forbidden", { status: 403 });
   const response = yield* io(() => routeAgentRequest(request, env));
   return response
     ? HttpServerResponse.raw(response)
@@ -82,28 +82,10 @@ const Routes = Layer.mergeAll(
 
 const fallback = HttpRouter.toWebHandler(Routes, { disableLogger: true });
 
-const errorEnvelope = async (request: Request, response: Response): Promise<Response> => {
-  if (response.status >= 400 && response.body !== null) {
-    const body: unknown = await response
-      .clone()
-      .json()
-      .catch(() => null);
-    if (typeof body === "object" && body !== null && "error" in body) {
-      const { error } = body;
-      const reason = "reason" in body ? body.reason : undefined;
-      // `_tag` lets the generated client decode the typed failure; `error` is what
-      // the native app reads. Nothing else a handler put in the body goes out.
-      const tag = "_tag" in body && typeof body._tag === "string" ? { _tag: body._tag } : {};
-      if (typeof error === "string") {
-        return Response.json(
-          typeof reason === "string" ? { ...tag, error, reason } : { ...tag, error },
-          { status: response.status, headers: response.headers },
-        );
-      }
-    }
-    return response;
-  }
-  if (response.status < 400) return response;
+/** HttpApi answers a decode failure, an unmatched method, or a defect with an empty body, where
+ *  installed clients read an `error` code. */
+const errorEnvelope = (request: Request, response: Response): Response => {
+  if (response.status < 400 || response.body !== null) return response;
   const error =
     response.status === 400
       ? decodeError(request.method, new URL(request.url).pathname)
@@ -115,6 +97,6 @@ const errorEnvelope = async (request: Request, response: Response): Promise<Resp
 
 export const bookclubHttpFallback = {
   handler: async (request: Request, env: Env) =>
-    await errorEnvelope(request, await fallback.handler(request, Context.make(CloudflareEnv, env))),
+    errorEnvelope(request, await fallback.handler(request, Context.make(CloudflareEnv, env))),
   dispose: fallback.dispose,
 };

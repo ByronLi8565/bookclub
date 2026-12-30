@@ -2,12 +2,9 @@ import * as Schema from "effect/Schema";
 import { cookieValue, secureCookie } from "./cookies.ts";
 import { signToken, verifyToken } from "./signedToken.ts";
 
-// The passkey authentication ceremony spans two requests, but no session yet
-// exists to anchor server-side state. Rather than add a store, the challenge is
-// signed into a short-lived HttpOnly cookie: stateless, tamper-evident, and
-// scoped to the email that requested it so the verify step can't be replayed
-// against a different account. The signature cannot be revoked, so the account
-// records each challenge it accepts and refuses a second use within the TTL.
+// No session exists between the two requests of a passkey login, so a signed cookie carries
+// the challenge, tied to the email it was made for. A signature cannot be revoked, so the
+// account records each challenge it accepts and refuses a second use.
 export const CHALLENGE_COOKIE = "bc_pk_challenge";
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 

@@ -1,4 +1,3 @@
-import { getAgentByName } from "agents";
 import { Effect } from "effect";
 import { Conflict, Forbidden, InternalError, NotFound } from "../../shared/http/errors.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
@@ -29,12 +28,17 @@ export const io = <F extends () => unknown>(
 export const withEnv = <A>(use: (env: Env) => A) =>
   Effect.flatMap(CloudflareEnv, (env) => io(() => use(env)));
 
-export const authAgent = (email: string) => withEnv((env) => getAgentByName(env.AuthAgent, email));
+// Stubs come straight from the bindings: the SDK's `getAgentByName` adds a round trip
+// that only waits for `onStart`, which none of these agents has.
+export const authAgent = (email: string) =>
+  Effect.map(CloudflareEnv, (env) => env.AuthAgent.getByName(email));
 export const groupAgent = (groupId: string) =>
-  withEnv((env) => getAgentByName(env.GroupAgent, groupId));
+  Effect.map(CloudflareEnv, (env) => env.GroupAgent.getByName(groupId));
 export const noteAgent = (groupId: string) =>
-  withEnv((env) => getAgentByName(env.NoteAgent, groupId));
-export const groupRegistry = withEnv((env) => getAgentByName(env.GroupRegistry, REGISTRY_ID));
+  Effect.map(CloudflareEnv, (env) => env.NoteAgent.getByName(groupId));
+export const groupRegistry = Effect.map(CloudflareEnv, (env) =>
+  env.GroupRegistry.getByName(REGISTRY_ID),
+);
 
 export const accountAgent = Effect.flatMap(CurrentIdentity, (me) => authAgent(me.email));
 /** One call on the signed-in caller's own account. */

@@ -7,14 +7,11 @@ import {
   MAX_IMAGE_UPLOAD_BYTES,
   UPLOAD_FILE_FIELD,
 } from "../../shared/http/uploads.ts";
-import { reader, sendSigned, workerEnv } from "../fixtures/worker.ts";
+import { agents, reader, sendSigned, workerEnv } from "../fixtures/worker.ts";
 
-const agents = vi.hoisted(() => new Map<string, object>());
-// The `agents` SDK is imported directly by every handler; workerSeam.test.ts says why it is replaced.
+// `agents` only loads inside workerd, and only the NoteAgent gate calls it.
 // oxlint-disable-next-line anti-slop/no-module-mocking
-vi.mock("agents", () => ({
-  getAgentByName: (_namespace: DurableObjectNamespace, name: string) => agents.get(name),
-}));
+vi.mock("agents", () => ({}));
 
 const groupId = "01J00000000000000000000000";
 

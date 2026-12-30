@@ -29,12 +29,4 @@ export class GroupRegistry extends ServerOwnedAgent<Env, RegistryState> {
     const others = (ids: Record<string, string> = {}) => Record.filter(ids, (id) => id !== groupId);
     this.patchState({ names: others(this.state.names), publicIds: others(this.state.publicIds) });
   }
-
-  exportState(): RegistryState {
-    return this.state;
-  }
-
-  importState(state: RegistryState): void {
-    this.setState(state);
-  }
 }

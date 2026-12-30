@@ -1,4 +1,3 @@
-import { getAgentByName } from "agents";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import * as Record from "effect/Record";
 import { monotonicFactory } from "ulidx";
@@ -76,7 +75,7 @@ export interface AuthState {
   credentials?: StoredCredential[];
   regChallenge?: RegChallenge | null;
   pwRate?: RateWindow | null;
-  /** Replaced avatar ids and when they were replaced, kept until the grace period ends. */
+  /** Avatars replaced before each purge named its own image. */
   retiredAvatars?: Record<string, number>;
   /** Passkey login challenges already accepted, until each one's signed expiry. */
   usedLoginChallenges?: Record<string, number>;
@@ -188,35 +187,22 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     const current = this.state.user;
     if (!current) return null;
     const user = { ...current, avatarImageId: imageId };
-    const retiring = current.avatarImageId === imageId ? undefined : current.avatarImageId;
-    if (retiring) {
-      this.patchState({
-        user,
-        retiredAvatars: { ...this.state.retiredAvatars, [retiring]: Date.now() },
-      });
-      await this.schedule(AVATAR_GRACE_SECONDS, "purgeRetiredAvatars");
-    } else {
-      this.patchState({ user });
+    this.patchState({ user });
+    if (current.avatarImageId) {
+      await this.schedule(AVATAR_GRACE_SECONDS, "purgeRetiredAvatars", current.avatarImageId);
     }
     await this.projectProfile(user.groupIds);
     return user;
   }
 
-  async purgeRetiredAvatars(): Promise<void> {
-    const user = this.state.user;
-    // The schedule keeps whole seconds, so a run can come up to a second before
-    // the grace period ends to the millisecond, and it is the only one.
-    const cutoff = Math.floor(Date.now() / 1000) - AVATAR_GRACE_SECONDS;
-    const due = Object.entries(this.state.retiredAvatars ?? {}).flatMap(([id, retiredAt]) =>
-      Math.floor(retiredAt / 1000) <= cutoff ? [id] : [],
-    );
-    if (!user || due.length === 0) return;
-    await this.reconcile("purgeRetiredAvatars", undefined, async () => {
-      await deleteImages(this.env, avatarScope(user.id), due);
-      const purged = new Set(due);
-      this.patchState({
-        retiredAvatars: Record.filter(this.state.retiredAvatars ?? {}, (_, id) => !purged.has(id)),
-      });
+  /** Runs scheduled before the payload named its image purge what the state still lists. */
+  async purgeRetiredAvatars(imageId?: string | null): Promise<void> {
+    const { user, retiredAvatars } = this.state;
+    const retired = imageId ? [imageId] : Object.keys(retiredAvatars ?? {});
+    if (!user || retired.length === 0) return;
+    await this.reconcile("purgeRetiredAvatars", imageId, async () => {
+      await deleteImages(this.env, avatarScope(user.id), retired);
+      if (!imageId) this.patchState({ retiredAvatars: {} });
     });
   }
 
@@ -234,17 +220,20 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   /** Carries this account's current per-Group name and avatar into each Group's roster. */
   async projectProfile(groupIds: string[]): Promise<void> {
-    await this.reconcile("projectProfile", groupIds, async () => {
-      await Promise.all(
-        groupIds.map(async (groupId) => {
-          const user = this.state.user;
-          if (!user) return;
+    const user = this.state.user;
+    if (!user) return;
+    await this.reconcile("projectProfile", groupIds, () =>
+      Promise.all(
+        groupIds.map((groupId) => {
           const { name, avatarImageId } = clubProfile(user, groupId);
-          const group = await getAgentByName(this.env.GroupAgent, groupId);
-          await group.setMemberProfile(user.id, name, avatarImageId);
+          return this.env.GroupAgent.getByName(groupId).setMemberProfile(
+            user.id,
+            name,
+            avatarImageId,
+          );
         }),
-      );
-    });
+      ),
+    );
   }
 
   // Every password guess, at sign-in or when changing it, draws on one window,
@@ -431,14 +420,6 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   getGroupIds(): string[] {
     return this.state.user?.groupIds ?? [];
-  }
-
-  exportState(): AuthState {
-    return this.state;
-  }
-
-  importState(state: AuthState): void {
-    this.setState(state);
   }
 
   private upsertUser(email: string): User {

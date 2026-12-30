@@ -8,7 +8,7 @@ import { CurrentIdentity, type Identity } from "../../shared/http/middleware.ts"
 import { sendInvite } from "../services/email.ts";
 import type { GroupAgent } from "../state/GroupAgent.ts";
 import * as GroupData from "./groupDataHandlers.ts";
-import { ensurePublicUrl, onGroup, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
+import { listedGroup, onGroup, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
 import { groupAgent, groupCall, io, myAccount, withEnv } from "./io.ts";
 
 const ulid = monotonicFactory();
@@ -38,20 +38,7 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
     .handle("list", () =>
       Effect.gen(function* () {
         const ids = yield* myAccount((account) => account.getGroupIds());
-        const entries = yield* Effect.forEach(
-          ids,
-          (id) =>
-            Effect.gen(function* () {
-              const group = yield* groupAgent(id);
-              const summary = yield* io(() => group.getSummary());
-              return { group, summary };
-            }),
-          { concurrency: 4 },
-        );
-        // Legacy URL assignment can write to the same registry for several clubs.
-        const groups = yield* Effect.forEach(entries, ({ group, summary }) =>
-          summary ? ensurePublicUrl(group, summary) : Effect.succeed(null),
-        );
+        const groups = yield* Effect.forEach(ids, listedGroup, { concurrency: "unbounded" });
         return { groups: groups.filter((group) => group !== null) };
       }),
     )

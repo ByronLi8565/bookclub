@@ -19,15 +19,9 @@ export const StoredImage = Schema.Struct({
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
 
 /**
- * Uploads carry opaque bytes whose media type the caller chooses, which a byte
- * payload cannot express: the server dispatches payload decoding on an exact
- * content-type match and answers 415 on a miss, with no wildcard. As a multipart
- * part the media type travels in the part's own headers, the request's own
- * content-type is the single constant `multipart/form-data`, and the browser
- * streams the file from disk instead of the client buffering it into memory.
- *
- * The parser's limits count that wrapping, so this one only bounds what the
- * server holds in memory; the server measures the file itself against its limit.
+ * Multipart, because HttpApi matches a request's content type exactly and a byte
+ * payload could not let the caller choose one. The limit here counts the wrapping,
+ * so it only bounds memory; the server measures the file itself against its limit.
  */
 export const FileUpload = (maxFileSize: number) =>
   Schema.Struct({ [UPLOAD_FILE_FIELD]: Schema.Unknown }).pipe(

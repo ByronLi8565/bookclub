@@ -3,7 +3,6 @@ import { randomId } from "../../shared/crypto.ts";
 import { publicIdFromGroupUrl } from "../../shared/groupUrls.ts";
 import { NotFound, ServiceUnavailable } from "../../shared/http/errors.ts";
 import { CurrentIdentity, type Identity } from "../../shared/http/middleware.ts";
-import type { GroupSummary } from "../../shared/types/groups.ts";
 import type { GroupAgent } from "../state/GroupAgent.ts";
 import { groupAgent, groupCall, groupRegistry, io } from "./io.ts";
 
@@ -39,12 +38,11 @@ export const onGroup = <A>(
     return yield* groupCall(() => call(group, me));
   });
 
-/** Clubs created before public URLs existed receive one the first time they are listed. */
-export const ensurePublicUrl = Effect.fn("ensurePublicUrl")(function* (
-  group: DurableObjectStub<GroupAgent>,
-  summary: GroupSummary,
-) {
-  if (summary.publicId !== "") return summary;
-  const publicId = yield* reservePublicId(summary.groupId);
-  return (yield* io(() => group.assignPublicUrl(publicId))) ?? summary;
+/** A club as its members list it; one from before public URLs receives its URL here. */
+export const listedGroup = Effect.fn("listedGroup")(function* (groupId: string) {
+  const group = yield* groupAgent(groupId);
+  const summary = yield* io(() => group.getSummary());
+  if (summary === null || summary.publicId !== "") return summary;
+  const publicId = yield* reservePublicId(groupId);
+  return yield* io(() => group.assignPublicUrl(publicId));
 });
