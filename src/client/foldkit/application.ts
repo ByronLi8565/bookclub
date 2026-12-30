@@ -130,7 +130,6 @@ import {
   ReaderWorkspace,
   ShowedReaderHighlights,
   SwitchedReaderPane,
-  browserReaderEnvironment,
   isReaderMessage,
   makeReaderSlice,
   makeReaderSubscriptions,
@@ -169,7 +168,7 @@ import {
 } from "./toast.ts";
 
 // One slice per application: the Mounts inside it own the live book handles.
-const reader = makeReaderSlice(browserReaderEnvironment);
+const reader = makeReaderSlice();
 const { update: updateReader, view: readerView } = reader;
 
 const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";

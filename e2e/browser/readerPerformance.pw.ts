@@ -44,7 +44,7 @@ async function measure(run: () => Promise<void>): Promise<number> {
 
 async function waitForReader(page: Page, book: Book): Promise<void> {
   await eventually(page.locator(book.ready).first()).toBeVisible();
-  await eventually(page.locator(".loading--reader")).toHaveCount(0);
+  await eventually(page.locator(".loading--reader, .reader-snapshot")).toHaveCount(0);
 }
 
 /** An EPUB can be read before it is paginated; the page count arrives when it is.

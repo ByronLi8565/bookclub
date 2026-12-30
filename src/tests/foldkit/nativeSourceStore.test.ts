@@ -2,7 +2,7 @@
 
 import { nativeFiles, nativePlugins } from "../fixtures/nativePlatform.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { browserReaderEnvironment } from "../../client/foldkit/reader.ts";
+import { loadBookBytes } from "../../client/foldkit/reader.ts";
 import { getCachedSource, putCachedSource } from "../../client/logic/groups/sourceCache.ts";
 
 const BLOB = "books/source-1";
@@ -31,8 +31,7 @@ describe("the native book store", () => {
     vi.restoreAllMocks();
   });
 
-  const openBook = async () =>
-    new TextDecoder().decode(await browserReaderEnvironment.loadSource("source-1", "club"));
+  const openBook = async () => new TextDecoder().decode(await loadBookBytes("source-1", "club"));
 
   it("opens a saved book without the network", async () => {
     await putCachedSource("source-1", book());

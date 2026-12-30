@@ -696,7 +696,13 @@ test("Reader · jumping to a highlight on the right-hand page scrolls to it, and
   await scroller.evaluate((element) => element.scrollBy(10, 20));
   const reading = await place();
   await jump.click();
-  await page.waitForTimeout(500);
+  // A jump on the spread already shown scrolls before the next paint.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   expect(await place(), "a passage already in view leaves the reader where they were").toEqual(
     reading,
   );

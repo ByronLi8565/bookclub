@@ -10,6 +10,7 @@ import {
   quoteForRange,
   type SearchMatch,
 } from "../../logic/notes/highlights.ts";
+import type { PdfPageLayout } from "../../../shared/types/userPrefs.ts";
 import { QuoteSelector, type HighlightAnchor } from "../../../shared/types/notes.ts";
 import {
   epubPageCount,
@@ -777,7 +778,8 @@ export function makeEpubMount({ loadSource, engine = epubJsEngine }: EpubMountOp
         ? onLiveSession((session) => session.goTo(anchor.value))
         : Effect.void,
     setFontSize: (points: number) => onLiveSession((session) => session.setFontSize(points)),
-    setSpread: (spread: EpubSpread) => onLiveSession((session) => session.setSpread(spread)),
+    setLayout: (layout: PdfPageLayout) =>
+      onLiveSession((session) => session.setSpread(layout === "auto" ? "auto" : "none")),
     setColors: (colors: EpubColors) => withLiveSession((session) => session.setColors(colors)),
     dismissSelection: withLiveSession((session) => session.clearSelection()),
     syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>

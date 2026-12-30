@@ -33,7 +33,7 @@ import {
   makeEpubMount,
   type EpubColors,
 } from "./mounts/epub.ts";
-import { PdfMountMessage, browserPdfMountEnvironment, makePdfMount } from "./mounts/pdf.ts";
+import { PdfMountMessage, makePdfMount } from "./mounts/pdf.ts";
 
 export const ReaderSearchMatch = Schema.Struct({
   anchor: HighlightAnchor,
@@ -396,32 +396,13 @@ export const isReaderMessage = tagGuard(ReaderMessage);
 
 /** The cache answers a reopened book without a round trip; the first open of a
  *  book downloads it and fills the cache for the next one. */
-const loadBookBytes = async (sourceId: string, groupRef: string): Promise<ArrayBuffer> => {
+export const loadBookBytes = async (sourceId: string, groupRef: string): Promise<ArrayBuffer> => {
   const cached = await getCachedSource(sourceId);
   if (cached !== null) return cached.arrayBuffer();
 
   const file = await Effect.runPromise(downloadBook(groupRef, sourceId));
   void putCachedSource(sourceId, file);
   return file.arrayBuffer();
-};
-
-/** The reader's one environment dependency: how a source's bytes are found.
- *  Mount args are Schema-only, so this is closed over when the slice is
- *  constructed rather than passed through the Model. */
-export interface ReaderEnvironment {
-  loadSource: (sourceId: string, groupRef: string) => Promise<ArrayBuffer>;
-  /** The last rendered page for a source, used as an opening placeholder. */
-  snapshotFor: (sourceId: string) => Promise<ReaderSnapshotImage | null>;
-}
-
-export const browserReaderEnvironment: ReaderEnvironment = {
-  loadSource: loadBookBytes,
-  snapshotFor: async (sourceId) => {
-    const snapshot = await getRenderSnapshot(sourceId);
-    return snapshot === null
-      ? null
-      : { dataUrl: snapshot.dataUrl, width: snapshot.width, height: snapshot.height };
-  },
 };
 
 /** What the reader bar needs from the club around it: which books there are,
@@ -728,9 +709,6 @@ const samePlace = (a: SourceReadingPosition | null, b: SourceReadingPosition): b
 const bookmarkAtCurrentPlace = (reader: ReaderWorkspace): StoredBookmark | null => {
   const saved = liveBookmarks(reader);
   if (reader.kind === "pdf") {
-    // The rendered page arrives before the position recorder on PDFs. Use
-    // what is visibly on screen so the edit control does not briefly (or,
-    // after a cancelled recorder, permanently) describe the previous page.
     const onPage = (page: number | null) =>
       saved.find(({ position }) => position.kind === "pdf" && position.page === page);
     return onPage(reader.page) ?? onPage(reader.facingPage) ?? null;
@@ -944,7 +922,8 @@ export type ReaderUpdate = readonly [
  *  their imperative library handles inside their own Mounts. */
 export interface ReaderBackend {
   search(query: string): Effect.Effect<readonly (typeof ReaderSearchMatch.Type)[], unknown>;
-  turnPage(direction: "next" | "previous", zoomPercent: number): Effect.Effect<void, unknown>;
+  turnPage(direction: "next" | "previous", smartArrows: SmartArrows): Effect.Effect<void, unknown>;
+  setLayout(layout: PdfPageLayout): Effect.Effect<void, unknown>;
   goTo(anchor: HighlightAnchor): Effect.Effect<void, unknown>;
   setSearchHighlight(match: typeof ReaderSearchMatch.Type | null): Effect.Effect<void, never>;
   syncHighlights(highlights: readonly ReaderHighlight[]): Effect.Effect<void, never>;
@@ -1177,9 +1156,9 @@ export const makeReaderSubscriptions = <Model>(
  * act on whichever document is live, and the update and view built over them.
  * One slice per running application — the Mounts hold the live handles.
  */
-export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) => {
-  const epub = makeEpubMount({ loadSource });
-  const pdf = makePdfMount(browserPdfMountEnvironment(loadSource));
+export const makeReaderSlice = () => {
+  const epub = makeEpubMount({ loadSource: loadBookBytes });
+  const pdf = makePdfMount({ loadSource: loadBookBytes });
   const backendFor = (kind: SourceKind): ReaderBackend => (kind === "epub" ? epub : pdf);
 
   const epubSpread = (layout: PdfPageLayout) => (layout === "auto" ? "auto" : "none");
@@ -1221,9 +1200,9 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
     {
       direction: Schema.Literals(["next", "previous"]),
       kind: SourceKind,
-      zoomPercent: Schema.Number,
+      smartArrows: SmartArrows,
     },
-    ({ direction, kind, zoomPercent }) => backendFor(kind).turnPage(direction, zoomPercent),
+    ({ direction, kind, smartArrows }) => backendFor(kind).turnPage(direction, smartArrows),
   );
   const GoToSearchMatch = readerAction(
     "GoToSearchMatch",
@@ -1266,8 +1245,10 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
   const SetEpubFontSize = readerAction("SetEpubFontSize", { points: Schema.Number }, ({ points }) =>
     epub.setFontSize(points),
   );
-  const SetEpubSpread = readerAction("SetEpubSpread", { layout: PdfPageLayout }, ({ layout }) =>
-    epub.setSpread(epubSpread(layout)),
+  const SetReaderLayout = readerAction(
+    "SetReaderLayout",
+    { layout: PdfPageLayout, kind: SourceKind },
+    ({ layout, kind }) => backendFor(kind).setLayout(layout),
   );
 
   const RestoreReaderPosition = Command.define("RestoreReaderPosition", {
@@ -1317,19 +1298,11 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
     args: { sourceId: Schema.String },
     messages: [ShowedReaderSnapshot],
     execute: ({ sourceId }) =>
-      Effect.promise(async () => {
-        // IndexedDB is only a paint optimization. Safari can leave an open
-        // request pending, so storage never gets to hold the real reader shut.
-        const snapshot = await Promise.race([
-          snapshotFor(sourceId),
-          new Promise<null>((resolve) => {
-            setTimeout(() => {
-              resolve(null);
-            }, 100);
-          }),
-        ]);
-        return ShowedReaderSnapshot({ sourceId, snapshot });
-      }),
+      Effect.promise(() => getRenderSnapshot(sourceId)).pipe(
+        // Safari can leave IndexedDB pending, which must not hold the book shut.
+        Effect.timeoutOrElse({ duration: "100 millis", orElse: () => Effect.succeed(null) }),
+        Effect.map((snapshot) => ShowedReaderSnapshot({ sourceId, snapshot })),
+      ),
   });
 
   const placed = (reader: ReaderWorkspace, place: EpubPlace): ReaderWorkspace => {
@@ -1400,7 +1373,10 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
       return unchanged;
     switch (message._tag) {
       case "SelectedReaderSource":
-        return [openReader(message), [LoadReaderSnapshot({ sourceId: message.sourceId })]];
+        return [
+          openReader(message),
+          message.kind === "pdf" ? [LoadReaderSnapshot({ sourceId: message.sourceId })] : [],
+        ];
       case "ChangedReaderSearch":
         return set(
           { ...NO_MATCHES, searchQuery: message.query, searchStatus: "idle", searchMarked: false },
@@ -1452,11 +1428,7 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
         const { layout } = message;
         if (layout === reader.layout) return unchanged;
         const spreadPaneExpanded = reader.spreadPaneExpanded || layout === "auto";
-        // A PDF rebuilds through its Mount key instead.
-        return set(
-          { layout, spreadPaneExpanded },
-          ...(kind === "epub" ? [SetEpubSpread({ layout })] : []),
-        );
+        return set({ layout, spreadPaneExpanded }, SetReaderLayout({ layout, kind }));
       }
       case "SteppedReaderZoom": {
         const grows = message.direction === "in";
@@ -1470,8 +1442,8 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
         return set({ zoomPercent: percent }, ApplyPdfZoom({ percent }));
       }
       case "TurnedReaderPage": {
-        const { zoomPercent } = reader;
-        const turn = TurnReaderPage({ direction: message.direction, kind, zoomPercent });
+        const { smartArrows } = reader;
+        const turn = TurnReaderPage({ direction: message.direction, kind, smartArrows });
         // Turning on from the page search found is moving on from its match.
         return reader.searchMarked
           ? set({ searchMarked: false }, ClearSearchHighlight({ kind }), turn)
@@ -1610,28 +1582,29 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
       case "PdfDocumentLoadFailed":
         return set({ loading: false, error: message.message });
       case "PdfDocumentReady":
-        return set({
-          title: message.title,
-          totalPages: message.totalPages,
-          zoomPercent: message.zoom,
-        });
-      case "PdfSpreadRendered":
         return set(
-          {
-            loading: false,
-            page: message.pages[0] ?? 1,
-            facingPage: message.pages[1] ?? null,
-            totalPages: message.total,
-            percentage: message.percentage,
-            zoomPercent: message.zoom,
-            atStart: message.atStart,
-            atEnd: message.atEnd,
-          },
-          // The spread rebuilt its panes, so whatever they held is gone.
+          { title: message.title },
           PaintReaderHighlights({ highlights: reader.highlights, kind }),
         );
-      case "PdfPositionChanged":
-        return moveTo({ ...reader, position: message.position });
+      case "PdfSpreadRendered": {
+        const { pages, percentage, zoom } = message;
+        // A place on the right-hand page is still on screen.
+        const stayed = reader.position?.kind === "pdf" && pages.includes(reader.position.page);
+        return moveTo({
+          ...reader,
+          loading: false,
+          page: pages[0] ?? 1,
+          facingPage: pages[1] ?? null,
+          totalPages: message.total,
+          percentage,
+          zoomPercent: zoom,
+          atStart: message.atStart,
+          atEnd: message.atEnd,
+          position: stayed
+            ? reader.position
+            : { kind: "pdf", page: pages[0] ?? 1, scrollRatio: 0, zoom, percentage },
+        });
+      }
       case "PdfSelectionChanged": {
         const { anchor, quote, point } = message;
         return set({
@@ -1650,35 +1623,24 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
     context: ReaderViewContext<Message>,
     h: ReaderBuilder<Message>,
   ): Html => {
-    const { sourceId, groupRef, position, layout, smartArrows, snapshot } = reader;
-    // The Mount owns whatever the key identifies: a PDF layout change rebuilds
-    // the document, an EPUB relayouts in place, and a restored place seeds the
-    // first acquisition after the loading status.
-    const [mountKey, mount] =
+    const { sourceId, groupRef, position, layout, snapshot } = reader;
+    const mount =
       reader.kind === "epub"
-        ? [
-            `epub:${sourceId}`,
-            epub.Mount({
-              sourceId,
-              groupRef,
-              initialCfi: position?.kind === "epub" ? position.cfi : null,
-              spread: epubSpread(layout),
-              fontSizePoints: reader.fontSizePoints,
-              colors: context.colors,
-            }),
-          ]
-        : [
-            `pdf:${sourceId}:${layout}:${smartArrows}`,
-            pdf.Mount({
-              sourceId,
-              groupRef,
-              initialPage: position?.kind === "pdf" ? position.page : reader.page || 1,
-              zoom: reader.zoomPercent,
-              layout,
-              colors: { background: context.colors.background, text: context.colors.text },
-              smartArrows,
-            }),
-          ];
+        ? epub.Mount({
+            sourceId,
+            groupRef,
+            initialCfi: position?.kind === "epub" ? position.cfi : null,
+            spread: epubSpread(layout),
+            fontSizePoints: reader.fontSizePoints,
+            colors: context.colors,
+          })
+        : pdf.Mount({
+            sourceId,
+            groupRef,
+            initialPage: position?.kind === "pdf" ? position.page : reader.page || 1,
+            layout,
+            colors: { background: context.colors.background, text: context.colors.text },
+          });
     // A snapshot of the last render stands in until the book paints, so
     // reopening a book is not an empty frame.
     const loadingSurface =
@@ -1745,7 +1707,7 @@ export const makeReaderSlice = ({ loadSource, snapshotFor }: ReaderEnvironment) 
           [
             h.div(
               [
-                h.Key(`${mountKey}:${reader.positionStatus}`),
+                h.Key(`${reader.kind}:${sourceId}:${reader.positionStatus}`),
                 ...(reader.positionStatus === "loading" ? [] : [h.OnMount(mount)]),
                 h.Class("reader-surface"),
               ],

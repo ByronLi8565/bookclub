@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient } from "effect/unstable/http";
 import type { ReadingPositionOpenPolicy } from "../../../shared/types/userPrefs.ts";
 import { decode } from "../../../shared/schema.ts";
 import {
@@ -59,7 +60,12 @@ export const pushPosition = Effect.fn("ReadingPositions.push")(
     });
     mergePosition(ref, saved.position);
   },
-  (request) => Effect.ignore(request),
+  (request) =>
+    request.pipe(
+      // Sent as the page is left, which would otherwise cancel it.
+      Effect.provideService(FetchHttpClient.RequestInit, { keepalive: true }),
+      Effect.ignore,
+    ),
 );
 
 const pullPosition = Effect.fn("ReadingPositions.pull")(

@@ -1,6 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { needsBoundarySpace } from "../text.ts";
-import type { TextLayerBuilder } from "pdfjs-dist/web/pdf_viewer.mjs";
 import {
   healthOk,
   healthWarn,
@@ -31,15 +30,6 @@ interface PdfInfo {
   Author?: string;
 }
 
-/** Start fetching the parser while the source bytes are still loading. */
-export async function preparePdfRuntime(): Promise<void> {
-  await loadPdfRuntime();
-}
-
-export async function loadTextLayerBuilderCtor(): Promise<typeof TextLayerBuilder> {
-  return (await loadPdfRuntime()).viewer.TextLayerBuilder;
-}
-
 function isPasswordException(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -56,8 +46,9 @@ export interface PdfTextItem {
   height: number;
 }
 
-export async function loadPdf(data: ArrayBuffer): Promise<PDFDocumentProxy> {
-  const { lib, worker } = await loadPdfRuntime();
+/** The parser is fetched while the book's bytes are still on their way. */
+export async function loadPdf(bytes: Promise<ArrayBuffer>): Promise<PDFDocumentProxy> {
+  const [data, { lib, worker }] = await Promise.all([bytes, loadPdfRuntime()]);
   return lib.getDocument({ data, worker, wasmUrl: PDFJS_WASM_URL }).promise;
 }
 
@@ -159,11 +150,10 @@ export async function inspectPdf(
   file: File,
   onProgress?: InspectionProgress,
 ): Promise<SourceInspectionResult> {
-  const data = await file.arrayBuffer();
-  await preparePdfRuntime();
+  await loadPdfRuntime();
   let doc;
   try {
-    doc = await loadPdf(data);
+    doc = await loadPdf(file.arrayBuffer());
   } catch (error) {
     return isPasswordException(error)
       ? unreadable("encrypted", "This PDF is password-protected.")
