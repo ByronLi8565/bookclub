@@ -280,6 +280,19 @@ export function openEpub(
       selection ? SelectedEpubText({ sourceId, ...selection }) : ClearedEpubSelection({ sourceId }),
     );
   };
+  // A click leaves the keyboard in the frame, where WebKit would run no shortcut.
+  // A selection keeps it, to be copied, and so does a link reached with Tab.
+  const returnKeyboard = () => {
+    const frame = document.activeElement;
+    if (!(frame instanceof HTMLIFrameElement) || !element.contains(frame)) return;
+    const inside = frame.contentDocument;
+    // WebKit ignores `frame.blur()`.
+    if (document.hasFocus() && inside?.activeElement === inside?.body) window.focus();
+  };
+  const watchBook = () => {
+    reportSelection();
+    if (reportedSelection === null) returnKeyboard();
+  };
   // Listen on the iframe document itself: no event from this browsing context
   // can bubble to the application's document-level Foldkit Subscriptions. The
   // listeners die with the iframe, so there is nothing to remove on teardown.
@@ -502,7 +515,7 @@ export function openEpub(
               height: element.clientHeight,
             };
             recount(drawnLayout);
-            if (!destroyed) selectionWatch = window.setInterval(reportSelection, SELECTION_POLL_MS);
+            if (!destroyed) selectionWatch = window.setInterval(watchBook, SELECTION_POLL_MS);
             return metadata?.title?.trim() || null;
           } catch {
             continue;

@@ -256,6 +256,15 @@ test("Reader · an EPUB answers reader keys from inside the book and steps text 
   await body.press("ArrowRight");
   await eventually.poll(() => currentPage(page)).not.toBe(before);
 
+  // A click gives the keyboard to the book's frame, where WebKit runs no listener.
+  const focused = () => page.evaluate(() => document.activeElement?.tagName);
+  const { x, y } = (await page.locator(".epub-container").boundingBox())!;
+  await page.mouse.click(x + 60, y + 60);
+  await eventually.poll(focused, { message: "a click hands the keyboard back" }).toBe("BODY");
+  const clicked = await currentPage(page);
+  await page.keyboard.press("ArrowRight");
+  await eventually.poll(() => currentPage(page)).not.toBe(clicked);
+
   await expect
     .poll(pageWidthShare, { message: "a book opens on the default one-page layout" })
     .toBeGreaterThan(0.75);
