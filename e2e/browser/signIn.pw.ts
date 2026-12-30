@@ -2,16 +2,7 @@ import { expect, type APIRequestContext } from "@playwright/test";
 import { ulid } from "ulidx";
 import { books, createClub, eventually, uploadBook, test } from "./browserSupport.ts";
 
-// The whole Foldkit entry against the real worker, which is the seam no slice
-// test and no harness crosses: session decoding, group references, and the
-// download that fills the source cache all live between the two, and all three
-// were broken while every other gate passed.
-//
-// One journey rather than several tests: the checks are sequential stages of a
-// single session, and a detached macOS launchd session gives Chromium only one
-// usable browser context (see PW_DETACHED_SESSION in playwright.config.ts).
-// Tagged @chromium because WebKit drops the Secure session cookie over local
-// http, and this journey signs in through the UI rather than planting a cookie.
+// Tagged @chromium because WebKit drops the Secure session cookie over local http.
 const PASSWORD = "devdevdev";
 const REF_PATTERN = "[a-z0-9-]+";
 const DISPLAY_NAME = "Parity Club";
@@ -39,8 +30,6 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   const { email } = await seedClub(request);
   await page.goto("/");
 
-  // `home.css` applies through these class names and nothing else, so a page
-  // that renders the right elements with the wrong ones is bare markup.
   const card = page.locator(".home-card");
   await expect(card).toBeVisible();
   await expect(card).toHaveCSS("border-top-width", "3px");
@@ -58,8 +47,6 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   // being a direct child of `.app`, loses its height, and the page jumps.
   expect(await card.boundingBox()).toEqual(cardBefore);
 
-  // Every way in the modal offers: a mailed code by default, a password,
-  // or a passkey.
   await expect(dialog.getByRole("button", { name: "send code" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "use a passkey" })).toBeVisible();
 
@@ -81,14 +68,9 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await expect(dialog.getByLabel("Password")).toHaveValue(PASSWORD);
 
   const submit = dialog.getByRole("button", { name: "sign in" });
-  // Enabled only once both fields reached the Model, which is the real signal
-  // that the form is wired rather than merely rendered.
   await expect(submit).toBeEnabled();
   await submit.click();
 
-  // The session response carries a `set-cookie` the browser hides from `fetch`;
-  // a client that requires it to decode never gets past here. Landing anywhere
-  // but the clubs card means signing in did not move the route.
   await expect(page.locator(".login-email")).toHaveText(email);
   await expect(dialog).toHaveCount(0);
 
@@ -97,23 +79,15 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
-  // A club is reached by its URL now, so the entry is a link and the click has
-  // to leave the address bar pointing at the club.
   await page.locator(".home-club-list").getByRole("link", { name: DISPLAY_NAME }).click();
   await expect(page).toHaveURL(new RegExp(`/clubs/${REF_PATTERN}$`, "u"));
 
-  // A club reference is `slug-publicId`; a bare publicId answers 404 and the
-  // club never resolves. A club with a book *is* the workspace — there is no
-  // catalog page in between — and nothing has cached this book, so opening it
-  // has to download it first.
   await expect(page.locator(".app > .topbar")).toBeVisible();
   await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
   await eventually(page.locator(".epub-container iframe").first()).toBeVisible();
   await eventually(page.locator(".page-count")).toContainText("/");
-  // The reader and the notes pane sit side by side rather than stacked.
   await expect(page.locator(".split-pane")).toHaveCount(2);
   await expect(page.locator(".split-divider")).toBeVisible();
-  // Every overlay the workspace header opens, over the book.
   await page.getByRole("button", { name: "open info" }).click();
   await expect(page.locator("dialog.modal.home-info-panel[open]")).toBeVisible();
   await page.getByRole("button", { name: "close" }).click();
@@ -124,9 +98,6 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await page.keyboard.press("Escape");
   await expect(page.locator("dialog.modal")).toHaveCount(0);
 
-  // A club URL is a place, not a screen the app happened to be showing: a reload
-  // has to land back on the book, and the way out has to be the browser's own
-  // back button. Neither worked while the route lived only in the Model.
   const clubUrl = page.url();
   await page.reload();
   await expect(page.locator(".app > .topbar")).toBeVisible();
@@ -135,9 +106,6 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
 
   await page.goBack();
   await expect(page.locator(".home-card")).toBeVisible();
-  // A reload is where the session cookie has to carry the reader: the app has to
-  // ask who is signed in, or a returning reader is shown the signed-out page
-  // with a perfectly good cookie in hand.
   await expect(page.locator(".login-email")).toHaveText(email);
   await page.goForward();
   await expect(page).toHaveURL(clubUrl);

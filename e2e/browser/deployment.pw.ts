@@ -1,10 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 import { eventually, test } from "./browserSupport.ts";
 
-// Older releases installed a caching service worker at /sw.js. The current
-// build still serves a worker there, but one whose only job is to retire itself
-// and every cache it left, and the app no longer registers one. A regression in
-// either half strands a returning reader on a stale application shell.
+// Older releases installed a caching worker at /sw.js. One that fails to retire itself
+// strands a returning reader on a stale application shell.
 
 function registrations(page: Page): Promise<number> {
   return page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length);
@@ -15,11 +13,8 @@ test("Deployment · a returning browser's old service worker retires itself", as
   await expect(page.locator(".home-card")).toBeVisible();
   expect(await registrations(page), "a fresh load registers no worker").toBe(0);
 
-  // The state an earlier release left behind: its worker registration.
   await page.evaluate(() => navigator.serviceWorker.register("/sw.js"));
 
-  // Only the registration matters to a reader: nothing in the app reads Cache
-  // Storage, so a shell cache the retiring worker fails to delete is inert.
   await eventually
     .poll(() => registrations(page), { message: "the deployed /sw.js unregisters itself" })
     .toBe(0);
