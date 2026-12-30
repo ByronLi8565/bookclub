@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { decode } from "../../../shared/schema.ts";
 import { StoredBookmark, type BookmarkColor } from "../../../shared/types/bookmarks.ts";
@@ -42,7 +43,11 @@ export const syncBookmarks = Effect.fn("Bookmarks.sync")(function* (ref: ReaderR
   const { groupId, sourceId } = ref;
   yield* Effect.gen(function* () {
     const client = yield* bookclubClient;
-    const remote = yield* client.accounts.bookmarks({ query: { groupId, sourceId } });
+    // Without the account's bookmarks, a new one could take a color, and so the
+    // place, of one it already holds.
+    const remote = yield* client.accounts
+      .bookmarks({ query: { groupId, sourceId } })
+      .pipe(Effect.retry({ times: 2, schedule: Schedule.exponential("300 millis") }));
     mergeBookmarks(ref, remote.bookmarks);
     for (const bookmark of localBookmarks(ref)) {
       const saved = remote.bookmarks.find(({ color }) => color === bookmark.color);

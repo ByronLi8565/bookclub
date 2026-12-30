@@ -28,13 +28,15 @@ const dated = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).t
 /** The account as the worker keeps it: the later change wins. */
 interface Account {
   online: boolean;
+  /** How many requests fail before the next one is answered. */
+  failures: number;
   position: StoredReadingPosition | null;
   bookmarks: StoredBookmark[];
 }
-const account: Account = { online: true, position: null, bookmarks: [] };
+const account: Account = { online: true, failures: 0, position: null, bookmarks: [] };
 
 const answer = async (request: Request): Promise<Response> => {
-  if (!account.online) throw new TypeError("Failed to fetch");
+  if (!account.online || account.failures-- > 0) throw new TypeError("Failed to fetch");
   const sent: unknown = request.method === "PUT" ? await request.json() : null;
   if (request.url.includes("/me/bookmarks")) {
     if (sent !== null) {
@@ -57,7 +59,7 @@ const clock = (second: number) => vi.setSystemTime(dated(second));
 
 beforeEach(() => {
   localStorage.clear();
-  Object.assign(account, { online: true, position: null, bookmarks: [] });
+  Object.assign(account, { online: true, failures: 0, position: null, bookmarks: [] });
   vi.useFakeTimers({ toFake: ["Date"] });
   clock(1);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
@@ -127,6 +129,14 @@ describe("bookmarks", () => {
     account.online = true;
     await sync();
     expect(live(account.bookmarks)).toEqual(["blue"]);
+  });
+
+  it("reads the account again when the first read fails, before a new one can replace what it holds", async () => {
+    account.bookmarks = [
+      { ...ref, color: "red", position: at(9), updatedAt: dated(0), deletedAt: null },
+    ];
+    account.failures = 1;
+    expect(live(await sync())).toEqual(["red"]);
   });
 
   it("takes another device's later change to a color without sending its own back", async () => {

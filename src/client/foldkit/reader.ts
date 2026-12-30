@@ -1103,7 +1103,16 @@ export const makeReaderSubscriptions = <Model>(
       {
         modelToDependencies: (model) => ({ open: modelToReader(model) !== null }),
         dependenciesToStream: ({ open }) =>
-          open ? whenPageIs("visible", RequestedPositionSync) : Stream.empty,
+          open
+            ? Stream.merge(
+                whenPageIs("visible", RequestedPositionSync),
+                Subscription.fromEvent<Event, ReaderMessage>({
+                  target: globalThis.window,
+                  type: "online",
+                  toMessage: () => RequestedPositionSync(),
+                }),
+              )
+            : Stream.empty,
       },
     ),
     readerSwipe: entry(
