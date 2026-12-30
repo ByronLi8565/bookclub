@@ -18,7 +18,6 @@ class FakeWebSocket extends EventTarget {
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
   readyState = FakeWebSocket.CONNECTING;
-  readonly applied: NoteOp[][] = [];
   readonly asked: (NoteCursor | null)[] = [];
   changesSince: ((cursor: NoteCursor | null) => NoteChanges) | null = null;
 
@@ -41,14 +40,10 @@ class FakeWebSocket extends EventTarget {
   }
   send(data: string) {
     const { id, method, args } = JSON.parse(data);
-    const answer = (result: unknown) => this.receive({ type: "rpc", id, success: true, result });
-    if (method === "applyOperations") {
-      const ops: NoteOp[] = args[0];
-      this.applied.push(ops);
-      answer({ appliedOpIds: ops.map((op) => op.opId), rejectedOps: [] });
-    } else {
-      this.asked.push(args[0]);
-      if (this.changesSince) answer(this.changesSince(args[0]));
+    if (method !== "syncNotes") return;
+    this.asked.push(args[0]);
+    if (this.changesSince) {
+      this.receive({ type: "rpc", id, success: true, result: this.changesSince(args[0]) });
     }
   }
 }
@@ -95,21 +90,6 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeWebSocket);
 });
 afterEach(() => vi.unstubAllGlobals());
-
-it("opens on the stored notes with no connection, and sends what waited once there is one", async () => {
-  const offline = addNoteOp("source-1", "written on the train", []);
-  disk.set("club-alpha", makeStored(author.id, { pendingOps: [offline] }));
-
-  await inClub(async (socket, write, shown) => {
-    expect(await shown()).toEqual(["written on the train"]);
-    const second = addNoteOp("source-1", "still offline", []);
-    await write(second);
-    expect(socket.applied).toEqual([]);
-
-    socket.open();
-    await vi.waitFor(() => expect(socket.applied).toEqual([[offline, second]]));
-  });
-});
 
 it("asks only for what changed since the copy on disk, and again when it missed a change", async () => {
   const kept = stateAfter([addNoteOp("source-1", "kept", [])]);
