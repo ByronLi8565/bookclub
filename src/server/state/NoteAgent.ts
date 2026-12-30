@@ -1,10 +1,4 @@
-import {
-  callable,
-  type Connection,
-  type ConnectionContext,
-  getAgentByName,
-  getCurrentAgent,
-} from "agents";
+import { callable, type Connection, type ConnectionContext, getCurrentAgent } from "agents";
 import { monotonicFactory } from "ulidx";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import { NoteRejectionReason, type ApplyOpsResult, type NoteOp } from "../../shared/types/notes.ts";
@@ -345,8 +339,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   // The role on the connection is a projection for presence. Writes ask the
   // club itself, so an open socket never keeps access it has lost.
   private async currentMember(userId: string): Promise<RosterEntry | null> {
-    const group = await getAgentByName(this.env.GroupAgent, this.name);
-    return await group.memberProfile(userId);
+    return await this.env.GroupAgent.getByName(this.name).memberProfile(userId);
   }
 
   exportState(): NoteState {

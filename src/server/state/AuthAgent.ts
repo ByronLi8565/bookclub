@@ -198,8 +198,12 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   /** Runs scheduled before the payload named its image purge what the state still lists. */
   async purgeRetiredAvatars(imageId?: string | null): Promise<void> {
     const { user, retiredAvatars } = this.state;
-    const retired = imageId ? [imageId] : Object.keys(retiredAvatars ?? {});
-    if (!user || retired.length === 0) return;
+    if (!user) return;
+    // Restoring a backup can put a replaced avatar back in use.
+    const retired = (imageId ? [imageId] : Object.keys(retiredAvatars ?? {})).filter(
+      (id) => id !== user.avatarImageId,
+    );
+    if (retired.length === 0) return;
     await this.reconcile("purgeRetiredAvatars", imageId, async () => {
       await deleteImages(this.env, avatarScope(user.id), retired);
       if (!imageId) this.patchState({ retiredAvatars: {} });

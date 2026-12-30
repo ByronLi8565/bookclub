@@ -98,6 +98,16 @@ it("purges a replaced avatar on the run scheduled for it", async () => {
   expect(Date.now() - replacedAt).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 1000);
 });
 
+it("keeps an avatar that a restored backup brought back into use", async () => {
+  const { account, deletedImages } = world();
+  await account.setAvatarImageId("old");
+  const backup = account.exportState();
+  await account.setAvatarImageId("new");
+  account.importState(backup);
+  await runNextAlarm(account);
+  expect(deletedImages).toEqual([]);
+});
+
 it("shows an avatar uploaded earlier in a club joined later", async () => {
   const { account, club, owner: reader } = world();
   await account.setAvatarImageId("portrait");
