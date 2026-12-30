@@ -575,8 +575,6 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       return [{ ...model, connectionKey: null, peers: [] }, []];
     case "ConnectedNoteAgent":
       return [{ ...model, connectionKey: message.groupId }, []];
-    // The panel shows each note's own sync state, and the host raises a toast
-    // for a rejection; nothing here keeps a connection-wide status line.
     case "CompletedImageAction":
     case "CompletedNoteScroll":
     case "CompletedNoteOperation":
@@ -620,8 +618,6 @@ export interface NotesViewContext<Message> {
   readonly extractTags: boolean;
 }
 
-/** The reader hands over the anchor and the quote context; the note it becomes
- *  is the notes slice's to name. */
 export const selectionHighlight = (
   sourceId: string,
   selection: Pick<Highlight, "anchor" | "quote">,
@@ -931,11 +927,10 @@ export const notesView = <Message>(
     sources: bookTitles,
     authors: new Map(model.notes.map(({ author }) => [author.id, author.name] as const)),
   };
-  const references = referenceSnippets(model.notes);
   // Most bodies cite no other note; handing those the shared map would tie
   // every row's memo to every edit anywhere in the club.
   const refsFor = (note: Note): ReadonlyMap<number, string> =>
-    note.body.includes("[[") ? references : NO_REFERENCES;
+    note.body.includes("[[") ? referenceSnippets(model.notes) : NO_REFERENCES;
   const pendingIds = new Set(model.pendingNoteIds);
   const failedIds = new Set(model.failedNoteIds);
   const showBookTitles = model.scope === "all-books";
@@ -961,8 +956,6 @@ export const notesView = <Message>(
         draftTags === null ? null : h.div([h.Class("note-editor-header")], [draftTags]),
         h.div([
           h.Id("note-body"),
-          // The Mount is re-seeded from the Model only on the transitions that
-          // change what it should be holding, never on what the reader typed.
           h.Key(`composer:${target}:${model.composerGeneration}`),
           h.OnMount(
             NoteDraftEditor({
@@ -991,8 +984,6 @@ export const notesView = <Message>(
               {
                 className: "primary",
                 title: `${label} (⌘↵)`,
-                // An image that has not settled carries no id to write into the
-                // note, so the draft waits for it either way.
                 disabled: !canWrite || body.trim() === "" || model.unresolvedImages > 0,
                 onClick: SubmittedNoteDraft({
                   op: operation(body, withTags(model.draftTags, tags)),
