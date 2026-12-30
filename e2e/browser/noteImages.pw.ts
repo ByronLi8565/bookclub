@@ -88,6 +88,14 @@ test("Notes · a pasted image uploads on a second try, resizes, and publishes at
     published.getByRole("button", { name: "Remove image" }),
     "a published image has no editing chrome",
   ).toBeHidden();
+
+  await page.getByTitle("Show group").click();
+  const group = page.getByRole("dialog", { name: "group" });
+  await group.getByRole("button", { name: "images" }).click();
+  page.once("dialog", (asked) => asked.accept());
+  await group.getByRole("button", { name: "Delete image 1" }).click();
+  await expect(group.locator(".group-images-list li")).toHaveCount(0);
+  await eventually(published, "deleting an image takes it out of its note").toHaveCount(0);
 });
 
 test("Notes · removing a pasted image takes it out of the note but keeps the text", async ({

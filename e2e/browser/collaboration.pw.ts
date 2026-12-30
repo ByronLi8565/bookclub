@@ -29,6 +29,15 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
   await groupDialog.getByLabel("regenerate link").click();
   await expect.poll(() => inviteInput.inputValue()).not.toBe(previousLink);
   const inviteLink = new URL(`http://${await inviteInput.inputValue()}`);
+  // Recorded rather than read back, to leave this computer's clipboard alone.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => void (document.body.dataset.copied = text);
+  });
+  await groupDialog.getByRole("button", { name: "copy link" }).click();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-copied",
+    new RegExp(`${inviteLink.host}${inviteLink.pathname}.*invite=`, "u"),
+  );
   expect(
     inviteLink.searchParams.get("book"),
     "the invite points at the owner's open book",

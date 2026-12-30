@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { backupAll } from "../server/backup.ts";
 import type { Env } from "../server/env.ts";
 import { AuthAgent } from "../server/state/AuthAgent.ts";
 import { GroupAgent } from "../server/state/GroupAgent.ts";
@@ -34,7 +35,13 @@ function world() {
       },
     },
     GroupAgent: { getByName: () => club },
-    GroupRegistry: { getByName: () => ({ releaseGroup: () => {} }) },
+    GroupRegistry: {
+      getByName: () => ({
+        releaseGroup: () => {},
+        exportState: () => ({ names: { club: CLUB }, publicIds: {} }),
+      }),
+    },
+    BACKUPS: { put: () => {}, list: () => ({ objects: [], truncated: false }) },
     NoteAgent: {
       getByName: () => {
         if (down.notes) throw new Error("notes are down");
@@ -85,6 +92,15 @@ it("keeps retrying a deleted club's cleanup until it succeeds", async () => {
   expect(club.exportState().pendingDeletion).toBeUndefined();
   expect(account.getGroupIds()).toEqual([]);
   expect(scheduler(club).nextAlarm()).toBeNull();
+});
+
+it("finishes a deletion whose schedule was lost at the next backup", async () => {
+  const { club, owner, env, clears } = world();
+  await club.create("Club", "abc123", owner);
+  await club.deleteGroup(owner.id);
+  await backupAll(env);
+  expect(clears()).toBe(1);
+  expect(club.exportState().pendingDeletion).toBeUndefined();
 });
 
 it("purges a replaced avatar on the run scheduled for it", async () => {

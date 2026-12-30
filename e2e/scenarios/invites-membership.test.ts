@@ -1,5 +1,7 @@
 import { expect } from "vitest";
+import { TINY_PDF, uploadForm } from "../src/fixtures.ts";
 import { scenario } from "../src/scenario.ts";
+import { readJson } from "../src/surfaces/api.ts";
 
 scenario(
   "Invites · rotating a link revokes the old one and the replacement joins a member",
@@ -45,5 +47,39 @@ scenario(
     expect(joinedAgain.memberCount, "reopening a valid invite does not duplicate membership").toBe(
       2,
     );
+  },
+);
+
+scenario(
+  "Permissions · a member is refused what only admins and owners may do",
+  {},
+  async (ctx) => {
+    const api = ctx.need("api");
+    const { owner, member, ref } = await api.clubWithMember("Guarded Club");
+    const uploaded = await api.request(owner, `/groups/${ref}/book`, {
+      method: "PUT",
+      body: uploadForm(TINY_PDF, "application/pdf", "book.pdf"),
+    });
+    const { hash: sourceId } = await readJson<{ hash: string }>(uploaded, "the owner's book");
+
+    const json = (method: string, body: Record<string, unknown>) => ({
+      method,
+      body: JSON.stringify(body),
+    });
+    const guarded: [string, RequestInit][] = [
+      ["/title", json("PUT", { title: "Taken over" })],
+      ["/book/title", json("PUT", { sourceId, title: "Taken over" })],
+      ["/book/parsed-title", json("PUT", { sourceId, title: "Taken over" })],
+      [`/book/${sourceId}/metadata`, json("PUT", { author: "Somebody else", wordCount: null })],
+      [`/book/${sourceId}`, { method: "DELETE" }],
+      [`/members/${member.user.id}/role`, json("PUT", { role: "admin" })],
+      ["/backup", {}],
+      ["", { method: "DELETE" }],
+    ];
+    for (const [path, init] of guarded) {
+      const refused = await api.request(member, `/groups/${ref}${path}`, init);
+      expect(refused.status, `a member's ${init.method ?? "GET"} ${path} is refused`).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: "forbidden" });
+    }
   },
 );

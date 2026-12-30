@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
+  eventually,
   authenticateContext,
   books,
   createClub,
@@ -301,6 +302,16 @@ test("Theme · a dark theme chosen elsewhere arrives on tab return and keeps eve
   };
 
   await expectLegible(page.getByRole("textbox", { name: "Filter notes" }));
+  const paper = () =>
+    page
+      .locator(".pdf-pane canvas")
+      .first()
+      .evaluate((canvas: HTMLCanvasElement) => [
+        ...canvas.getContext("2d")!.getImageData(2, 2, 1, 1).data,
+      ]);
+  await eventually
+    .poll(paper, { message: "a PDF's paper takes the theme's color" })
+    .toEqual([36, 36, 36, 255]);
   await page.getByTitle("Double-click to rename the club").dblclick();
   await expectLegible(page.getByRole("textbox", { name: "club name" }));
   await page.keyboard.press("Escape");
