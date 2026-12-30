@@ -1,11 +1,11 @@
-export interface InfoCard {
+interface InfoCard {
   path: string;
   page: InfoCardPage;
   title: string;
   body: string;
 }
 
-export type InfoCardPage = "info" | "release";
+type InfoCardPage = "info" | "release";
 
 // SAFETY: Vite's eager raw glob returns each matched Markdown module as its source string.
 const rawInfoCards = import.meta.glob("../../../../info_cards/*.md", {

@@ -1,10 +1,6 @@
 import { Schema } from "effect";
 
-/**
- * Routes a Message to the slice whose union names its tag. Messages are built
- * by `m()` and already typed, so re-validating the whole payload on every
- * dispatch would only repeat the work their constructors did.
- */
+/** By tag alone: `m()` already checked the payload. */
 export const tagGuard = <
   const Members extends ReadonlyArray<Schema.Top & { readonly Type: { readonly _tag: string } }>,
 >(

@@ -10,7 +10,6 @@ import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
 import { RaisedToast, errorToast, infoToast } from "./toast.ts";
 
-/** The club an invite is to, and the book open when it was sent. */
 const InvitedTo = { groupRef: Schema.String, sourceId: Schema.optionalKey(Schema.String) };
 
 export const InviteModel = Schema.Struct({
@@ -49,7 +48,7 @@ export const SettledInvite = m("SettledInvite", {
 });
 const RequestedLinkCopy = m("RequestedLinkCopy");
 const ShowedLinkCopied = m("ShowedLinkCopied", { copied: Schema.Boolean });
-export const RotatedInviteLink = m("RotatedInviteLink");
+const RotatedInviteLink = m("RotatedInviteLink");
 
 const InviteMessage = Schema.Union([
   OpenedInvite,
@@ -71,7 +70,6 @@ export const isInviteMessage = tagGuard(InviteMessage);
 const canSendInvite = (model: InviteModel): boolean =>
   !model.busy && !model.rotating && model.email !== "";
 
-/** The endpoint mints a link on first ask and replaces it when rotating. */
 const LoadInviteLink = Command.define("LoadInviteLink", {
   args: { ...InvitedTo, rotate: Schema.Boolean },
   messages: [LoadedInviteLink, FailedInviteLinkRotation],

@@ -10,7 +10,6 @@ export const CommandBinding = Schema.Struct({
 });
 export type CommandBinding = typeof CommandBinding.Type;
 
-/** User intentions are separate from Foldkit Commands, which execute effects. */
 export interface UserCommand<Message> {
   readonly id: string;
   readonly title: string;

@@ -1,12 +1,5 @@
-/**
- * A structural signature of a rendered tree: the part of the DOM the
- * stylesheets and assistive technology actually key off, with everything a
- * renderer is free to differ about stripped out.
- *
- * Two trees with the same signature are the same user interface. That is the
- * whole claim the parity tests make, so what this file chooses to keep is the
- * definition of "parity" for this migration.
- */
+/** The part of the DOM the stylesheets and assistive technology key off: two trees
+ *  with the same signature are the same user interface. */
 
 /** Attributes that change what a control *is*. Anything outside this list —
  *  ids, keys, inline styles, data hooks, values — is a renderer's own business. */

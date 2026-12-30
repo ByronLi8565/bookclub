@@ -110,7 +110,7 @@ export const initialSettingsModel = (prefs = cachedUserPrefs()): SettingsModel =
 export const OpenedSettings = m("OpenedSettings", { category: Schema.NullOr(SettingsCategory) });
 const ChoseSettingsCategory = m("ChoseSettingsCategory", { category: SettingsCategory });
 const ToggledSettingsDropdown = m("ToggledSettingsDropdown", { dropdown: Schema.String });
-export const LoadedUserPrefs = m("LoadedUserPrefs", { prefs: UserPrefs });
+const LoadedUserPrefs = m("LoadedUserPrefs", { prefs: UserPrefs });
 export const ChangedPrefs = m("ChangedPrefs", { patch: UserPrefsPatch });
 export const ChangedCustomThemeConfig = m("ChangedCustomThemeConfig", { value: Schema.String });
 export const SubmittedCustomThemeConfig = m("SubmittedCustomThemeConfig");
@@ -279,7 +279,6 @@ export const LoadUserPrefs = Command.define("LoadUserPrefs", {
   }).pipe(Effect.orElseSucceed(() => CompletedSettingsAction())),
 });
 
-/** This path takes the club's `groupId` where every other club call takes its URL reference. */
 const SaveClubProfile = Command.define("SaveClubProfile", {
   args: { groupId: Schema.String, displayName: Schema.String },
   messages: [SavedClubProfile, FailedProfileSave],
@@ -324,8 +323,6 @@ const OpenFilePicker = Command.define("OpenFilePicker", {
     }),
 });
 
-/** The archive is built server-side and only then offered, so the reader is told
- *  how big the download is before it starts. */
 const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
   args: { groupId: Schema.String, groupRef: Schema.String },
   messages: [PreparedBackupDownload, FailedBackup],
@@ -359,8 +356,6 @@ const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
     ),
 });
 
-/** A chosen archive is decoded and checked against the club it would land in
- *  before anything is offered to replace. */
 const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
   args: PreparedBackup,
   messages: [PreviewedBackup, RaisedToast],
@@ -559,20 +554,17 @@ export interface SettingsGroupRef {
   readonly publicId: string;
 }
 
-export interface SettingsBook extends SettingsGroupRef {
+interface SettingsBook extends SettingsGroupRef {
   readonly profile: ClubProfile;
 }
 
-export interface SettingsViewContext<Message> {
-  /** The club whose book is open. Without one the modal is account settings. */
+interface SettingsViewContext<Message> {
   readonly book: SettingsBook | null;
   readonly signedIn: boolean;
   readonly onClose: Message;
   readonly accountSection: readonly Html[];
 }
 
-// Account security is global and belongs on the homepage. Reader settings mix
-// a club-specific profile with controls for the currently open book.
 const categoriesFor = (
   book: SettingsBook | null,
   signedIn: boolean,

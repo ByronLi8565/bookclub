@@ -2,15 +2,8 @@ import { Option } from "effect";
 import { Subscription } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 
-/**
- * React's `Modal` markup, which every overlay in the app is built from:
- * `.modal-backdrop > dialog.modal[open] > .modal-inner`, with a titled head and
- * a close button. `shared.css` styles all of it and nothing else.
- *
- * The dialog needs `open` — the UA stylesheet hides a `<dialog>` without it, so
- * the route renders and the reader sees nothing happen.
- */
-export interface ModalChrome<Message> {
+/** Needs `open`: the UA stylesheet hides a `<dialog>` without it. */
+interface ModalChrome<Message> {
   readonly title: string;
   readonly className?: string;
   readonly ariaLabel?: string;
@@ -33,9 +26,6 @@ export const modalView = <Message>(
           h.Open(true),
           ...(ariaModal === undefined ? [] : [h.AriaModal(ariaModal)]),
           h.Class(className === undefined ? "modal" : `modal ${className}`),
-          // React names the dialog by its own heading unless the caller gives
-          // it a label of its own, so the head stays the single source of the
-          // modal's name.
           ...(ariaLabel === undefined
             ? [h.AriaLabelledBy(MODAL_TITLE_ID)]
             : [h.AriaLabel(ariaLabel)]),
@@ -68,7 +58,6 @@ export interface ModalTab<Id extends string> {
   readonly title?: string;
 }
 
-/** React's `ModalPagerTabs`: the row of pages along the bottom of a modal. */
 export const modalTabsView = <Id extends string, Message>(
   tabs: readonly ModalTab<Id>[],
   active: Id,
@@ -91,13 +80,8 @@ export const modalTabsView = <Id extends string, Message>(
     ),
   );
 
-/**
- * React stops the press inside `.modal-inner` from reaching the backdrop, which
- * Foldkit's handlers cannot do — snabbdom attaches real listeners and the event
- * bubbles. The same rule works as a document-level press, the way the reader
- * already lets a selection go, and it is the caller's job to gate the stream on
- * a modal actually being open.
- */
+/** A press listener on the document, since handlers cannot stop one inside the
+ *  modal from bubbling to the backdrop. Gate it on a modal being open. */
 export const pressOutsideModalStream = <Message>(message: Message) =>
   Subscription.fromEventFilterMap<PointerEvent, Message>({
     target: globalThis.document,
@@ -108,7 +92,6 @@ export const pressOutsideModalStream = <Message>(message: Message) =>
         : Option.some(message),
   });
 
-/** Escape closes the topmost modal, the way React's `useHotkey` does. */
 export const escapeKeyStream = <Message>(message: Message) =>
   Subscription.fromEventFilterMap<KeyboardEvent, Message>({
     target: globalThis.document,

@@ -26,7 +26,6 @@ export const bookclubClient = HttpApiClient.make(BookclubHttp, {
 
 type BookclubClient = Effect.Success<typeof bookclubClient>;
 
-/** One contract call whose every ending is a Message, which is all a Command may answer with. */
 export const requestApi = <A, E, R, Succeeded, Failed>(
   call: (client: BookclubClient) => Effect.Effect<A, E, R>,
   onSuccess: (answer: A) => Succeeded,

@@ -127,7 +127,6 @@ type InspectionMessage =
   | typeof CompletedBookInspection.Type
   | typeof FailedBookInspection.Type;
 
-/** Every page or chapter is reported; only a changed percent is worth a render. */
 const inspectBook = (file: File) =>
   Stream.callback<InspectionMessage>((messages) =>
     Effect.gen(function* () {
@@ -174,8 +173,6 @@ export const makeUploadSubscriptions = <Model>(selectUpload: (model: Model) => U
     ),
   }));
 
-/** The reader opens the book straight after uploading it, so the bytes go into the
- *  source cache rather than being fetched back down again. */
 const UploadBook = Command.define("UploadBook", {
   args: {
     ...ForFile,

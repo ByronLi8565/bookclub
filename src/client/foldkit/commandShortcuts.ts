@@ -7,7 +7,6 @@ import {
   type UserCommand,
 } from "./userCommands.ts";
 
-/** The registry owns shortcuts too, so adding an action never needs a second key table. */
 export const makeCommandShortcutSubscriptions = <Model, Message>(
   discover: (model: Model) => readonly UserCommand<Message>[],
   isActive: (model: Model) => boolean,

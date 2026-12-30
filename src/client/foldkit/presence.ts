@@ -61,7 +61,6 @@ export const PresenceModel = Schema.Struct({
   savingRole: Schema.Boolean,
   tools: Schema.NullOr(BookTools),
   bookDelete: Schema.NullOr(BookDelete),
-  /** The book or image whose deletion is in flight. */
   deletingId: Schema.NullOr(Schema.String),
   downloadingSourceIds: Schema.Array(Schema.String),
   images: Schema.NullOr(Schema.Array(GroupImage)),
@@ -266,8 +265,7 @@ const settledFailure = (
 };
 
 export const updatePresence = (model: PresenceModel, message: PresenceMessage): Fold => {
-  // Every other Message that names a club answers a Command, and an answer about
-  // the club the reader has left says nothing about this one.
+  // An answer about a club the reader has left says nothing about this one.
   const stale =
     message._tag !== "OpenedPresence" &&
     "groupRef" in message &&
@@ -385,8 +383,6 @@ type PresencePerson = Omit<RosterEntry, "role"> & {
   readonly isOnline: boolean;
 };
 
-/** The roster is who belongs, the socket is who is here, and whoever is here
- *  sorts first. */
 const presencePeople = (
   members: readonly RosterEntry[],
   online: OnlinePeers,
@@ -422,8 +418,6 @@ interface PresenceViewContext<Message> {
   readonly peers: OnlinePeers;
   readonly viewerRole: GroupRole;
   readonly viewerId: string;
-  /** The people page sits between the invite form and its link, and the books page
-   *  under the club's backups, so both of those slices are drawn here. */
   readonly invite: InviteModel;
   readonly settings: SettingsModel;
   readonly onClose: Message;

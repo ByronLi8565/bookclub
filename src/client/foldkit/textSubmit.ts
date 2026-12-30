@@ -1,6 +1,5 @@
 import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 
-/** One line of text saved by Enter or by the ↵ beside it. */
 export const textSubmitView = <Message>(
   h: HtmlBuilder<Message>,
   field: {

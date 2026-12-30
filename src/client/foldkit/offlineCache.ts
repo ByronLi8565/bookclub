@@ -4,25 +4,15 @@ import { decode } from "../../shared/schema.ts";
 import { GroupSummary, Membership, RosterEntry } from "../../shared/types/groups.ts";
 import { readLocal, removeLocal, writeLocal } from "../logic/storage.ts";
 
-/**
- * What the server last told this device, under the keys the React client wrote,
- * so a reader's cache survives the cutover rather than starting empty.
- *
- * Every entry is a copy of a server answer and never the source of truth: a
- * server that answers overwrites it, and only a server that never answered is
- * answered from here. That is what lets the app open on a train showing the
- * clubs you have, instead of the sign-in page it would show with no cache.
- *
- * Anything that fails to decode is treated as absent. A cache written by an
- * older release must never be able to crash the app that reads it.
- */
+/** Copies of server answers, read only when the server never answered. One that
+ *  fails to decode, such as an older release's, is treated as absent. */
 
 const SESSION_KEY = "bookclub.session.user";
 const groupsKey = (userId: string): string => `bookclub.groups.${userId}`;
 const groupViewKey = (userId: string, groupRef: string): string =>
   `bookclub.groupview.${userId}.${groupRef}`;
 
-export type CachedUser = typeof PublicUser.Type;
+type CachedUser = typeof PublicUser.Type;
 
 export const cachedSessionUser = (): CachedUser | null =>
   decode(PublicUser, readLocal(SESSION_KEY));

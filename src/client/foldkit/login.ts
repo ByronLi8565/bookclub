@@ -19,8 +19,6 @@ import {
 } from "./offlineCache.ts";
 import { RaisedToast } from "./toast.ts";
 
-/** An email with an optional password, or a passkey; then the code that was
- *  mailed out if neither shortcut applied. */
 const LoginForm = {
   step: Schema.Literals(["email", "code", "done"]),
   email: Schema.String,
@@ -64,11 +62,7 @@ const LoginMessage = Schema.Union([ChangedLoginField, SubmittedLogin, SentLoginC
 export type LoginMessage = typeof LoginMessage.Type;
 export const isLoginMessage = tagGuard(LoginMessage);
 
-/**
- * Who is signed in, according to the server. A server that answers is believed,
- * including when it says nobody; only one that never answered falls back to the
- * identity this device cached, which keeps a reader signed in with no connection.
- */
+/** Only a server that never answered falls back to the identity this device cached. */
 export const LoadSession = Command.define("LoadSession", {
   messages: [LoadedSession, NoSession],
   execute: Effect.suspend(() => {
@@ -142,7 +136,6 @@ export const SubmitLogin = Command.define("SubmitLogin", {
     Effect.gen(function* () {
       const session = yield* form.passkey ? passkeyLogin(form.email) : signIn(form);
       if (session === undefined) return SentLoginCode();
-      // The native app carries its session as a bearer token rather than a cookie.
       yield* Effect.promise(() => setSessionToken(session.token ?? null));
       rememberSessionUser(session.user);
       return LoadedSession({ user: session.user });

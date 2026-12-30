@@ -12,7 +12,6 @@ interface InfoPageTab extends ModalTab<InfoPage> {
   readonly empty: string;
 }
 
-/** One table, so a page cannot show its cards under another page's heading. */
 const PAGES: readonly [InfoPageTab, InfoPageTab] = [
   { id: "info", label: "INFO", empty: "no info cards yet" },
   { id: "release", label: "RELEASE LOG", empty: "no release cards yet" },

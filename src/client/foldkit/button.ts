@@ -6,7 +6,6 @@ interface ButtonOptions<Message> {
   readonly ariaLabel?: string;
   readonly disabled?: boolean;
   readonly onClick: Message;
-  /** Anything a plain button does not have, such as a menu role or a mount. */
   readonly attributes?: readonly Attribute<Message>[];
 }
 

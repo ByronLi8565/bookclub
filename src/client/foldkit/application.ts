@@ -174,9 +174,7 @@ const { update: updateReader, view: readerView } = reader;
 
 const FOLDKIT_RUNTIME_ID = "bookclub-foldkit";
 
-export type SessionUser = typeof PublicUser.Type;
-
-export const LoadingSession = ts("LoadingSession");
+const LoadingSession = ts("LoadingSession");
 export const AnonymousSession = ts("AnonymousSession");
 export const AuthenticatedSession = ts("AuthenticatedSession", { user: PublicUser });
 const Session = Schema.Union([LoadingSession, AnonymousSession, AuthenticatedSession]);
@@ -216,11 +214,9 @@ export const Model = Schema.Struct({
   membership: Schema.NullOr(Membership),
   members: Schema.Array(RosterEntry),
   clubError: Schema.NullOr(ClubError),
-  /** The token an invite link arrived with, held until the club reports whether
-   *  this reader is already a member. */
+  /** Held until the club says whether this reader is already a member. */
   pendingInvite: Schema.NullOr(Schema.String),
-  /** A book named by an incoming deep link. It waits beside an invite token
-   *  until the club establishes membership, then overrides local history once. */
+  /** The book an incoming link names, held until the club loads. */
   pendingLinkedBook: Schema.NullOr(Schema.String),
   /** A jump into a book that is not open yet, held until it is. */
   pendingJump: Schema.NullOr(PendingJump),
@@ -232,7 +228,6 @@ export const Model = Schema.Struct({
   presence: PresenceModel,
   upload: UploadModel,
   invite: InviteModel,
-  /** The club name being typed over the old one, while it is. */
   renameDraft: Schema.NullOr(Schema.String),
   splitShare: Schema.Number,
   splitDragging: Schema.Boolean,
@@ -245,7 +240,7 @@ export const Model = Schema.Struct({
 export type Model = typeof Model.Type;
 
 export const SessionExpired = m("SessionExpired");
-export const RequestedSignOut = m("RequestedSignOut");
+const RequestedSignOut = m("RequestedSignOut");
 export const OpenedOverlay = m("OpenedOverlay", { overlay: Overlay });
 export const ClosedOverlay = m("ClosedOverlay");
 const ChangedRenameDraft = m("ChangedRenameDraft", { draft: Schema.NullOr(Schema.String) });
@@ -277,12 +272,11 @@ export const LoadedGroup = m("LoadedGroup", {
   group: GroupSummary,
   membership: Membership,
   members: Schema.Array(RosterEntry),
-  /** The book this device last had open in the club. */
   lastSourceId: Schema.NullOr(Schema.String),
 });
 export const FailedGroup = m("FailedGroup", { groupRef: Schema.String, reason: ClubError });
 export const SelectedBook = m("SelectedBook", { sourceId: Schema.String });
-export const RequestedBookRename = m("RequestedBookRename", {
+const RequestedBookRename = m("RequestedBookRename", {
   sourceId: Schema.String,
   title: Schema.String,
 });
@@ -338,9 +332,7 @@ export type Message =
   | typeof SavedParsedBookTitle.Type
   | typeof CompletedShellAction.Type;
 
-/** Neither renderer's content sits behind the app's `:root` custom properties
- *  — an EPUB's is in its own iframe, a PDF's is a baked raster canvas — so a
- *  theme change has to be told to whichever one is open directly. */
+/** A book sits outside the page's custom properties, in an iframe or on a canvas. */
 export const ApplyReaderColors = Command.define("ApplyReaderColors", {
   args: { tokens: ThemeTokens, kind: SourceKind },
   messages: [CompletedReaderAction],
@@ -422,9 +414,8 @@ export const RememberSelectedSource = Command.define("RememberSelectedSource", {
 
 const NAVIGATIONS = {
   push: Navigation.pushUrl,
-  /** Without a history entry, so the back button cannot return to a spent invite. */
+  /** Leaves no history entry, so the back button cannot return to a spent invite. */
   replace: Navigation.replaceUrl,
-  /** A full page load, for a link that leaves the app. */
   load: Navigation.load,
 };
 export const Navigate = Command.define("Navigate", {
@@ -453,11 +444,7 @@ const loadedGroup = (groupRef: string, view: CachedGroupView) =>
     lastSourceId: readLocalText(selectedSourceKey(view.group.groupId)),
   });
 
-/**
- * A club, from the server when it answers and from this device's copy when it
- * does not. The cache key comes from the cached identity rather than the Model
- * because a cold start on a club URL loads the club and the session at once.
- */
+/** Keyed by the cached identity because a cold start loads club and session at once. */
 export const LoadGroup = Command.define("LoadGroup", {
   args: { groupRef: Schema.String },
   messages: [LoadedGroup, FailedGroup],
@@ -792,14 +779,12 @@ const isCurrentUser = (model: Model, userId: string): boolean => viewerOf(model)
 const sameHighlights = (a: readonly { id: string }[], b: readonly { id: string }[]): boolean =>
   a.length === b.length && a.every((left, index) => left.id === b[index]?.id);
 
-/** Passes a Message to the open book, if there is one. */
 const tellReader = (model: Model, message: ReaderMessage): Next => {
   if (model.reader === null) return [model, []];
   const [told, commands] = updateReader(model.reader, message);
   return [{ ...model, reader: told }, commands];
 };
 
-/** Notes own the highlights; the reader paints them. */
 const updateNotesSlice = (model: Model, message: NotesMessage): Next => {
   const [notes, commands] = updateNotes(model.notes, message);
   return combine({ ...model, notes }, [
@@ -824,26 +809,16 @@ const updateNotesSlice = (model: Model, message: NotesMessage): Next => {
   ]);
 };
 
-/**
- * Whether a reply about the club with `publicId` still describes the club the
- * route shows. A reply can outlive the navigation that made it stale, and
- * adopting it then would point `currentGroup` — and with it the note socket — at
- * a club the reader already left.
- */
+/** A reply can outlive the navigation that made it stale, and adopting it would
+ *  point `currentGroup`, and with it the note socket, at a club already left. */
 const routeShowsClub = (model: Model, publicId: string | null): boolean =>
   publicId !== null &&
   model.route._tag === "Club" &&
   publicIdFromGroupUrl(model.route.groupRef) === publicId;
 
-/** Everything the shell holds about the open club, held about none. */
 const outsideClubs = { currentGroup: null, membership: null, members: [], reader: null } as const;
 
-/**
- * Arriving at a route, however the reader got there: a link click, a redirect
- * after creating a club, or the first paint of a URL typed into the bar.
- * Leaving a club puts its book away. A jump held for a book belongs to the page
- * it was made on, so no route carries one forward.
- */
+/** A jump held for a book belongs to the page it was made on, so none carries over. */
 const navigateTo = (model: Model, route: AppRoute): Next => {
   const arrived = {
     ...model,
@@ -860,8 +835,6 @@ const navigateTo = (model: Model, route: AppRoute): Next => {
   return [
     {
       ...arrived,
-      // The token is held rather than acted on: only the club's own answer says
-      // whether this reader still needs it.
       pendingInvite: invite,
       pendingLinkedBook: book,
       ...(alreadyShowing ? undefined : outsideClubs),
@@ -870,8 +843,6 @@ const navigateTo = (model: Model, route: AppRoute): Next => {
   ];
 };
 
-/** A committed selection is a reader fact that becomes a note: a highlight is
- *  posted on the spot, while a note carries the passage into the composer. */
 const commitSelection = (
   model: Model,
   selection: ReaderSelection,
@@ -918,7 +889,6 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Next => {
   return combine(model, [
     (current) => tellReader(current, message),
     (current) => {
-      // A click on a painted highlight is the reader pointing at a note.
       if (message._tag === "ClickedEpubHighlight")
         return updateNotesSlice(
           current,
@@ -931,18 +901,13 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Next => {
   ]);
 };
 
-/**
- * Opening a book is the club's to do: it knows each book's kind, and which one
- * was open is remembered per device. A jump held for some other book is
- * dropped, or it would fire whenever that book next happened to open.
- */
 const openBook = (model: Model, group: GroupSummary, sourceId: string): Next => {
   const meta = group.sourceMeta[sourceId];
   if (meta === undefined) return [model, []];
   const open = model.reader;
-  // Reopening the book on screen would reset the reader to loading, but its
-  // Mount is keyed by the same book, so nothing would ever report it ready.
-  // The club's slug follows its name, so only its id says it is the same club.
+  // Reopening it would reset the reader to loading, but the Mount is keyed by the
+  // same book and would never report it ready. The slug follows the name, so only
+  // the id says it is the same club.
   if (open?.sourceId === sourceId && publicIdFromGroupUrl(open.groupRef) === group.publicId) {
     return [{ ...model, reader: { ...open, bookMenuOpen: false } }, []];
   }
@@ -1033,7 +998,7 @@ const updateSettingsSlice = (model: Model, message: SettingsMessage): Next => {
   }
   return [
     next,
-    // `updateSettings` only replaces `appearance` when it changes, so identity tells.
+    // `appearance` is only replaced when it changes, so identity tells.
     appearance === model.settings.prefs.appearance || model.reader === null
       ? commands
       : [
@@ -1131,7 +1096,6 @@ export const update = (model: Model, message: Message): Next =>
     reconcilePendingJump,
   ]);
 
-/** A loaded or changed club updates the shared catalog before leaving its workspace. */
 const reconcileGroupCatalog =
   (previous: Model): Step =>
   (model) => {
@@ -1158,8 +1122,7 @@ const reconcileNotesOwner: Step = (model) => {
   return notes === model.notes ? [model, []] : [{ ...model, notes }, commands];
 };
 
-/** Replays a jump that was waiting on its book. A reader still loading cannot
- *  resolve an anchor, so this waits for the book to report itself open. */
+/** A reader still loading cannot resolve an anchor. */
 const reconcilePendingJump: Step = (model) => {
   const { pendingJump, reader: currentReader } = model;
   return pendingJump === null ||
@@ -1251,9 +1214,6 @@ const updateSlices = (model: Model, message: Message): Next => {
     message.sourceId !== model.reader.sourceId &&
     model.currentGroup?.sourceMeta[message.sourceId] !== undefined
   ) {
-    // The note is about a book that is not open. Opening one is the host's job —
-    // it owns the club and so the source's kind — and the anchor is held until
-    // the reader reports that book ready.
     const [switched, commands] = updateSlices(model, SelectedBook({ sourceId: message.sourceId }));
     return [
       { ...switched, pendingJump: { sourceId: message.sourceId, anchor: message.anchor } },
@@ -1262,9 +1222,7 @@ const updateSlices = (model: Model, message: Message): Next => {
   }
   if (isReaderMessage(message)) return updateReaderSlice(model, message);
   if (message._tag === "FollowedNoteReference") {
-    // A reference to note 3 is a way of pointing at note 3, so following one is
-    // clicking it: the same jump, and therefore the same book-opening and the
-    // same held anchor when the note lives in a book that is not open.
+    // Following a reference is clicking the note it names.
     return combine(model, [
       (current) => updateNotesSlice(current, message),
       (current) => {
@@ -1272,8 +1230,6 @@ const updateSlices = (model: Model, message: Message): Next => {
         const target = notes.find((note) => note.seq === message.seq);
         const byId = new Map(notes.map((note) => [note.id, note] as const));
         const highlight = target === undefined ? null : effectiveHighlight(target, byId);
-        // A note with no highlight of its own, and no ancestor carrying one, has no
-        // place in the book to go to. Focusing it in the panel is the whole answer.
         return highlight === null
           ? [current, []]
           : updateSlices(current, jumpToHighlight(highlight));
@@ -1315,14 +1271,10 @@ const updateSlices = (model: Model, message: Message): Next => {
       const signedIn = {
         ...model,
         session: AuthenticatedSession({ user: message.user }),
-        // The clubs this device already knows about paint now rather than
-        // when the network answers, and remain the answer if it never does.
         groups:
           sameReader && model.groups.length > 0 ? model.groups : cachedGroups(message.user.id),
         groupsStatus: "loading" as const,
         account: sameReader ? model.account : initialAccountModel(),
-        // The login modal stays up long enough to say it worked; the page
-        // behind it was already where the reader wanted to be.
         login: initialLoginModel(signingIn ? "done" : "email"),
       };
       return [
@@ -1397,8 +1349,7 @@ const updateSlices = (model: Model, message: Message): Next => {
         {
           ...model,
           splitDragging: message.dragging,
-          // Keyboard expansion remains available, but a pointer drag never
-          // turns a resize into the surprising disappearance of either pane.
+          // A drag never turns a resize into the disappearance of either pane.
           expandedPane: message.dragging ? model.expandedPane : null,
         },
         [],
@@ -1413,9 +1364,7 @@ const updateSlices = (model: Model, message: Message): Next => {
       ];
     case "ChangedOnline": {
       const online = { ...model, online: message.online };
-      // Coming back is the moment everything held from cache is stale; without
-      // a refetch the app stays in whatever failed state it landed in until the
-      // reader thinks to reload.
+      // Everything held from cache is stale by now.
       if (!message.online) return [online, []];
       return [
         online,
@@ -1452,7 +1401,6 @@ const updateSlices = (model: Model, message: Message): Next => {
       if (!isCurrentUser(model, message.userId)) return [model, []];
       return [
         { ...model, groupsStatus: "failed" },
-        // A cached list on screen is the best answer available.
         model.groups.length > 0
           ? []
           : [
@@ -1509,8 +1457,6 @@ const updateSlices = (model: Model, message: Message): Next => {
         [pushUrl(clubHref(message.group))],
       ];
     case "RenamedGroup": {
-      // A rename keeps the reader where they are, under the club's new URL: the
-      // list keeps its order and the back button does not return to the old name.
       const groups = model.groups.map((group) =>
         group.groupId === message.group.groupId ? message.group : group,
       );
@@ -1521,9 +1467,7 @@ const updateSlices = (model: Model, message: Message): Next => {
       ];
     }
     case "JoinedGroup":
-      // The token is spent; leaving it in the address bar would let the back
-      // button and a copied link try to redeem it again. Dropping it is a URL
-      // change, so the club reloads through the same path every arrival takes.
+      // Dropping the spent token is a URL change, so the club loads again through it.
       if (!routeShowsClub(model, message.group.publicId)) return [model, []];
       return [
         { ...model, currentGroup: message.group },
@@ -1533,8 +1477,6 @@ const updateSlices = (model: Model, message: Message): Next => {
       if (model.route._tag !== "Club" || model.route.groupRef !== message.groupRef) {
         return [model, []];
       }
-      // An invite link is only spent once the club says this reader is not
-      // already in it.
       if (!message.membership.isMember && model.pendingInvite !== null) {
         return [
           { ...model, pendingInvite: null },
@@ -1643,11 +1585,8 @@ const updateSlices = (model: Model, message: Message): Next => {
   }
 };
 
-/**
- * A note socket exists only for a signed-in member of a loaded club. Every part
- * of the identity takes part in the resource key, so a club switch or a role
- * change releases the old connection and acquires a new one.
- */
+/** Every part takes part in the resource key, so a club switch or a role change
+ *  releases the old socket and acquires a new one. */
 const modelToNoteAgentRequirements = (model: Model): Option.Option<NoteAgentRequirements> =>
   model.currentGroup === null ||
   model.session._tag !== "AuthenticatedSession" ||
@@ -1665,7 +1604,6 @@ const noteAgentSubscriptions = makeNoteAgentSubscriptions<Model>(
   (model) => model.notes.connectionKey,
 );
 
-/** Whether anything is open over the page. */
 const isCovered = (model: Model): boolean => model.overlay !== null || model.palette.open;
 
 const readerSubscriptions = makeReaderSubscriptions<Model>(
@@ -1703,8 +1641,6 @@ const shellSubscriptions = Subscription.make<Model, Message>()((entry) => ({
         document.visibilityState === "visible" ? Option.some(ReturnedToTab()) : Option.none(),
     }),
   ),
-  /** The workspace layout follows one breakpoint: a media-query listener is the
-   *  browser fact, the Model holds the answer. */
   viewport: Subscription.persistent(
     Subscription.fromEvent<MediaQueryListEvent, Message>({
       target: () => globalThis.matchMedia(MOBILE_VIEWPORT_QUERY),
@@ -1729,8 +1665,6 @@ const shellSubscriptions = Subscription.make<Model, Message>()((entry) => ({
   splitDrag: entry(
     { dragging: Schema.Boolean },
     {
-      // The divider's share follows the pointer against the layout's own box,
-      // which is why the geometry is read here rather than carried in the Model.
       modelToDependencies: (model) => ({ dragging: model.splitDragging }),
       dependenciesToStream: ({ dragging }) =>
         Stream.when(
@@ -1755,9 +1689,6 @@ const shellSubscriptions = Subscription.make<Model, Message>()((entry) => ({
   ),
 }));
 
-// Keep this merge local instead of calling Foldkit's aggregate helper: the PWA
-// still supports iOS Safari versions without Object.hasOwn, which that helper
-// uses while the application module is being evaluated.
 const subscriptions = {
   ...shellSubscriptions,
   ...paletteSubscriptions,
@@ -1794,8 +1725,6 @@ const notesPanelView = (
       canWrite,
       showTags: prefs.showHashtags,
       extractTags: prefs.hashtagsAddTags,
-      // Avatars are a preference; without the resolver the panel falls through
-      // to its avatar-less markup, which is what turning them off means.
       avatarFor: prefs.showAvatars
         ? (author) => {
             const member = membersById.get(author.id);
@@ -1825,8 +1754,7 @@ const workspaceLayoutView = (
 ): Html => {
   const narrow = model.viewport === "narrow";
   const viewerId = viewerOf(model)?.id ?? "";
-  // Most frames carry a reader or chrome message the notes never see. Every
-  // argument is the Model's own reference or a primitive, so the panel is
+  // Every argument is the Model's own reference or a primitive, so the panel is
   // rebuilt only when something it shows changed.
   const notes = notesPanelLazy(notesPanelView, [
     model.notes,
@@ -1839,8 +1767,7 @@ const workspaceLayoutView = (
     model.members,
     h,
   ]);
-  // An expanded pane is a share of 100 or 0; mid-drag the panes both stay
-  // rendered so the one being uncovered is already there when the press ends.
+  // Mid-drag both panes stay rendered, so the one being uncovered is already there.
   const share =
     model.expandedPane === "left" ? 100 : model.expandedPane === "right" ? 0 : model.splitShare;
   const hideReader = !model.splitDragging && model.expandedPane === "right";
@@ -1877,7 +1804,6 @@ const workspaceLayoutView = (
               onSelectBook: (sourceId) =>
                 InvokedUserCommand({ id: `book.${model.currentGroup?.groupId}.${sourceId}` }),
               onCommand: (id) => InvokedUserCommand({ id }),
-              // Renaming a book is a permission, not a decoration.
               onRenameBook: can(model, GroupAction.RenameBook)
                 ? (sourceId, title) => RequestedBookRename({ sourceId, title })
                 : null,
@@ -1926,8 +1852,7 @@ const workspaceLayoutView = (
       ],
       [
         track,
-        // A transparent sheet over both panes for the length of the drag, so a
-        // press that starts on the divider cannot be stolen by the book.
+        // Keeps a drag that starts on the divider from being taken by the book.
         model.splitDragging ? h.div([h.Class("split-overlay")], []) : null,
       ],
     );
@@ -2041,8 +1966,6 @@ const commandPaletteView = (model: Model, h: HtmlBuilder<Message>): Html =>
     h,
   );
 
-/** The club's own profile for the settings modal: who the reader is inside this
- *  club, which is a roster entry rather than the account. */
 const settingsBook = (model: Model, group: GroupSummary) => {
   const viewerId = viewerOf(model)?.id ?? "";
   const me = model.members.find((member) => member.id === viewerId);
@@ -2100,11 +2023,7 @@ const infoButton = (className: string, h: HtmlBuilder<Message>): Html =>
     ["i"],
   );
 
-export const workspaceHeaderView = (
-  model: Model,
-  displayName: string,
-  h: HtmlBuilder<Message>,
-): Html =>
+const workspaceHeaderView = (model: Model, displayName: string, h: HtmlBuilder<Message>): Html =>
   h.header(
     [h.Class("topbar")],
     [
@@ -2116,8 +2035,6 @@ export const workspaceHeaderView = (
     ],
   );
 
-/** The club, open on its book: the `.app` shell, its header, and the split.
- *  Chrome hiding is a class on the shell, which is what the CSS keys off. */
 const workspaceView = (
   model: Model,
   activeReader: ReaderWorkspace,
@@ -2132,12 +2049,9 @@ const workspaceView = (
     ],
   );
 
-/** The card the whole signed-out and club-picking experience sits on.
- *  `home.css` draws its stacked border, its centre rule, and its bookmark. */
 const homeCard = (h: HtmlBuilder<Message>, children: Html[]): Html =>
   h.div([h.Class("home")], [h.div([h.Class("home-card")], children)]);
 
-/** The card's top-left corner: the way into settings and into the info screen. */
 const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("home-top-buttons")],
@@ -2147,7 +2061,6 @@ const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
     ],
   );
 
-/** The card's top-right corner: who you are, or the way in. */
 const loginCorner = (model: Model, h: HtmlBuilder<Message>): Html => {
   const { session } = model;
   return h.div(
@@ -2286,7 +2199,6 @@ const homeView = (model: Model, h: HtmlBuilder<Message>): Html =>
     h.div([h.Class("home-corner home-corner--credit")], ["a project by Byron Li"]),
   ]);
 
-/** A club with nothing to read in it yet, on the same card the clubs list lives on. */
 const clubCard = (h: HtmlBuilder<Message>, title: string, content: Html): Html =>
   homeCard(h, [
     backToClubs("home-back", h),
@@ -2296,7 +2208,6 @@ const clubCard = (h: HtmlBuilder<Message>, title: string, content: Html): Html =
 const clubMessageView = (h: HtmlBuilder<Message>, title: string, body: string): Html =>
   clubCard(h, title, h.p([], [body]));
 
-/** A club with no book yet: the one place a book gets added from. */
 const noBookView = (group: GroupSummary, h: HtmlBuilder<Message>): Html =>
   clubCard(
     h,
@@ -2312,8 +2223,7 @@ const noBookView = (group: GroupSummary, h: HtmlBuilder<Message>): Html =>
     ),
   );
 
-/** The chrome a club wears while it is still resolving, so the page does not
- *  jump when the book arrives. */
+/** So the page does not jump when the book arrives. */
 const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
   const narrow = model.viewport === "narrow";
   return h.div(
@@ -2365,8 +2275,6 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
   );
 };
 
-/** A club, in whichever state it is in: still resolving, closed to you, empty,
- *  or open on its book. */
 const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): Html => {
   if (model.session._tag === "AnonymousSession") {
     return homeCard(h, [
@@ -2377,8 +2285,6 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
       ),
     ]);
   }
-  // A club that cannot be opened says so. Without these the page spins forever
-  // behind a toast, which is what a reader sees as the app being broken.
   if (model.clubError === "notfound") {
     return clubMessageView(h, "No such club", `"${groupRef}" doesn't exist.`);
   }
@@ -2409,24 +2315,17 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
     : workspaceView(model, model.reader, groupRef, h);
 };
 
-/** Reassurance that reading and note-taking keep working with no connection. */
 const offlineBannerView = (h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("offline-banner"), h.Role("status"), h.AriaLive("polite")],
     ["You're offline — you can keep reading and taking notes; changes sync when you reconnect."],
   );
 
-/**
- * A banner, the route, and the toasts. The page owns its own full-screen
- * chrome — the workspace renders `.app` and the card pages render `.home` — so
- * the shell adds none of its own.
- */
 export const shellView = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("foldkit-root")],
     [
       model.online ? null : offlineBannerView(h),
-      // Loading and error pages retain the same shell so global commands stay accessible.
       model.route._tag === "Club"
         ? clubPageView(model, model.route.groupRef, h)
         : homeView(model, h),
@@ -2435,13 +2334,9 @@ export const shellView = (model: Model, h: HtmlBuilder<Message>): Html =>
     ],
   );
 
-/**
- * A link to somewhere in the app pushes its URL and nothing more; the route
- * change comes back through `onUrlChange`. Keeping that one way round is what
- * makes the address bar and the Model incapable of disagreeing — every route
- * change in the app, clicked or programmatic, arrives as a URL first.
- */
-export const onUrlRequest = (request: Navigation.UrlRequest): Message =>
+/** Every route change goes out as a URL and comes back through `onUrlChange`, so
+ *  the address bar and the Model cannot disagree. */
+const onUrlRequest = (request: Navigation.UrlRequest): Message =>
   request._tag === "Internal"
     ? RequestedUrl({ href: Url.toString(request.url) })
     : LeftForExternalUrl({ href: request.href });
