@@ -923,8 +923,9 @@ export const makePdfMount = (loaders: PdfLoaders) => {
         if (anchor.kind !== "pdf-text") return;
         const { page, rects } = anchor;
         const shown = session.panes.map((pane) => pane.page);
+        // A page already asked for may still be on its way.
         if (!shown.includes(page) || !shown.includes(session.wanted.page))
-          await showPage(session, page);
+          await (page === session.wanted.page ? session.draw() : showPage(session, page));
         revealAnchor(session, page, rects);
       }),
     syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>
