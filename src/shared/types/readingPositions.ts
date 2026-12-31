@@ -46,5 +46,9 @@ export const ReadingPositionResponse = Schema.Struct({
   position: Schema.NullOr(StoredReadingPosition),
 });
 
+export const ReadingPositionsResponse = Schema.Struct({
+  positions: Schema.Array(StoredReadingPosition),
+});
+
 export type SourceReadingPosition = typeof SourceReadingPosition.Type;
 export type StoredReadingPosition = typeof StoredReadingPosition.Type;

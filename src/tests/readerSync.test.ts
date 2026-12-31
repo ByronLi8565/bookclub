@@ -8,6 +8,7 @@ import {
   pushPosition,
   recordPosition,
   restorePosition,
+  syncPositions,
 } from "../client/logic/settings/readingPositions.ts";
 import { SetBookmarkRequest, type StoredBookmark } from "../shared/types/bookmarks.ts";
 import {
@@ -52,6 +53,8 @@ const answer = async (request: Request): Promise<Response> => {
     if (!account.position || account.position.updatedAt <= position.updatedAt)
       account.position = position;
   }
+  if (request.url.endsWith("/me/reading-positions"))
+    return Response.json({ positions: account.position ? [account.position] : [] });
   return Response.json({ position: account.position });
 };
 
@@ -97,6 +100,25 @@ describe("reading position", () => {
     recordPosition(ref, at(3));
     await sending;
     expect(localPosition(ref)).toMatchObject({ page: 3 });
+  });
+
+  it("takes the later place in each book when all are read at once, and none of another account's", async () => {
+    const other = { ...ref, sourceId: "source-2" };
+    recordPosition({ ...ref, userId: "reader-2" }, at(9));
+    recordPosition(other, at(4));
+    account.position = { ...ref, ...at(50), updatedAt: dated(0) };
+    const pages = async () =>
+      (await Effect.runPromise(syncPositions(ref.userId))).map((place) => [
+        place.sourceId,
+        place.kind === "pdf" && place.page,
+      ]);
+    expect(Object.fromEntries(await pages())).toEqual({ "source-1": 50, "source-2": 4 });
+
+    clock(2);
+    recordPosition(ref, at(7));
+    expect(Object.fromEntries(await pages())).toEqual({ "source-1": 7, "source-2": 4 });
+    account.online = false;
+    expect(Object.fromEntries(await pages())).toEqual({ "source-1": 7, "source-2": 4 });
   });
 
   it("reads the record earlier versions left on the device", () => {
