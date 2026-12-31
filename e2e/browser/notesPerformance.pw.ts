@@ -129,7 +129,8 @@ test("Notes performance · a club with a long note history @perf", async ({ page
   }
 
   const filterKey: number[] = [];
-  const filter = page.getByLabel("Filter notes");
+  await page.getByTitle("Note filters").click();
+  const filter = page.getByRole("textbox", { name: "Filter notes" });
   for (let index = 0; index < iterations; index++) {
     await filter.fill("");
     filterKey.push(await frameAfter(page, "type in the filter"));

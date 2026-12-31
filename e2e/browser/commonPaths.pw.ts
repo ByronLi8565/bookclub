@@ -13,6 +13,7 @@ import {
   turnForward,
   watchForUnexpectedBrowserFailures,
   test,
+  openSettings,
 } from "./browserSupport.ts";
 
 async function uploadThroughUi(
@@ -43,7 +44,7 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
   await uploadThroughUi(page, "pdf", true);
   await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
 
-  await page.getByRole("button", { name: "settings" }).click();
+  await openSettings(page);
   await page.getByTitle("Reader settings").click();
   await page.getByRole("radio", { name: "Dark" }).click();
   await page.getByTitle("User settings").click();
@@ -74,7 +75,7 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
 
   await selectEpubText(page);
   await eventually(page.locator(".selection-actions")).toBeVisible();
-  await page.locator(".reader-bar").click({ position: { x: 2, y: 2 } });
+  await page.locator(".topbar").click({ position: { x: 2, y: 2 } });
   await expect(page.locator(".selection-actions")).toBeHidden();
 
   await page.goto("/");

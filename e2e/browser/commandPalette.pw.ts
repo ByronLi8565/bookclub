@@ -5,6 +5,7 @@ import {
   books,
   createClub,
   openClub,
+  openViewControls,
   openWorkspace,
   seedWorkspace,
   uploadBook,
@@ -131,7 +132,7 @@ test("Commands · keyboard navigation, empty search, dismissal, and focus preser
 }) => {
   await openClub(page);
   const assertHealthy = watchForUnexpectedBrowserFailures(page);
-  const previousControl = page.getByRole("button", { name: "settings", exact: true });
+  const previousControl = page.getByTitle("More", { exact: true });
   await previousControl.focus();
   await previousControl.press("Meta+k");
   await expect(search(page)).toBeFocused();
@@ -168,6 +169,7 @@ test("Commands · keyboard navigation, empty search, dismissal, and focus preser
   await expect(search(page)).toHaveValue("");
   await page.locator(".modal-backdrop").click({ position: { x: 5, y: 5 } });
   await expect(palette(page)).toHaveCount(0);
+  await page.getByTitle("Note filters").click();
   const filter = page.getByRole("textbox", { name: "Filter notes" });
   await filter.fill("keep this draft");
   await filter.press("Meta+k");
@@ -283,6 +285,7 @@ test("Commands · the palette follows the theme while reading an EPUB", async ({
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await runCommand(page, "text size", "Increase text size");
+  await openViewControls(page);
   await expect(page.locator(".font-size")).toContainText("18 pt");
   await assertHealthy();
 });
@@ -301,6 +304,7 @@ test("Theme · a dark theme chosen elsewhere arrives on tab return and keeps eve
     await expect(field).toHaveCSS("background-color", "rgb(36, 36, 36)");
   };
 
+  await page.getByTitle("Note filters").click();
   await expectLegible(page.getByRole("textbox", { name: "Filter notes" }));
   const paper = () =>
     page
@@ -312,10 +316,12 @@ test("Theme · a dark theme chosen elsewhere arrives on tab return and keeps eve
   await eventually
     .poll(paper, { message: "a PDF's paper takes the theme's color" })
     .toEqual([36, 36, 36, 255]);
-  await page.getByTitle("Double-click to rename the club").dblclick();
+  await page.getByTitle("Switch book").click();
+  await page.getByRole("menuitem", { name: "Rename club" }).click();
   await expectLegible(page.getByRole("textbox", { name: "club name" }));
   await page.keyboard.press("Escape");
-  await page.locator(".reader-title").dblclick();
+  await page.getByTitle("Switch book").click();
+  await page.getByRole("menuitem", { name: "Rename book" }).click();
   await expectLegible(page.getByRole("textbox", { name: "book title" }));
   await page.keyboard.press("Escape");
 

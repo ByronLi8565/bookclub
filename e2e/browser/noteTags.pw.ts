@@ -6,6 +6,7 @@ import {
   openWorkspace,
   seedWorkspace,
   test,
+  openSettings,
 } from "./browserSupport.ts";
 
 function noteWithBody(page: Page, body: string): Locator {
@@ -30,7 +31,7 @@ async function publishNote(page: Page, text: string, expectedBody: string): Prom
 async function openGeneralSettings(page: Page): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name: "settings" });
   if (!(await dialog.isVisible())) {
-    await page.getByTitle("Settings", { exact: true }).click();
+    await openSettings(page);
   }
   await dialog.getByTitle("General settings").click();
   return dialog;
@@ -185,19 +186,14 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await expect(noteWithBody(page, "Combined")).toBeVisible();
   await expect(noteWithBody(page, "Beta only")).toHaveCount(0);
 
-  const headingBox = await page.getByRole("heading", { name: "Notes" }).boundingBox();
   const scopeBox = await page.getByLabel("Notes scope").boundingBox();
   const termsBox = await page.locator(".note-filter-terms").boundingBox();
-  if (!headingBox || !scopeBox || !termsBox) throw new Error("Filter toolbar has no layout box");
-  expect(
-    Math.abs(scopeBox.y - headingBox.y),
-    "book scope stays beside the Notes heading when filters are active",
-  ).toBeLessThanOrEqual(6);
+  if (!scopeBox || !termsBox) throw new Error("Filter toolbar has no layout box");
   expect(termsBox.y, "selected filters and their controls move to a dedicated row").toBeGreaterThan(
-    headingBox.y + headingBox.height,
+    scopeBox.y + scopeBox.height,
   );
 
-  const input = page.getByLabel("Filter notes");
+  const input = page.getByRole("textbox", { name: "Filter notes" });
   await input.fill("joke");
   const jokeSuggestion = page
     .locator(".note-filter-suggestions button")

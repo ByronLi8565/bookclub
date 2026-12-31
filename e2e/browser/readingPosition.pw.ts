@@ -1,5 +1,13 @@
 import { expect, type Page } from "@playwright/test";
-import { books, currentPage, eventually, openClub, turnForward, test } from "./browserSupport.ts";
+import {
+  books,
+  currentPage,
+  eventually,
+  openClub,
+  openSettings,
+  turnForward,
+  test,
+} from "./browserSupport.ts";
 
 /** The page the account holds once this browser's next save has been answered. */
 async function savedPage(page: Page): Promise<number> {
@@ -66,8 +74,9 @@ test("Reading position · a settled page opens in another browser, and reading t
 
   const returned = savedPage(page);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.keyboard.press("p");
   await eventually(
-    page.getByTitle("Jump to bookmark"),
+    page.getByTitle("Red bookmark"),
     "returning to the tab brings the other browser's bookmark",
   ).toBeVisible();
   expect(await returned, "the later place stays the account's").toBe(furtherPage);
@@ -82,8 +91,7 @@ test("Reading position · Local policy opens immediately without waiting for the
   await expect.poll(() => currentPage(page)).toBeGreaterThan(1);
   const localPage = await currentPage(page);
 
-  await page.getByTitle("Settings").click();
-  const settings = page.getByRole("dialog", { name: "settings" });
+  const settings = await openSettings(page);
   await settings.getByTitle("General settings").click();
   await settings.getByLabel("Opening reading position").click();
   await settings.getByTitle("Local").click();

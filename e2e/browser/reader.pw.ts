@@ -7,6 +7,7 @@ import {
   epubFrame,
   eventually,
   openClub,
+  openViewControls,
   openWorkspace,
   paintedHighlights,
   seedWorkspace,
@@ -44,6 +45,7 @@ async function selectText(page: Page, book: Book, passage: number): Promise<void
 }
 
 async function stepPdfZoom(page: Page, direction: "in" | "out"): Promise<number> {
+  await openViewControls(page);
   const label = page.locator(".font-size");
   const before = await label.textContent();
   await page.getByTitle(`Zoom ${direction}`, { exact: true }).click();
@@ -106,7 +108,7 @@ for (const book of [books.pdf, books.epub]) {
     await eventually.poll(() => currentPage(page)).toBe(first);
 
     await page.keyboard.press("Meta+f");
-    const find = page.getByLabel("Find in book");
+    const find = page.getByRole("textbox", { name: "Find in book" });
     await expect(find).toBeFocused();
     await find.fill("the");
     await find.press("Enter");
@@ -150,7 +152,7 @@ for (const book of [books.pdf, books.epub]) {
     page,
   }) => {
     await openBook(page, book);
-    const find = page.getByLabel("Find in book");
+    const find = page.getByRole("textbox", { name: "Find in book" });
     const mark = page.locator(".reader-surface .bc-search");
 
     await page.keyboard.press("Meta+f");
@@ -184,7 +186,7 @@ for (const book of [books.pdf, books.epub]) {
     const popup = page.locator(".selection-actions");
     await selectText(page, book, 0);
     await eventually(popup).toBeVisible();
-    await page.locator(".reader-bar").click({ position: { x: 2, y: 2 } });
+    await page.locator(".topbar").click({ position: { x: 2, y: 2 } });
     await expect(popup, "a press outside the popup lets the selection go").toBeHidden();
 
     if (book === books.epub) {
@@ -219,29 +221,166 @@ for (const book of [books.pdf, books.epub]) {
   });
 }
 
-test("Reader · the chrome keys step and toggle the surrounding toolbars", async ({ page }) => {
+test("Reader · the bars hide and come back together, from the keyboard or the handle left behind", async ({
+  page,
+}) => {
   await openBook(page, books.pdf);
-  const appBar = page.locator(".topbar");
-  const readerBar = page.locator(".reader-bar");
+  const bar = page.locator(".topbar");
+  const progress = page.getByRole("group", { name: "Progress" });
+  await page.keyboard.press("p");
+  await expect(progress).toBeVisible();
 
   await page.keyboard.press("Shift+ArrowUp");
-  await expect(appBar, "the first step hides the app's own bar").toBeHidden();
-  await expect(readerBar).toBeVisible();
-  await page.keyboard.press("Shift+ArrowUp");
-  await expect(readerBar, "the second step hides the reader's bar too").toBeHidden();
-
+  await expect(bar).toBeHidden();
+  await expect(progress).toBeHidden();
   await page.keyboard.press("Shift+ArrowDown");
-  await expect(readerBar).toBeVisible();
-  await expect(appBar).toBeHidden();
-  await page.keyboard.press("Shift+ArrowDown");
-  await expect(appBar).toBeVisible();
+  await expect(bar).toBeVisible();
+  await expect(progress, "the progress bar comes back as it was").toBeVisible();
 
   await page.keyboard.press("z");
-  await expect(readerBar, "z hides both bars at once").toBeHidden();
-  await expect(appBar).toBeHidden();
-  await page.keyboard.press("z");
-  await expect(readerBar, "and z brings both back").toBeVisible();
-  await expect(appBar).toBeVisible();
+  await expect(bar).toBeHidden();
+  await page.getByTitle("Show controls").click();
+  await expect(bar).toBeVisible();
+});
+
+test("Reader · the progress bar opens from its handle and goes to pages, chapters, notes and bookmarks", async ({
+  page,
+}) => {
+  await openBook(page, books.pdf);
+  const progress = page.getByRole("group", { name: "Progress" });
+  const field = progress.getByRole("textbox", { name: "Page" });
+  const places = page.getByRole("navigation", { name: "Places in this book" });
+  await expect(progress, "a book opens without it").toHaveCount(0);
+
+  await page.getByTitle("Show progress bar").click();
+  await field.fill("200");
+  await field.press("Enter");
+  await eventually.poll(() => currentPage(page)).toBe(200);
+  await page.getByTitle("Bookmark this location").click();
+  await selectPdfText(page);
+  await page.getByTitle("Highlight this selection").click();
+
+  await progress.getByRole("slider", { name: "Place in book" }).press("ArrowRight");
+  await eventually.poll(() => currentPage(page)).toBe(201);
+  await progress.getByTitle("Previous page").click();
+  await eventually.poll(() => currentPage(page)).toBe(200);
+
+  await progress.getByTitle("Contents, bookmarks and notes").click();
+  await eventually(places.getByRole("button", { name: /The carpet-bag 13/u })).toBeVisible();
+  await places.getByRole("button", { name: /The carpet-bag 13/u }).click();
+  await eventually.poll(() => currentPage(page)).toBe(13);
+  await expect(places, "choosing a place closes the list").toHaveCount(0);
+
+  await progress.getByTitle("Contents, bookmarks and notes").click();
+  await places.getByRole("button", { name: "Red 200" }).click();
+  await eventually.poll(() => currentPage(page)).toBe(200);
+  await turnForward(page);
+  await page.getByTitle(/^Page 200: /u).click();
+  await eventually
+    .poll(() => currentPage(page), { message: "a note's mark on the line" })
+    .toBe(200);
+
+  await page.keyboard.press("p");
+  await expect(progress).toHaveCount(0);
+  const { prefs } = await (await page.context().request.get("/me/prefs")).json();
+  await page
+    .context()
+    .request.put("/me/prefs", {
+      data: { prefs: { ...prefs, reader: { ...prefs.reader, showProgress: true } } },
+    });
+  await page.reload();
+  await eventually(progress, "the preference decides how a book opens").toBeVisible();
+});
+
+test("Reader · an EPUB's progress bar goes to a counted page and a chapter", async ({ page }) => {
+  await openBook(page, books.epub);
+  await page.keyboard.press("p");
+  const progress = page.getByRole("group", { name: "Progress" });
+  const field = progress.getByRole("textbox", { name: "Page" });
+  await eventually(field).toBeEnabled();
+  // Showing the bar resizes the page, and the pages are counted again for that.
+  await expect(async () => {
+    await field.fill("120");
+    await field.press("Enter");
+    await expect.poll(() => currentPage(page), { timeout: 2000 }).toBe(120);
+  }).toPass();
+
+  await progress.getByTitle("Contents, bookmarks and notes").click();
+  const places = page.getByRole("navigation", { name: "Places in this book" });
+  const chapter = places.locator(".place").last();
+  const shown = Number(await chapter.locator("span").last().textContent());
+  await chapter.click();
+  await eventually.poll(() => currentPage(page)).toBe(shown);
+});
+
+test("Reader · with every bookmark in use, asking for another says so and offers the five", async ({
+  page,
+}) => {
+  await openBook(page, books.pdf);
+  for (let count = 0; count < 5; count++) {
+    await page.getByTitle("Bookmark this location").click();
+    await eventually(page.getByTitle(/^Edit \w+ bookmark$/u)).toBeVisible();
+    await turnForward(page);
+  }
+  await page.getByTitle("Bookmark this location").click();
+  await expect(page.getByRole("alert")).toHaveText("All five bookmarks are in use.");
+  await page.getByRole("button", { name: /^Red \d+$/u }).click();
+  await eventually(page.getByTitle("Edit red bookmark")).toBeVisible();
+});
+
+test("Reader · PDF marks stay on their words at any size, and pressing one finds its note", async ({
+  page,
+}) => {
+  await openBook(page, books.pdf);
+  await turnForward(page);
+  await turnForward(page);
+  await selectPdfText(page);
+  await eventually(page.locator(".selection-actions")).toBeVisible();
+  await page.getByTitle("Highlight this selection").click();
+  const highlight = page.locator(".bc-highlight").first();
+  await eventually(highlight).toBeVisible();
+
+  /** How far below its words the mark sits, against the height of the words. */
+  const sag = () =>
+    page.evaluate(() => {
+      const mark = document.querySelector(".bc-highlight")!.getBoundingClientRect();
+      const words = [...document.querySelectorAll(".textLayer span")]
+        .map((span) => span.getBoundingClientRect())
+        .filter(({ left, right }) => left <= mark.left + 1 && right >= mark.right - 1)
+        .toSorted((a, b) => Math.abs(a.top - mark.top) - Math.abs(b.top - mark.top))[0]!;
+      return (mark.top - words.top) / words.height;
+    });
+  await eventually(page.locator(".textLayer span").first()).toBeVisible();
+  const atFit = await sag();
+  for (let step = 0; step < 24; step++) await stepPdfZoom(page, "out");
+  await eventually(page.locator(".textLayer span").first()).toBeAttached();
+  await eventually
+    .poll(sag, { message: "zoomed out, the mark has not slipped" })
+    .toBeLessThan(atFit + 0.1);
+
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("f");
+  await eventually(page.locator(".textLayer span").first()).toBeVisible();
+  await expect(async () => {
+    const box = (await highlight.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.locator('.note-panel [aria-current="true"]')).toBeVisible({ timeout: 1000 });
+  }).toPass();
+});
+
+test("Reader · a selection's actions leave the line read next in sight", async ({ page }) => {
+  await openBook(page, books.pdf);
+  for (let turn = 0; turn < 12; turn++) await turnForward(page);
+  await eventually(page.locator(".textLayer span").nth(20)).toBeVisible();
+  const selected = await page.evaluate(() => {
+    const text = document.querySelectorAll(".textLayer span")[20]!;
+    getSelection()!.selectAllChildren(text);
+    return text.getBoundingClientRect().bottom;
+  });
+  const popup = page.locator(".selection-actions");
+  await eventually(popup).toBeVisible();
+  const { y, height } = (await popup.boundingBox())!;
+  expect(y + height).toBeLessThanOrEqual(selected);
 });
 
 test("Reader · an EPUB answers reader keys from inside the book and steps text size by two points", async ({
@@ -282,6 +421,7 @@ test("Reader · an EPUB answers reader keys from inside the book and steps text 
       .locator("p")
       .first()
       .evaluate((paragraph) => Number(getComputedStyle(paragraph).fontSize.replace(/px$/u, "")));
+  await openViewControls(page);
   await expect(page.locator(".font-size")).toHaveText("16 pt");
   const atSixteen = await paragraphSize();
   await page.getByTitle("Increase text size").click();
@@ -419,7 +559,7 @@ test("Reader · closing an EPUB search keeps the match it jumped to on screen as
   const query = "Dorian";
   await openBook(page, books.epub);
   await page.keyboard.press("Meta+f");
-  const find = page.getByLabel("Find in book");
+  const find = page.getByRole("textbox", { name: "Find in book" });
   await find.fill(query);
   await find.press("Enter");
   const results = page.getByRole("option");
@@ -473,6 +613,7 @@ test("Reader · an EPUB highlight and page count follow the text through text-si
   await eventually.poll(() => highlightDrift(page, passage)).toBeLessThanOrEqual(4);
 
   const atSixteen = await totalPages(page);
+  await openViewControls(page);
   await page.getByTitle("Increase text size").click();
   await page.getByTitle("Increase text size").click();
   await expect(page.locator(".font-size")).toHaveText("20 pt");
@@ -545,7 +686,10 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
       if (!viewport || spans.length === 0) return Infinity;
       const viewportTop = viewport.getBoundingClientRect().top;
       const textTop = Math.min(...spans.map((span) => span.getBoundingClientRect().top));
-      const expected = Math.max(0, viewport.scrollTop + textTop - viewportTop - 24);
+      const expected = Math.min(
+        viewport.scrollHeight - viewport.clientHeight,
+        Math.max(0, viewport.scrollTop + textTop - viewportTop - 24),
+      );
       return Math.round(Math.abs(viewport.scrollTop - expected));
     });
   const scrollToBottom = () =>
@@ -572,6 +716,7 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
     })
     .toBeLessThanOrEqual(10);
 
+  await openViewControls(page);
   for (let step = 0; step < 20; step++) {
     const previous = (await zoom.textContent()) ?? "";
     await page.getByTitle("Zoom in").click();
@@ -589,6 +734,7 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
   });
 
   await turnForward(page);
+  await openViewControls(page);
   await expect(zoom, "a manual zoom holds across a page turn").toHaveText(manualZoom ?? "");
   await expect
     .poll(() => scroller.evaluate((element) => element.scrollLeft), {
@@ -773,39 +919,117 @@ async function swipe(target: Locator, direction: "left" | "right" | "up" | "down
   }, direction);
 }
 
-test("Reader · on a phone, swipes step the chrome and switch panes, but a zoomed PDF pans in place @mobile", async ({
+test("Reader · on a phone, the words fill the page, swipes turn it, and a tap hides the bars @mobile", async ({
   page,
 }) => {
   await openBook(page, books.pdf);
   const surface = page.locator(".reader-surface");
+  const scroller = page.locator(".pdf-scroller");
   const showReader = page.getByTitle("Show reader");
-  const showNotes = page.getByTitle("Show notes");
-
-  await swipe(surface, "up");
-  await expect(page.locator(".topbar"), "swiping up hides the app's bar").toBeHidden();
-  await swipe(surface, "down");
-  await expect(page.locator(".topbar"), "swiping down brings it back").toBeVisible();
+  const bar = page.locator(".topbar");
+  const tabs = page.locator(".pager-tabs");
+  const first = await currentPage(page);
 
   await swipe(surface, "left");
-  await expect(showNotes, "swiping left moves to the notes").toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
-  await swipe(page.locator(".pager-page").last(), "right");
-  await expect(showReader, "swiping right returns to the book").toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await eventually
+    .poll(() => currentPage(page), { message: "a swipe turns the page" })
+    .not.toBe(first);
+  await expect(showReader, "and never leaves the book").toHaveAttribute("aria-pressed", "true");
+  await swipe(surface, "right");
+  await eventually.poll(() => currentPage(page)).toBe(first);
 
-  const scroller = page.locator(".pdf-scroller");
-  for (let step = 0; step < 20; step++) await stepPdfZoom(page, "in");
+  await page.getByTitle("Show progress bar").tap();
+  await page.getByRole("textbox", { name: "Page" }).fill("14");
+  await page.keyboard.press("Enter");
+  await eventually.poll(() => currentPage(page)).toBe(14);
+  const wordsAcross = () =>
+    page.evaluate(() => {
+      const spans = [...document.querySelectorAll(".textLayer span")].map((span) =>
+        span.getBoundingClientRect(),
+      );
+      return (
+        (Math.max(...spans.map(({ right }) => right)) -
+          Math.min(...spans.map(({ left }) => left))) /
+        innerWidth
+      );
+    });
+  await eventually(page.locator(".textLayer span").first()).toBeAttached();
+  await expect.poll(wordsAcross).toBeGreaterThan(0.85);
+  expect(
+    await scroller.evaluate((element) => element.scrollWidth - element.clientWidth),
+    "nothing is left to pan sideways",
+  ).toBeLessThanOrEqual(1);
+
+  const middle = (await surface.boundingBox())!;
+  const tapMiddle = () =>
+    page.touchscreen.tap(middle.x + middle.width / 2, middle.y + middle.height / 2);
+  await tapMiddle();
+  await expect(bar).toBeHidden();
+  await expect(tabs).toBeHidden();
+  await expect(page.locator(".page-count"), "the handle still says where this is").toBeVisible();
+  await tapMiddle();
+  await expect(bar).toBeVisible();
+  await expect(tabs).toBeVisible();
+
+  for (let step = 0; step < 4; step++) await stepPdfZoom(page, "in");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".view-controls")).toBeHidden();
   await eventually
     .poll(() => scroller.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeGreaterThan(1);
   await swipe(scroller, "left");
-  await expect(
-    showReader,
-    "a sideways pan inside a zoomed page is not a pane swipe",
-  ).toHaveAttribute("aria-pressed", "true");
+  await tapMiddle();
+  await expect(bar).toBeHidden();
+  expect(await currentPage(page), "a pan inside a zoomed page turns nothing").toBe(14);
+});
+
+test("Reader · on a phone, a selection is highlighted in place, from one pair of buttons @mobile", async ({
+  page,
+}) => {
+  await openBook(page, books.pdf);
+  await selectPdfText(page);
+  const highlight = page.getByRole("button", { name: "Highlight" });
+  await eventually(highlight).toHaveCount(1);
+  await highlight.tap();
+  await eventually(page.locator(".bc-highlight").first()).toBeVisible();
+  await expect(page.getByTitle("Show reader")).toHaveAttribute("aria-pressed", "true");
+});
+
+// WebKit keeps every touch on an EPUB's text to itself: only the page's edges are heard.
+test("Reader · on a phone, an EPUB turns by a swipe from its edge, and the menu hides its bars @mobile", async ({
+  page,
+}) => {
+  await openBook(page, books.epub);
+  const first = await currentPage(page);
+  await swipe(page.locator(".reader-page-turn--next"), "left");
+  await eventually.poll(() => currentPage(page)).not.toBe(first);
+
+  await page.getByTitle("More", { exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Hide bars" }).tap();
+  await expect(page.locator(".topbar")).toBeHidden();
+  await page.getByTitle("Show controls").tap();
+  await expect(page.locator(".topbar")).toBeVisible();
+});
+
+test("Reader · where an EPUB's text passes touches on, swipes and taps on it work too @chromium", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openBook(page, books.epub);
+  const first = await currentPage(page);
+  const text = page.frameLocator(".epub-container iframe").locator("body");
+  const touch = (travel: number) =>
+    text.evaluate((body, across) => {
+      const at = (clientX: number) => [
+        new Touch({ identifier: 1, target: body, clientX, clientY: 300 }),
+      ];
+      const fire = (type: string, touches: Touch[], changedTouches: Touch[]) =>
+        body.dispatchEvent(new TouchEvent(type, { bubbles: true, touches, changedTouches }));
+      fire("touchstart", at(200), at(200));
+      fire("touchend", [], at(200 + across));
+    }, travel);
+  await touch(-120);
+  await eventually.poll(() => currentPage(page)).not.toBe(first);
+  await touch(0);
+  await expect(page.locator(".topbar")).toBeHidden();
 });
