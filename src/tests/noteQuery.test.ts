@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
+import { inBookOrder } from "../client/logic/notes/conversation.ts";
 import { filterConversation, tagTerm } from "../client/logic/notes/noteQuery.ts";
-import { makeNote as note } from "./fixtures/notes.ts";
+import { epubAnchor, pdfAnchor, type HighlightAnchor } from "../shared/types/notes.ts";
+import { makeHighlight, makeNote as note } from "./fixtures/notes.ts";
 
 it("shows a matching reply with ancestors and descendants but not sibling branches", () => {
   const notes = [
@@ -26,4 +28,33 @@ it("threads replies oldest first, and shows one whose parent is gone on its own"
 
   expect(conversation.roots.map(({ id }) => id)).toEqual(["root", "orphan"]);
   expect(conversation.childrenOf("root").map(({ id }) => id)).toEqual(["first", "second"]);
+});
+
+const line = (y: number) => [{ x: 0.1, y, width: 0.5, height: 0.02 }];
+
+it.each<[string, HighlightAnchor[]]>([
+  ["a PDF", [pdfAnchor(2, line(0.8)), pdfAnchor(10, line(0.1)), pdfAnchor(10, line(0.4))]],
+  [
+    "an EPUB",
+    [
+      epubAnchor("epubcfi(/6/8[ch^]9]!/4/2/1:9)"),
+      epubAnchor("epubcfi(/6/8!/4/2,/1:20,/3:2)"),
+      epubAnchor("epubcfi(/6/8!/4/10/1:0)"),
+      epubAnchor("epubcfi(/6/12!/4/2/1:0)"),
+    ],
+  ],
+])("orders the conversations of %s by place, and the placeless last", (_kind, anchors) => {
+  const placed = anchors.map((anchor, index) =>
+    note({ id: `${index}`, highlights: [makeHighlight({ anchor })] }),
+  );
+  const unreadable = note({
+    id: "unreadable",
+    highlights: [makeHighlight({ anchor: epubAnchor("chapter 3") })],
+  });
+  const ordered = inBookOrder([note({ id: "placeless" }), unreadable, ...placed.toReversed()]);
+  expect(ordered.map(({ id }) => id)).toEqual([
+    ...placed.map(({ id }) => id),
+    "placeless",
+    "unreadable",
+  ]);
 });

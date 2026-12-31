@@ -36,3 +36,35 @@ export function effectiveHighlight(note: Note, byId: Map<string, Note>): Highlig
   }
   return null;
 }
+
+const NOWHERE: readonly number[] = [Infinity];
+
+/** Where a passage starts, as numbers to compare in turn. A CFI names a range by
+ *  the path both ends share and then each end's own; its brackets hold hints. */
+function positionInBook({ anchor }: Highlight): readonly number[] {
+  if (anchor.kind === "pdf-text") {
+    const [first] = anchor.rects;
+    return [anchor.page, first?.y ?? 0, first?.x ?? 0];
+  }
+  const path = anchor.value.replaceAll(/\[(?:\^.|[^\]^])*\]/gu, "");
+  const range = /^epubcfi\(([^,]+)(?:,([^,]*),[^,]*)?\)$/u.exec(path);
+  return `${range?.[1] ?? ""}${range?.[2] ?? ""}`.match(/\d+/gu)?.map(Number) ?? NOWHERE;
+}
+
+function comparePositions(a: readonly number[], b: readonly number[]): number {
+  const at = a.findIndex((step, index) => step !== b[index]);
+  if (at === -1) return a.length - b.length;
+  return b[at] === undefined ? 1 : a[at]! < b[at] ? -1 : 1;
+}
+
+/** One book's conversations as its pages come, and those tied to no place after
+ *  them in the order they were given. */
+export function inBookOrder(roots: readonly Note[]): Note[] {
+  return roots
+    .map((note) => ({
+      note,
+      position: note.highlights[0] ? positionInBook(note.highlights[0]) : NOWHERE,
+    }))
+    .toSorted((a, b) => comparePositions(a.position, b.position))
+    .map(({ note }) => note);
+}
