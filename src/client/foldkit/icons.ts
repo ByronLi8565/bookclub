@@ -63,3 +63,49 @@ export const trashIconView = <Message>(h: HtmlBuilder<Message>): Html =>
     h.line([h.X1("10"), h.Y1("11"), h.X2("10"), h.Y2("17")], []),
     h.line([h.X1("14"), h.Y1("11"), h.X2("14"), h.Y2("17")], []),
   ]);
+
+const pathIconView = <Message>(
+  h: HtmlBuilder<Message>,
+  strokeWidth: string,
+  paths: readonly string[],
+): Html =>
+  strokeIcon(
+    h,
+    strokeWidth,
+    paths.map((d) => h.path([h.D(d)], [])),
+    "20",
+  );
+
+export const searchIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  pathIconView(h, "2.4", ["M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z", "M15.5 15.5 21 21"]);
+
+export const bookmarkIconView = <Message>(h: HtmlBuilder<Message>, color: string | null): Html =>
+  strokeIcon(
+    h,
+    "2.2",
+    [
+      h.path(
+        [h.D("M6 3h12v18l-6-4-6 4z"), ...(color === null ? [] : [h.Fill(color), h.Stroke(color)])],
+        [],
+      ),
+    ],
+    "20",
+  );
+
+export const notesPaneIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  pathIconView(h, "2.2", ["M3 4h18v16H3z", "M14 4v16"]);
+
+export const filterIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  pathIconView(h, "2.2", ["M3 5h18l-7 8v6l-4 2v-8z"]);
+
+export const listIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  pathIconView(h, "2.4", ["M9 6h12M9 12h12M9 18h12", "M3.5 6h.01M3.5 12h.01M3.5 18h.01"]);
+
+export const moreIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  pathIconView(h, "3.4", ["M5 12h.01M12 12h.01M19 12h.01"]);
+
+export const arrowIconView = <Message>(
+  h: HtmlBuilder<Message>,
+  direction: "left" | "right",
+): Html =>
+  pathIconView(h, "2.2", [direction === "left" ? "M20 12H4m6-6-6 6 6 6" : "M4 12h16m-6-6 6 6-6 6"]);

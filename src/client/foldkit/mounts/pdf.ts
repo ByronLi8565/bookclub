@@ -34,6 +34,8 @@ import {
   spreadPages,
   spreadStart,
 } from "../../logic/reader/pdfSpread.ts";
+import type { Chapter } from "../reader.ts";
+import { ClickedEpubHighlight } from "./epub.ts";
 import { putRenderSnapshot } from "../../logic/reader/renderSnapshot.ts";
 import { failureMessage, makeLiveSlot, onForegroundResume } from "../../logic/mountSupport.ts";
 import { makeLayoutQueue } from "../../logic/reader/layoutQueue.ts";
@@ -43,7 +45,11 @@ const MAX_RASTER_DIMENSION = 4096;
 /** Beyond this, three spreads of pixels are more than a phone browser will hold. */
 const MAX_DRAWN_AHEAD_PIXELS = 12_000_000;
 const SPREAD_CROP_PAD_PX = 16;
-const PDF_RECT_Y_NUDGE_PX = 4;
+/** Narrower than this, a page's own margins cost more than they are worth. */
+const CROPPED_PAGE_BELOW_PX = 600;
+const CROPPED_PAGE_PAD_PX = 12;
+/** The least of a page's width a crop keeps, so a lone short title or caption is not blown up. */
+const MIN_CROP_SHARE = 0.6;
 const TEXT_TOP_MARGIN_PX = 24;
 const SCROLL_EDGE_EPSILON_PX = 20;
 
@@ -78,7 +84,8 @@ export const PdfMountMessage = Schema.Union([
   PdfDocumentLoadFailed,
   PdfSelectionChanged,
 ]);
-export type PdfMountMessage = typeof PdfMountMessage.Type;
+/** The reader hears of a pressed highlight in one way, whichever renderer drew it. */
+export type PdfMountMessage = typeof PdfMountMessage.Type | typeof ClickedEpubHighlight.Type;
 
 type PdfViewport = ReturnType<PDFPageProxy["getViewport"]>;
 
@@ -190,6 +197,11 @@ interface Wanted {
   readonly redraw: number;
 }
 
+interface PaintedHighlight {
+  readonly id: string;
+  readonly anchor: HighlightAnchor;
+}
+
 interface Session {
   readonly sourceId: string;
   readonly groupRef: string;
@@ -211,7 +223,7 @@ interface Session {
   zoom: number;
   /** The next spread shown rests at its top rather than where this one is scrolled. */
   reframe: boolean;
-  highlights: readonly HighlightAnchor[];
+  highlights: readonly PaintedHighlight[];
   searchMatch: SearchMatch | null;
   snapshotTimer: number | undefined;
   released: boolean;
@@ -339,7 +351,7 @@ function paintRects(layer: HTMLDivElement, rects: readonly PdfRect[], className:
     const node = document.createElement("div");
     node.className = className;
     node.style.cssText = `position:absolute;left:${rect.x * width}px;top:${
-      rect.y * height + PDF_RECT_Y_NUDGE_PX
+      rect.y * height
     }px;width:${rect.width * width}px;height:${rect.height * height}px;`;
     layer.appendChild(node);
   }
@@ -350,7 +362,7 @@ function paintAnnotations({ panes, highlights, searchMatch }: Session): void {
   for (const pane of panes) {
     pane.highlight.replaceChildren();
     pane.underline.replaceChildren();
-    for (const anchor of highlights)
+    for (const { anchor } of highlights)
       if (anchor.kind === "pdf-text" && anchor.page === pane.page)
         paintRects(pane.highlight, anchor.rects, "bc-highlight");
     if (searchMatch?.anchor.kind !== "pdf-text" || searchMatch.anchor.page !== pane.page) continue;
@@ -369,6 +381,14 @@ interface MeasuredPage {
   readonly bounds: Bounds | null;
 }
 
+/** What of a page's width is shown, or null for all of it. */
+function cropOf({ bounds }: Pick<MeasuredPage, "bounds">, spread: boolean, viewWidth: number) {
+  if (spread || bounds === null) return bounds;
+  if (viewWidth >= CROPPED_PAGE_BELOW_PX) return null;
+  const margin = (1 - MIN_CROP_SHARE) / 2;
+  return { minX: Math.min(bounds.minX, margin), maxX: Math.max(bounds.maxX, 1 - margin) };
+}
+
 /** The zoom at which the spread's *text* fills the view, or null for pages
  *  without any (a scan). */
 function fitZoom(
@@ -379,12 +399,16 @@ function fitZoom(
   fullWidthScale: number,
 ): number | null {
   if (vertical === null) return null;
-  // A spread crops each page to its own text; a single page keeps its full width.
-  const textWidth = pages.reduce(
-    (total, { base, bounds }) =>
-      total + base.width * (spread && bounds ? bounds.maxX - bounds.minX : 1),
-    0,
-  );
+  const crops = pages.map((page) => cropOf(page, spread, scroller.clientWidth));
+  const textWidth = pages.reduce((total, { base }, index) => {
+    const crop = crops[index];
+    return total + base.width * (crop ? crop.maxX - crop.minX : 1);
+  }, 0);
+  // Words that fill a narrow view are worth scrolling for.
+  if (!spread && crops[0])
+    return Math.floor(
+      ((scroller.clientWidth - 2 * CROPPED_PAGE_PAD_PX) / textWidth / fullWidthScale) * 100,
+    );
   const textHeight =
     (vertical.maxY - vertical.minY) * Math.max(...pages.map(({ base }) => base.height));
   const pad = spread ? SPREAD_CROP_PAD_PX : 0;
@@ -490,16 +514,17 @@ function createPane(
   { page, bounds, viewport }: SpreadLayout["pages"][number],
   vertical: SpreadLayout["vertical"],
   spread: boolean,
+  viewWidth: number,
   { canvas }: Raster,
 ): Pane {
   // In a spread each page is cropped to its text: horizontally to its own
   // bounds, vertically to the union so the two pages stay aligned.
   const crop = cropBox(
-    spread ? bounds : null,
+    cropOf({ bounds }, spread, viewWidth),
     spread ? vertical : null,
     viewport.width,
     viewport.height,
-    SPREAD_CROP_PAD_PX,
+    spread ? SPREAD_CROP_PAD_PX : CROPPED_PAGE_PAD_PX,
   );
   const highlight = layer("pdf-highlights");
   const underline = layer("pdf-underlines");
@@ -571,7 +596,7 @@ function showSpread(
   for (const pane of session.panes) pane.textLayer?.cancel();
   session.zoom = zoom;
   session.panes = pages.map((page, index) =>
-    createPane(page, vertical, session.spread, rasters[index]!),
+    createPane(page, vertical, session.spread, scroller.clientWidth, rasters[index]!),
   );
   const gutter = pages.length > 1 ? SPREAD_GUTTER_PX : 0;
   const width = gutter + session.panes.reduce((total, pane) => total + pane.width, 0);
@@ -720,6 +745,13 @@ function openSession(
   document.addEventListener("selectionchange", onSelectionChange);
   session.teardown.push(() => document.removeEventListener("selectionchange", onSelectionChange));
 
+  // On the scroller, or iOS would send no click for a tap on plain text.
+  scroller.addEventListener("click", ({ clientX, clientY }) => {
+    if (document.getSelection()?.isCollapsed === false) return;
+    const hit = highlightAt(session, clientX, clientY);
+    if (hit) emit(ClickedEpubHighlight({ sourceId, highlightId: hit.id }));
+  });
+
   // Absent in jsdom.
   if (typeof ResizeObserver === "function") {
     let lastWidth = scroller.clientWidth;
@@ -841,6 +873,30 @@ function publishSelection(session: Session): void {
   );
 }
 
+/** The highlight painted under a point, topmost first. The text over it takes the press. */
+function highlightAt({ panes, highlights }: Session, x: number, y: number) {
+  for (const { page, inner } of panes) {
+    const box = inner.getBoundingClientRect();
+    const hit = highlights.findLast(
+      ({ anchor }) =>
+        anchor.kind === "pdf-text" &&
+        anchor.page === page &&
+        anchor.rects.some((rect) => {
+          const left = box.left + rect.x * box.width;
+          const top = box.top + rect.y * box.height;
+          return (
+            x >= left &&
+            x <= left + rect.width * box.width &&
+            y >= top &&
+            y <= top + rect.height * box.height
+          );
+        }),
+    );
+    if (hit) return hit;
+  }
+  return null;
+}
+
 /** Scrolls an anchor on the shown spread into view. A page without rects shares
  *  its row with its neighbour, so only sideways scrolling can hide it. */
 function revealAnchor({ scroller, panes }: Session, page: number, rects: readonly PdfRect[]): void {
@@ -854,12 +910,27 @@ function revealAnchor({ scroller, panes }: Session, page: number, rects: readonl
       : clientRectOf(bounds, pane.inner.getBoundingClientRect());
   scroller.scrollLeft += scrollShift(target.left, target.right, view.left, view.right);
   if (bounds !== null)
-    scroller.scrollTop += scrollShift(
-      target.top + PDF_RECT_Y_NUDGE_PX,
-      target.bottom + PDF_RECT_Y_NUDGE_PX,
-      view.top,
-      view.bottom,
-    );
+    scroller.scrollTop += scrollShift(target.top, target.bottom, view.top, view.bottom);
+}
+
+/** An entry that leads nowhere is left out. */
+async function readChapters(doc: PDFDocumentProxy): Promise<readonly Chapter[]> {
+  const outline = ((await doc.getOutline()) ?? []).flatMap((item) => [
+    { item, depth: 0 },
+    ...item.items.map((child: typeof item) => ({ item: child, depth: 1 })),
+  ]);
+  const chapters = await Promise.all(
+    outline.map(async ({ item: { title, dest }, depth }) => {
+      try {
+        const [target] = (typeof dest === "string" ? await doc.getDestination(dest) : dest) ?? [];
+        const page = (typeof target === "number" ? target : await doc.getPageIndex(target)) + 1;
+        return { title, depth, page, anchor: pdfAnchor(page, []) };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return chapters.filter((chapter) => chapter !== null);
 }
 
 const OpenPdf = Schema.Struct({
@@ -894,6 +965,7 @@ export const makePdfMount = (loaders: PdfLoaders) => {
     "PdfDocument",
     OpenPdf.fields,
     ...PdfMountMessage.members,
+    ClickedEpubHighlight,
   )(
     (args) => (element) =>
       Stream.callback<PdfMountMessage>((queue) =>
@@ -928,9 +1000,17 @@ export const makePdfMount = (loaders: PdfLoaders) => {
           await (page === session.wanted.page ? session.draw() : showPage(session, page));
         revealAnchor(session, page, rects);
       }),
-    syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>
+    goToPage: (page: number) => onLiveSession((session) => showPage(session, page)),
+    chapters: Effect.tryPromise({
+      try: () => {
+        const doc = live.get()?.document;
+        return doc ? readChapters(doc) : Promise.resolve([]);
+      },
+      catch: (cause) => cause,
+    }),
+    syncHighlights: (highlights: readonly PaintedHighlight[]) =>
       onLiveSession((session) => {
-        session.highlights = highlights.map(({ anchor }) => anchor);
+        session.highlights = highlights;
         paintAnnotations(session);
       }),
     setSearchHighlight: (match: SearchMatch | null) =>

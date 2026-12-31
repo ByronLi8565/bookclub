@@ -24,6 +24,7 @@ import {
   getCachedEpubPagination,
   putCachedEpubPagination,
 } from "../../logic/reader/epubPaginationCache.ts";
+import type { Chapter } from "../reader.ts";
 import { searchEpub } from "../../logic/reader/epubReader.ts";
 import { makeLayoutQueue } from "../../logic/reader/layoutQueue.ts";
 import {
@@ -300,6 +301,30 @@ export function openEpub(
     content.document.addEventListener("keydown", forwardKey);
     content.document.addEventListener("mousedown", forwardPress, { passive: true });
     content.document.addEventListener("touchstart", forwardPress, { passive: true });
+    const forwardTouch = ({ type, touches, changedTouches }: TouchEvent) => {
+      const frame = content.window.frameElement?.getBoundingClientRect();
+      if (!frame) return;
+      const inPage = (list: TouchList) =>
+        Array.from(
+          list,
+          ({ identifier, clientX, clientY }) =>
+            new Touch({
+              identifier,
+              target: element,
+              clientX: frame.left + clientX,
+              clientY: frame.top + clientY,
+            }),
+        );
+      element.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          touches: inPage(touches),
+          changedTouches: inPage(changedTouches),
+        }),
+      );
+    };
+    content.document.addEventListener("touchstart", forwardTouch, { passive: true });
+    content.document.addEventListener("touchend", forwardTouch, { passive: true });
   };
   rendition.hooks.content.register(bridgeContent);
   const resizeRendition = rendition.resize.bind(rendition);
@@ -308,7 +333,13 @@ export function openEpub(
   // emits whenever a view changes size, and the display in progress. ResizeObserver may fire before
   // startup assigns it, which is why the added property remains optional.
   const renditionState = rendition as Rendition & {
-    manager?: { on(event: "resize", listener: () => void): void };
+    manager?: {
+      on(event: "resize", listener: () => void): void;
+      container: HTMLElement;
+      layout: { delta: number };
+      scrollBy(x: number, y: number, silent: boolean): void;
+    };
+    reportLocation(): Promise<void>;
     displaying?: { resolve: () => void };
   };
   // epub.js can retain a queued resize after Rendition.destroy has discarded
@@ -554,6 +585,48 @@ export function openEpub(
         throw error;
       }
     },
+    /** Pages are only counted within the section that holds them. */
+    async goToPage(page: number): Promise<void> {
+      if (!(await ready) || destroyed) return;
+      const section = [...(pagination?.offsetByIndex ?? [])].findLast(
+        ([, before]) => before < page,
+      );
+      if (section === undefined) return;
+      const [index, before] = section;
+      focus = null;
+      await display(book.spine.get(index).href);
+      const { manager } = renditionState;
+      const turns = page - before - 1;
+      if (destroyed || !manager || turns === 0) return;
+      const { container, layout } = manager;
+      // The section can still be growing to its full width, and a scroll past what
+      // is there yet would stop short.
+      for (let waits = 0; waits < 30 && container.scrollWidth <= layout.delta * turns; waits++) {
+        await nextFrames();
+      }
+      manager.scrollBy(layout.delta * turns, 0, true);
+      await renditionState.reportLocation();
+    },
+    chapters(): readonly Chapter[] {
+      const entries = book.navigation.toc.flatMap((item) => [
+        { ...item, depth: 0 },
+        ...(item.subitems ?? []).map((child) => ({ ...child, depth: 1 })),
+      ]);
+      return entries.flatMap(({ href, label, depth }) => {
+        const section = linearSpineTarget(book, href) && book.spine.get(href);
+        if (!section) return [];
+        // Only a chapter that opens its section is known to start on its first page.
+        const before = href.includes("#")
+          ? undefined
+          : pagination?.offsetByIndex.get(section.index);
+        return {
+          title: label.trim(),
+          depth,
+          page: before === undefined ? null : before + 1,
+          anchor: { kind: "epub-cfi", value: href },
+        };
+      });
+    },
     setFontSize(points: number): Promise<void> {
       wantedFontSize = points;
       return relayout();
@@ -681,6 +754,8 @@ export function makeEpubMount(
       anchor.kind === "epub-cfi"
         ? onLiveSession((session) => session.goTo(anchor.value))
         : Effect.void,
+    goToPage: (page: number) => onLiveSession((session) => session.goToPage(page)),
+    chapters: Effect.sync(() => live.get()?.chapters() ?? []),
     setFontSize: (points: number) => onLiveSession((session) => session.setFontSize(points)),
     setLayout: (layout: PdfPageLayout) => onLiveSession((session) => session.setLayout(layout)),
     setColors: (colors: EpubColors) => withLiveSession((session) => session.setColors(colors)),

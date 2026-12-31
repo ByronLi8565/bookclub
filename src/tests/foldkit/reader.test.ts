@@ -17,6 +17,7 @@ import {
   SelectedReaderSource,
   makeReaderSlice,
   openReader,
+  readerToolsView,
   ReaderWorkspace,
   type ReaderMessage,
 } from "../../client/foldkit/reader.ts";
@@ -116,7 +117,7 @@ describe("reader bookmarks", () => {
     };
 
     const [opened] = update(bookmarked, PressedBookmarkButton());
-    expect(opened.bookmarkMenuOpen).toBe(true);
+    expect(opened.openMenu).toBe("bookmark");
 
     const [adjacent] = update(
       {
@@ -129,7 +130,7 @@ describe("reader bookmarks", () => {
       },
       PressedBookmarkButton(),
     );
-    expect(adjacent.bookmarkMenuOpen).toBe(false);
+    expect(adjacent.openMenu).toBeNull();
   });
 
   describe("on a two-page PDF spread", () => {
@@ -157,7 +158,7 @@ describe("reader bookmarks", () => {
       )[0];
 
     it("recognizes a bookmark on the right-hand page", () => {
-      expect(update(spread([onRight]), PressedBookmarkButton())[0].bookmarkMenuOpen).toBe(true);
+      expect(update(spread([onRight]), PressedBookmarkButton())[0].openMenu).toBe("bookmark");
     });
 
     it("edits the left-hand bookmark when both pages have one", () => {
@@ -195,19 +196,27 @@ describe("reader bookmarks", () => {
       Model: ReaderWorkspace,
       model: { ...epubReader, positionStatus: "loading", bookmarksStatus: "ready" },
       view: (reader, h) =>
-        slice.view<ReaderMessage>(
-          reader,
-          {
-            books: [],
-            title: null,
-            onSelectBook: () => ClosedReaderMenus(),
-            onRenameBook: null,
-            onAddBook: null,
-            onCommand: () => ClosedReaderMenus(),
-            readerOnlyControl: null,
-            colors: { background: "#fff", text: "#000", link: "#00e" },
-          },
-          h,
+        h.div(
+          [],
+          readerToolsView<ReaderMessage>(
+            reader,
+            {
+              books: [],
+              title: null,
+              onSelectBook: () => ClosedReaderMenus(),
+              onRenameBook: null,
+              onRenameClub: null,
+              onAddBook: null,
+              onChangeLayout: () => ClosedReaderMenus(),
+              onCommand: () => ClosedReaderMenus(),
+              narrow: false,
+              notesHidden: null,
+              progressShown: false,
+              notePlaces: [],
+              colors: { background: "#fff", text: "#000", link: "#00e" },
+            },
+            h,
+          ),
         ),
     });
     const button = root.querySelector<HTMLButtonElement>(".reader-bookmark-button");

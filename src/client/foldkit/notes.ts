@@ -106,6 +106,7 @@ export const NotesModel = Schema.Struct({
   filterTerms: Schema.Array(NoteFilterTerm),
   filterMode: NoteFilterMode,
   filterInput: Schema.String,
+  filterOpen: Schema.Boolean,
 });
 export type NotesModel = typeof NotesModel.Type;
 
@@ -141,6 +142,7 @@ export const ToggledNoteFilterTerm = m("ToggledNoteFilterTerm", { key: Schema.St
 export const RemovedNoteFilterTerm = m("RemovedNoteFilterTerm", { key: Schema.String });
 export const ToggledNoteFilterMode = m("ToggledNoteFilterMode");
 export const ClearedNoteFilters = m("ClearedNoteFilters");
+export const ToggledNoteFilter = m("ToggledNoteFilter");
 
 export const NotesMessage = Schema.Union([
   StartedNoteEdit,
@@ -166,6 +168,7 @@ export const NotesMessage = Schema.Union([
   RemovedNoteFilterTerm,
   ToggledNoteFilterMode,
   ClearedNoteFilters,
+  ToggledNoteFilter,
   ConnectedNoteAgent,
   ReleasedNoteAgent,
   ChangedNoteAgentPresence,
@@ -316,6 +319,7 @@ export const initialNotesModel = (): NotesModel => ({
   filterTerms: [],
   filterMode: "all",
   filterInput: "",
+  filterOpen: false,
 });
 
 const withoutUpload = (model: NotesModel, token: string): readonly string[] =>
@@ -432,6 +436,8 @@ type NotesUpdate = readonly [NotesModel, readonly NotesCommand[]];
 
 export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpdate => {
   switch (message._tag) {
+    case "ToggledNoteFilter":
+      return [{ ...model, filterOpen: !isNoteFilterOpen(model) }, []];
     case "CancelledNoteComposer":
       return reopenComposer(model, {});
     case "StartedNoteReply":
@@ -466,7 +472,13 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
           ? "all-books"
           : model.scope;
       return [
-        { ...model, scope, filterInput: "", filterTerms: [...model.filterTerms, message.term] },
+        {
+          ...model,
+          scope,
+          filterOpen: true,
+          filterInput: "",
+          filterTerms: [...model.filterTerms, message.term],
+        },
         [],
       ];
     }
@@ -595,6 +607,15 @@ export const notesHighlights = (
   ]
     .filter((highlight) => highlight.sourceId === sourceId)
     .map((highlight) => ({ id: highlight.id, anchor: highlight.anchor }));
+
+/** The filters stay in sight for as long as they hold any note back. */
+export const isNoteFilterOpen = ({ filterOpen, filterTerms, scope }: NotesModel): boolean =>
+  filterOpen || filterTerms.length > 0 || scope === "all-books";
+
+export const notesInScope = ({ notes, scope }: NotesModel, sourceId: string): readonly Note[] =>
+  notes.filter(
+    (note) => note.deletedAt === null && (scope === "all-books" || note.sourceId === sourceId),
+  );
 
 /** `initials` show in place of a missing picture. */
 export interface AuthorAvatar {
@@ -1211,10 +1232,7 @@ export const notesView = <Message>(
   return h.aside(
     [h.Class("note-panel")],
     [
-      h.div(
-        [h.Class("note-panel-toolbar")],
-        [h.h2([h.Class("label")], ["Notes"]), filterBarView()],
-      ),
+      isNoteFilterOpen(model) ? h.div([h.Class("note-panel-toolbar")], [filterBarView()]) : null,
       loading && !composing ? loadingView(h, "loading--note-panel") : null,
       !loading && roots.length === 0 && !composing
         ? h.p(

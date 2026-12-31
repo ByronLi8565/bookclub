@@ -29,13 +29,22 @@ export function expandToWordBoundaries(range: Range): Range {
   return r;
 }
 
+const POPUP_HEIGHT_PX = 44;
+const POPUP_GAP_PX = 8;
+
+/** Where a selection's actions go: their middle, and their top edge. Above the
+ *  selection they leave the line read next in sight, but a finger's own selection
+ *  menu is there already. */
 export function popupPoint(rect: DOMRect, frame?: DOMRect) {
   const vv = window.visualViewport;
   const ox = vv?.offsetLeft ?? 0;
   const oy = vv?.offsetTop ?? 0;
   const m = 48;
   const x = (frame?.left ?? 0) + rect.left + rect.width / 2;
-  const y = (frame?.top ?? 0) + rect.bottom;
+  const top = (frame?.top ?? 0) + rect.top;
+  const above = top - POPUP_GAP_PX - POPUP_HEIGHT_PX;
+  const touch = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+  const y = touch || above < oy + m ? top + rect.height + POPUP_GAP_PX : above;
   return {
     x: Math.min(ox + (vv?.width ?? window.innerWidth) - m, Math.max(ox + m, x)),
     y: Math.min(oy + (vv?.height ?? window.innerHeight) - m, Math.max(oy + m, y)),

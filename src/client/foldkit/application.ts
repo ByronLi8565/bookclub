@@ -57,10 +57,11 @@ import {
   updateLogin,
 } from "./login.ts";
 import { escapeKeyStream, pressOutsideModalStream } from "./modal.ts";
-import { settingsIconView } from "./icons.ts";
+import { filterIconView, moreIconView, notesPaneIconView, settingsIconView } from "./icons.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { books, sourceById } from "../../shared/sources.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
+import { notePlaces } from "../logic/reader/places.ts";
 import { stepExpandedPane } from "../logic/visibility.ts";
 import { InfoPage, type SelectedInfoPage, infoView } from "./info.ts";
 import {
@@ -107,12 +108,15 @@ import {
   AttachedNoteHighlight,
   FocusedNoteHighlight,
   NotesModel,
+  ToggledNoteFilter,
   SubmittedNoteOperation,
   highlightNoteOp,
   initialNotesModel,
   openNotesFor,
   isNotesMessage,
+  isNoteFilterOpen,
   notesHighlights,
+  notesInScope,
   notesView,
   notesUserCommands,
   selectionHighlight,
@@ -122,13 +126,14 @@ import {
 import {
   CancelledBookRename,
   ChangedReaderLayout,
-  CommittedReaderSelection,
+  ClosedReaderMenus,
   CompletedReaderAction,
   IdentifiedReaderSession,
   ClearedReaderIdentity,
   JumpedToHighlight,
   ReaderWorkspace,
   ShowedReaderHighlights,
+  ShowedReaderProgress,
   SwitchedReaderPane,
   isReaderMessage,
   makeReaderSlice,
@@ -137,8 +142,14 @@ import {
   SelectedReaderSource,
   readerUserCommands,
   PendingJump,
+  bookMenuView,
+  pressOutsideStream,
+  readerToolsView,
+  toolView,
+  viewControlsView,
   type ReaderMessage,
   type ReaderSelection,
+  type ReaderViewContext,
 } from "./reader.ts";
 import { ThemeTokens, resolveThemeTokens } from "../../shared/types/theme.ts";
 import { makeCommandShortcutSubscriptions } from "./commandShortcuts.ts";
@@ -153,6 +164,7 @@ import {
   PaletteModel,
   initialPaletteModel,
   PersistCommandHistory,
+  ToggledCommandPalette,
   ScrollCommandSelection,
   makePaletteSubscriptions,
   paletteView,
@@ -222,6 +234,8 @@ export const Model = Schema.Struct({
   reader: Schema.NullOr(ReaderWorkspace),
   overlay: Schema.NullOr(Overlay),
   palette: PaletteModel,
+  /** The header's own menu, which is there before any book is. */
+  moreOpen: Schema.Boolean,
   infoPage: InfoPage,
   settings: SettingsModel,
   presence: PresenceModel,
@@ -249,6 +263,7 @@ const ChangedSplitDrag = m("ChangedSplitDrag", { dragging: Schema.Boolean });
 const MovedSplitDivider = m("MovedSplitDivider", { share: Schema.Number });
 export const ChangedOnline = m("ChangedOnline", { online: Schema.Boolean });
 const ReturnedToTab = m("ReturnedToTab");
+const ShowedMoreMenu = m("ShowedMoreMenu", { open: Schema.Boolean });
 const ResizedViewport = m("ResizedViewport", { viewport: Viewport });
 export const Navigated = m("Navigated", { route: AppRoute });
 export const LoadedGroups = m("LoadedGroups", {
@@ -309,6 +324,7 @@ export type Message =
   | typeof MovedSplitDivider.Type
   | typeof ChangedOnline.Type
   | typeof ReturnedToTab.Type
+  | typeof ShowedMoreMenu.Type
   | typeof ResizedViewport.Type
   | typeof Navigated.Type
   | typeof LoadedGroups.Type
@@ -510,6 +526,10 @@ const bookInvite = (groupRef: string, open: ReaderWorkspace | null) =>
 const viewerOf = ({ session }: Model): typeof PublicUser.Type | null =>
   session._tag === "AuthenticatedSession" ? session.user : null;
 
+/** The preference decides how a book opens; the reader may have changed this one since. */
+const progressShown = ({ settings }: Model, { progressShown: chosen }: ReaderWorkspace): boolean =>
+  chosen ?? settings.prefs.reader.showProgress;
+
 const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] => {
   const signedIn = viewerOf(model) !== null;
   const commands: UserCommand<Message>[] = [
@@ -608,6 +628,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       message: ChangedRenameDraft({ draft: group.displayName }),
     });
   if (model.reader !== null) {
+    const shown = progressShown(model, model.reader);
     const singlePage = model.settings.prefs.reader.pdfPageLayout === "single";
     commands.push(
       {
@@ -625,6 +646,14 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
         message: ChangedPrefs({
           patch: { reader: { pdfPageLayout: singlePage ? "auto" : "single" } },
         }),
+      },
+      {
+        id: "reader.progress",
+        title: shown ? "Hide progress bar" : "Show progress bar",
+        category: "Reader",
+        keywords: ["page number", "go to page", "bookmarks"],
+        binding: { key: "p", modifier: "none" },
+        message: ShowedReaderProgress({ shown: !shown || model.reader.barsHidden }),
       },
     );
     if (model.viewport === "wide")
@@ -747,6 +776,7 @@ export const init = (): Model => ({
   reader: null,
   overlay: null,
   palette: initialPaletteModel(),
+  moreOpen: false,
   infoPage: "info",
   settings: initialSettingsModel(),
   presence: initialPresenceModel(),
@@ -908,7 +938,7 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Next => 
   // same book and would never report it ready. The slug follows the name, so only
   // the id says it is the same club.
   if (open?.sourceId === sourceId && publicIdFromGroupUrl(open.groupRef) === group.publicId) {
-    return [{ ...model, reader: { ...open, bookMenuOpen: false } }, []];
+    return [{ ...model, reader: { ...open, openMenu: null } }, []];
   }
   const pendingJump = model.pendingJump?.sourceId === sourceId ? model.pendingJump : null;
   const selected = SelectedReaderSource({
@@ -1147,7 +1177,11 @@ const updateSlices = (model: Model, message: Message): Next => {
     case "ToggledCommandPalette": {
       const { session, palette } = model;
       if (palette.open) return [{ ...model, palette: { ...palette, open: false } }, []];
-      const opened = { ...model, palette: { ...palette, open: true, query: "", selected: 0 } };
+      const opened = {
+        ...model,
+        moreOpen: false,
+        palette: { ...palette, open: true, query: "", selected: 0 },
+      };
       return session._tag !== "AuthenticatedSession" || model.groupsStatus === "loading"
         ? [opened, []]
         : [{ ...opened, groupsStatus: "loading" }, [LoadGroups({ userId: session.user.id })]];
@@ -1186,6 +1220,8 @@ const updateSlices = (model: Model, message: Message): Next => {
       return combine(
         {
           ...model,
+          // Sizing takes several presses, so its buttons leave the menu they are in open.
+          moreOpen: model.moreOpen && command.id.startsWith("reader.zoom"),
           // The palette takes the overlay it covered away with it.
           overlay: palette.open ? null : model.overlay,
           palette: { ...palette, open: false, history },
@@ -1329,8 +1365,10 @@ const updateSlices = (model: Model, message: Message): Next => {
           : { ...model, overlay: null },
         [],
       ];
+    case "ShowedMoreMenu":
+      return [{ ...model, moreOpen: message.open }, []];
     case "ChangedRenameDraft":
-      return [{ ...model, renameDraft: message.draft }, []];
+      return tellReader({ ...model, renameDraft: message.draft }, ClosedReaderMenus());
     case "CommittedRename": {
       const title = model.renameDraft?.trim() ?? "";
       const group = model.currentGroup;
@@ -1661,6 +1699,19 @@ const shellSubscriptions = Subscription.make<Model, Message>()((entry) => ({
         ),
     },
   ),
+  moreMenuDismissal: entry(
+    { open: Schema.Boolean },
+    {
+      modelToDependencies: (model) => ({ open: model.moreOpen }),
+      dependenciesToStream: ({ open }) =>
+        open
+          ? Stream.merge(
+              escapeKeyStream<Message>(ShowedMoreMenu({ open: false })),
+              pressOutsideStream<Message>(".more-menu", ShowedMoreMenu({ open: false })),
+            )
+          : Stream.empty,
+    },
+  ),
   splitDrag: entry(
     { dragging: Schema.Boolean },
     {
@@ -1745,13 +1796,38 @@ const notesPanelView = (
   );
 };
 
+const readerContext = (model: Model, activeReader: ReaderWorkspace): ReaderViewContext<Message> => {
+  const { currentGroup: group } = model;
+  const narrow = model.viewport === "narrow";
+  const command = (id: string): Message => InvokedUserCommand({ id });
+  const shown = progressShown(model, activeReader);
+  return {
+    books: group === null ? [] : books(group),
+    title: group?.bookTitles[activeReader.sourceId] ?? activeReader.title,
+    onSelectBook: (sourceId) => command(`book.${group?.groupId}.${sourceId}`),
+    onCommand: command,
+    onRenameBook: can(model, GroupAction.RenameBook)
+      ? (sourceId, title) => RequestedBookRename({ sourceId, title })
+      : null,
+    onRenameClub: can(model, GroupAction.RenameClub) ? command("club.rename") : null,
+    onAddBook: can(model, GroupAction.UploadBook) ? command("club.upload") : null,
+    onChangeLayout: (pdfPageLayout) => ChangedPrefs({ patch: { reader: { pdfPageLayout } } }),
+    narrow,
+    notesHidden: narrow ? null : model.expandedPane === "left",
+    progressShown: shown,
+    notePlaces: shown ? notePlaces(model.notes.notes, activeReader.sourceId) : [],
+    colors: resolveThemeTokens(model.settings.prefs.appearance),
+  };
+};
+
 const workspaceLayoutView = (
   model: Model,
   activeReader: ReaderWorkspace,
+  context: ReaderViewContext<Message>,
   groupRef: string,
   h: HtmlBuilder<Message>,
 ): Html => {
-  const narrow = model.viewport === "narrow";
+  const { narrow } = context;
   const viewerId = viewerOf(model)?.id ?? "";
   // Every argument is the Model's own reference or a primitive, so the panel is
   // rebuilt only when something it shows changed.
@@ -1794,32 +1870,7 @@ const workspaceLayoutView = (
           ),
           ...(narrow ? [] : [h.Style({ width: `${share}%` }), h.AriaHidden(hideReader)]),
         ],
-        [
-          readerView(
-            activeReader,
-            {
-              books: model.currentGroup === null ? [] : books(model.currentGroup),
-              title: model.currentGroup?.bookTitles[activeReader.sourceId] ?? activeReader.title,
-              onSelectBook: (sourceId) =>
-                InvokedUserCommand({ id: `book.${model.currentGroup?.groupId}.${sourceId}` }),
-              onCommand: (id) => InvokedUserCommand({ id }),
-              onRenameBook: can(model, GroupAction.RenameBook)
-                ? (sourceId, title) => RequestedBookRename({ sourceId, title })
-                : null,
-              onAddBook: can(model, GroupAction.UploadBook)
-                ? InvokedUserCommand({ id: "club.upload" })
-                : null,
-              readerOnlyControl: narrow
-                ? null
-                : {
-                    expanded: model.expandedPane === "left",
-                    onToggle: InvokedUserCommand({ id: "workspace.notes" }),
-                  },
-              colors: resolveThemeTokens(model.settings.prefs.appearance),
-            },
-            h,
-          ),
-        ],
+        [readerView<Message>(activeReader, context, h)],
       ),
       narrow
         ? null
@@ -1856,6 +1907,7 @@ const workspaceLayoutView = (
       ],
     );
   }
+  const count = notesInScope(model.notes, activeReader.sourceId).length;
   const pageTab = (pane: "reader" | "notes", label: string): Html =>
     buttonView(
       h,
@@ -1872,28 +1924,7 @@ const workspaceLayoutView = (
       track,
       h.div(
         [h.Class("pager-tabs")],
-        activeReader.selection === null
-          ? [pageTab("reader", "Reader"), pageTab("notes", "Notes")]
-          : [
-              buttonView(
-                h,
-                {
-                  className: "pager-add-note",
-                  title: "Add a note on this selection",
-                  onClick: CommittedReaderSelection({ intent: "note" }),
-                },
-                ["Add Note"],
-              ),
-              buttonView(
-                h,
-                {
-                  className: "pager-add-note pager-highlight",
-                  title: "Highlight this selection",
-                  onClick: CommittedReaderSelection({ intent: "highlight" }),
-                },
-                ["Highlight"],
-              ),
-            ],
+        [pageTab("reader", "Reader"), pageTab("notes", count === 0 ? "Notes" : `Notes ${count}`)],
       ),
     ],
   );
@@ -1975,16 +2006,9 @@ const settingsBook = (model: Model, group: GroupSummary) => {
   return { groupId: group.groupId, slug: group.slug, publicId: group.publicId, profile };
 };
 
-const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): Html => {
-  if (!can(model, GroupAction.RenameClub)) return h.h1([], [value]);
-  return model.renameDraft === null
-    ? h.h1(
-        [
-          h.Title("Double-click to rename the club"),
-          h.OnDoubleClick(ChangedRenameDraft({ draft: value })),
-        ],
-        [value],
-      )
+const clubTitleView = (model: Model, h: HtmlBuilder<Message>): Html =>
+  model.renameDraft === null
+    ? h.h1([h.Class("truncate")], [model.currentGroup?.displayName ?? "Bookclub"])
     : inlineEditView<Message>(h, {
         className: "topbar-title-edit",
         label: "club name",
@@ -1993,7 +2017,6 @@ const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): H
         onCommit: CommittedRename(),
         onCancel: ChangedRenameDraft({ draft: null }),
       });
-};
 
 const backToClubs = (className: string, h: HtmlBuilder<Message>): Html =>
   h.a([h.Class(className), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")], ["\u2039"]);
@@ -2022,31 +2045,181 @@ const infoButton = (className: string, h: HtmlBuilder<Message>): Html =>
     ["i"],
   );
 
-const workspaceHeaderView = (model: Model, displayName: string, h: HtmlBuilder<Message>): Html =>
-  h.header(
-    [h.Class("topbar")],
+const moreMenuView = (model: Model, view: Html, narrow: boolean, h: HtmlBuilder<Message>): Html => {
+  const item = (text: string, onClick: Message, detail: string | null = null): Html =>
+    h.li(
+      [h.Key(text), h.Role("none")],
+      [
+        buttonView(
+          h,
+          { className: "book-menu-item", title: text, onClick, attributes: [h.Role("menuitem")] },
+          [text, detail === null ? null : h.kbd([], [detail])],
+        ),
+      ],
+    );
+  return h.div(
+    [h.Class("more-menu reader-menu")],
     [
-      backToClubs("topbar-home", h),
-      renamableTitle(model, displayName, h),
-      presenceIndicatorView(model.notes.peers.length, InvokedUserCommand({ id: "club.people" }), h),
-      settingsButton("settings-button", h),
-      infoButton("workspace-info-button", h),
+      toolView(
+        h,
+        {
+          title: "More",
+          expanded: model.moreOpen,
+          onClick: ShowedMoreMenu({ open: !model.moreOpen }),
+        },
+        moreIconView(h),
+      ),
+      model.moreOpen
+        ? h.div(
+            [h.Class("popover")],
+            [
+              view,
+              h.ul(
+                [h.Role("menu"), h.AriaLabel("More")],
+                [
+                  narrow ? item("People", InvokedUserCommand({ id: "club.people" })) : null,
+                  view === null
+                    ? null
+                    : item("Hide bars", InvokedUserCommand({ id: "reader.chrome-hide" })),
+                  item("Commands", ToggledCommandPalette(), narrow ? null : "\u2318K"),
+                  item("Settings", InvokedUserCommand({ id: "app.settings" })),
+                  item("About", InvokedUserCommand({ id: "app.info" })),
+                ],
+              ),
+            ],
+          )
+        : null,
     ],
   );
+};
+
+/** One bar over both panes, split where they are. Whatever its pane is not on
+ *  screen for is left out, and a phone shows one pane at a time. */
+const workspaceHeaderView = (
+  model: Model,
+  open: { readonly reader: ReaderWorkspace; readonly context: ReaderViewContext<Message> } | null,
+  h: HtmlBuilder<Message>,
+): Html => {
+  const narrow = model.viewport === "narrow";
+  const hidden = open === null || model.splitDragging ? null : model.expandedPane;
+  const share = hidden === "left" ? 100 : model.splitShare;
+  const showsBook = narrow ? open?.reader.pane !== "notes" : hidden !== "right";
+  const showsNotes = narrow ? !showsBook : hidden !== "left";
+  const count = open === null ? 0 : notesInScope(model.notes, open.reader.sourceId).length;
+  const filter = toolView(
+    h,
+    {
+      title: "Note filters",
+      expanded: isNoteFilterOpen(model.notes),
+      onClick: ToggledNoteFilter(),
+    },
+    filterIconView(h),
+  );
+  const spread = open?.reader.spreadPaneExpanded === true ? " split-pane--reader-spread" : "";
+  return h.header(
+    [
+      h.Class(
+        `topbar${hidden === null ? "" : ` topbar--expanded-${hidden}`}${
+          model.splitDragging ? " is-dragging" : ""
+        }`,
+      ),
+    ],
+    [
+      h.div(
+        [
+          h.Class(`topbar-reader${showsBook && !narrow ? spread : ""}`),
+          // The panes give up the divider's width in proportion. Without the book, the
+          // titles take the room they need.
+          ...(narrow
+            ? []
+            : [
+                h.Style({
+                  "flex-basis": hidden === "right" ? "auto" : `calc(${share}% - ${share * 0.03}px)`,
+                }),
+              ]),
+        ],
+        [
+          backToClubs("topbar-home", h),
+          h.div(
+            [h.Class("topbar-titles")],
+            [
+              clubTitleView(model, h),
+              open === null ? null : bookMenuView<Message>(open.reader, open.context, h),
+            ],
+          ),
+          h.span([h.Class("spacer")], []),
+          ...(open === null
+            ? []
+            : showsBook
+              ? readerToolsView<Message>(open.reader, open.context, h)
+              : narrow
+                ? [filter]
+                : [
+                    toolView(
+                      h,
+                      {
+                        title: "Show reader",
+                        onClick: InvokedUserCommand({ id: "workspace.reader" }),
+                      },
+                      notesPaneIconView(h),
+                    ),
+                  ]),
+          narrow
+            ? moreMenuView(
+                model,
+                open !== null && showsBook
+                  ? viewControlsView<Message>(open.reader, open.context, h)
+                  : null,
+                narrow,
+                h,
+              )
+            : null,
+        ],
+      ),
+      narrow
+        ? null
+        : h.div(
+            [h.Class("topbar-club")],
+            [
+              showsNotes
+                ? h.h2(
+                    [h.Class("label")],
+                    ["Notes", count === 0 ? null : h.small([], [` ${count}`])],
+                  )
+                : null,
+              h.span([h.Class("spacer")], []),
+              showsNotes && open !== null ? filter : null,
+              presenceIndicatorView(
+                model.notes.peers.length,
+                InvokedUserCommand({ id: "club.people" }),
+                h,
+              ),
+              moreMenuView(model, null, narrow, h),
+            ],
+          ),
+    ],
+  );
+};
 
 const workspaceView = (
   model: Model,
   activeReader: ReaderWorkspace,
   groupRef: string,
   h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [h.Class(activeReader.chromeLevel >= 1 ? "app app--chrome-hidden" : "app")],
+): Html => {
+  const context = readerContext(model, activeReader);
+  // The handle that brings the bars back is under the book, so they only hide with it there.
+  const bookShown = context.narrow
+    ? activeReader.pane === "reader"
+    : model.expandedPane !== "right";
+  return h.div(
+    [h.Class(activeReader.barsHidden && bookShown ? "app app--bars-hidden" : "app")],
     [
-      workspaceHeaderView(model, model.currentGroup?.displayName ?? "Bookclub", h),
-      workspaceLayoutView(model, activeReader, groupRef, h),
+      workspaceHeaderView(model, { reader: activeReader, context }, h),
+      workspaceLayoutView(model, activeReader, context, groupRef, h),
     ],
   );
+};
 
 const homeCard = (h: HtmlBuilder<Message>, children: Html[]): Html =>
   h.div([h.Class("home")], [h.div([h.Class("home-card")], children)]);
@@ -2228,7 +2401,7 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
   return h.div(
     [h.Class("app")],
     [
-      workspaceHeaderView(model, model.currentGroup?.displayName ?? "Bookclub", h),
+      workspaceHeaderView(model, null, h),
       h.div(
         [h.Class(narrow ? "workspace-layout pager" : "workspace-layout split")],
         [
@@ -2245,13 +2418,10 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
                     [h.Class("reader")],
                     [
                       h.div(
-                        [h.Class("reader-bar")],
-                        [h.span([h.Class("reader-title")], []), h.span([h.Class("spacer")], [])],
-                      ),
-                      h.div(
                         [h.Class("reader-stage")],
                         [h.div([h.Class("reader-surface")], [loadingView(h, "loading--reader")])],
                       ),
+                      h.div([h.Class("reader-handle")], []),
                     ],
                   ),
                 ],
@@ -2259,12 +2429,7 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
               narrow ? null : h.div([h.Class("split-divider"), h.AriaHidden(true)], []),
               h.div(
                 [h.Class(narrow ? "pager-page" : "split-pane split-pane--grow")],
-                [
-                  h.aside(
-                    [h.Class("note-panel")],
-                    [h.h2([], ["Notes"]), loadingView(h, "loading--note-panel")],
-                  ),
-                ],
+                [h.aside([h.Class("note-panel")], [loadingView(h, "loading--note-panel")])],
               ),
             ],
           ),
