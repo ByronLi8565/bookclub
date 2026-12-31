@@ -18,6 +18,11 @@ div.modal-backdrop[role=presentation]
                   "Single page"
                 span.book-menu-arrow[aria-hidden]
                   "▾"
+        label.settings-item.settings-item--checkbox
+          div.settings-item-text
+            h2.settings-item-head
+              "Show progress bar"
+          input.settings-checkbox[type=checkbox]
         section.settings-item
           div.settings-item-text
             h2.settings-item-head

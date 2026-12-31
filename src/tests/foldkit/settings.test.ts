@@ -3,7 +3,11 @@
 import { Effect, Schema } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { THEME_PRESETS, type ThemeId, serializeThemeConfig } from "../../shared/types/theme.ts";
-import { DEFAULT_USER_PREFS, SetUserPrefsRequest } from "../../shared/types/userPrefs.ts";
+import {
+  DEFAULT_USER_PREFS,
+  SetUserPrefsRequest,
+  UserPrefs,
+} from "../../shared/types/userPrefs.ts";
 import {
   cachedUserPrefs,
   ChangedCustomThemeConfig,
@@ -270,4 +274,10 @@ it("offers a prepared backup and a previewed restore only in their own club", as
   );
   expect(await controls(previewed, here)).toContain("Restore exactly");
   expect(await controls(previewed, elsewhere)).toBe(nothing);
+});
+
+it("accepts preferences saved by an app from before the progress bar could be shown", () => {
+  const { showProgress: _, ...older } = DEFAULT_USER_PREFS.reader;
+  const saved = { ...DEFAULT_USER_PREFS, reader: older };
+  expect(Schema.decodeUnknownSync(UserPrefs)(saved)).toEqual(DEFAULT_USER_PREFS);
 });

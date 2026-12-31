@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Appearance, DEFAULT_APPEARANCE } from "./theme.ts";
@@ -14,6 +15,7 @@ const ReaderPrefs = Schema.Struct({
   smartArrows: SmartArrows,
   readingPositionOpenPolicy: ReadingPositionOpenPolicy,
   pdfPageLayout: PdfPageLayout,
+  showProgress: Schema.Boolean,
 });
 
 const NotesPrefs = Schema.Struct({
@@ -23,7 +25,11 @@ const NotesPrefs = Schema.Struct({
 });
 
 export const UserPrefs = Schema.Struct({
-  reader: ReaderPrefs,
+  // An installed app from before this preference still saves without it.
+  reader: ReaderPrefs.mapFields((fields) => ({
+    ...fields,
+    showProgress: fields.showProgress.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  })),
   notes: NotesPrefs,
   appearance: Appearance,
 });
@@ -48,6 +54,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
     smartArrows: "instant",
     readingPositionOpenPolicy: "prefer-sync",
     pdfPageLayout: "single",
+    showProgress: false,
   },
   notes: { showAvatars: true, hashtagsAddTags: true, showHashtags: true },
   appearance: DEFAULT_APPEARANCE,

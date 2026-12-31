@@ -751,6 +751,9 @@ export const settingsView = <Message>(
       ],
       (value) => ChangedPrefs({ patch: { reader: { pdfPageLayout: value } } }),
     ),
+    settingCheckbox("Show progress bar", model.prefs.reader.showProgress, (value) =>
+      ChangedPrefs({ patch: { reader: { showProgress: value } } }),
+    ),
     settingDropdown(
       settingText("Smart arrow keys", "Arrow keys try to scroll before turning page."),
       "smartArrows",

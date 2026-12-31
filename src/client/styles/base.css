@@ -9,12 +9,14 @@
   --color-danger: #d60000;
   --color-success: #2ecc40;
   --color-warning: #c77800;
-  /* Derived, not themed directly, so it darkens/lightens correctly against
-     whatever `--color-text` a preset or custom config sets. */
-  --color-overlay: color-mix(in srgb, var(--color-text) 35%, transparent);
+  /* Black in every theme: mixed from the text, it would light up a dark page. */
+  --color-overlay: rgb(0 0 0 / 35%);
+  /* Secondary text. Mixed from the theme, so it stays readable on any background. */
+  --color-quiet: color-mix(in srgb, var(--color-text) 72%, var(--color-background));
 
   --line: 3px solid var(--color-border);
   --line-thin: 2px solid var(--color-border);
+  --line-hair: 1px solid color-mix(in srgb, var(--color-text) 30%, var(--color-background));
   --font-xxs: 11px;
   --font-xs: 12px;
   --font-sm: 14px;
@@ -104,6 +106,22 @@ button:disabled {
 button:disabled:hover {
   background: var(--color-background);
   color: var(--color-muted);
+}
+
+/* The one action a screen is for. */
+.primary-button {
+  background: var(--color-text);
+  color: var(--color-background);
+  font-weight: 700;
+}
+
+.primary-button:hover:not(:disabled) {
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+.primary-button:disabled {
+  background: var(--color-background);
 }
 
 .plain-button {
