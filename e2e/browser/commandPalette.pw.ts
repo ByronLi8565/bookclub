@@ -278,6 +278,20 @@ test("Commands · only commands chosen from the search are remembered, under one
   );
   await expect(palette(page).getByRole("group", { name: "Recent" })).toHaveCount(0);
 
+  const row = await options.nth(5).boundingBox();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(row!.x + 200, row!.y + 10);
+  await page.keyboard.press("Meta+k");
+  await search(page).fill("show");
+  await search(page).fill("");
+  await options.nth(5).dispatchEvent("pointermove", { screenX: 9, screenY: 9 });
+  await options.nth(5).dispatchEvent("pointermove", { screenX: 9, screenY: 9 });
+  await expect(options.first(), "a pointer at rest leaves the selection alone").toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+
+  await options.nth(2).hover();
   await options.nth(3).hover();
   await expect(palette(page).locator('[aria-selected="true"]')).toHaveCount(1);
   await expect(options.nth(3), "the pointer moves the selection").toHaveAttribute(

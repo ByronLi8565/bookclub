@@ -1205,7 +1205,10 @@ const updateSlices = (model: Model, message: Message): Next => {
     case "ToggledCommandPalette": {
       const { session, palette } = model;
       if (palette.open) return [{ ...model, palette: { ...palette, open: false } }, []];
-      const opened = { ...model, palette: { ...palette, open: true, query: "", selected: 0 } };
+      const opened = {
+        ...model,
+        palette: { ...palette, open: true, query: "", selected: 0, pointer: null },
+      };
       return session._tag !== "AuthenticatedSession" || model.groupsStatus === "loading"
         ? [opened, []]
         : [{ ...opened, groupsStatus: "loading" }, [LoadGroups({ userId: session.user.id })]];
@@ -1229,8 +1232,15 @@ const updateSlices = (model: Model, message: Message): Next => {
         [ScrollCommandSelection()],
       ];
     }
-    case "PointedAtCommand":
-      return [{ ...model, palette: { ...model.palette, selected: message.index } }, []];
+    case "PointedAtCommand": {
+      const { index, pointer } = message;
+      const { palette } = model;
+      const moved = palette.pointer !== null && palette.pointer !== pointer;
+      return [
+        { ...model, palette: { ...palette, pointer, selected: moved ? index : palette.selected } },
+        [],
+      ];
+    }
     case "SelectedPaletteCommand": {
       const commands = paletteCommands(model);
       const selected = commands[Math.min(model.palette.selected, commands.length - 1)];

@@ -19,6 +19,8 @@ export const PaletteModel = Schema.Struct({
   open: Schema.Boolean,
   query: Schema.String,
   selected: Schema.Number,
+  /** Where the pointer was last seen. Results that arrive under one at rest report a move too. */
+  pointer: Schema.NullOr(Schema.String),
   history: CommandHistory,
 });
 export type PaletteModel = typeof PaletteModel.Type;
@@ -26,13 +28,17 @@ export const initialPaletteModel = (): PaletteModel => ({
   open: false,
   query: "",
   selected: 0,
+  pointer: null,
   history: readCommandHistory(),
 });
 
 export const ToggledCommandPalette = m("ToggledCommandPalette");
 export const ChangedCommandQuery = m("ChangedCommandQuery", { query: Schema.String });
 export const MovedCommandSelection = m("MovedCommandSelection", { delta: Schema.Number });
-export const PointedAtCommand = m("PointedAtCommand", { index: Schema.Number });
+export const PointedAtCommand = m("PointedAtCommand", {
+  index: Schema.Number,
+  pointer: Schema.String,
+});
 export const SelectedPaletteCommand = m("SelectedPaletteCommand");
 export const CompletedPaletteAction = m("CompletedPaletteAction");
 export type PaletteMessage =
@@ -155,8 +161,10 @@ const optionView = <Message>(
         ...(selected
           ? []
           : [
-              h.OnPointerMove(() =>
-                Option.some<Message | PaletteMessage>(PointedAtCommand({ index })),
+              h.OnPointerMove((x, y) =>
+                Option.some<Message | PaletteMessage>(
+                  PointedAtCommand({ index, pointer: `${x},${y}` }),
+                ),
               ),
             ]),
       ],
