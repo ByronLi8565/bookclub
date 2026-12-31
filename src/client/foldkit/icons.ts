@@ -36,11 +36,6 @@ export const settingsIconView = <Message>(h: HtmlBuilder<Message>): Html =>
     ),
   ]);
 
-export const editIconView = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(h, "3", [
-    h.path([h.D("M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z")], []),
-  ]);
-
 export const peopleIconView = <Message>(h: HtmlBuilder<Message>): Html =>
   strokeIcon(
     h,
@@ -54,3 +49,29 @@ export const peopleIconView = <Message>(h: HtmlBuilder<Message>): Html =>
     ],
     "20",
   );
+
+export const toolIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  strokeIcon(h, "2.3", [
+    h.path(
+      [
+        h.D(
+          "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
+        ),
+      ],
+      [],
+    ),
+  ]);
+
+export const trashIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  strokeIcon(h, "2.3", [
+    h.polyline([h.Points("3 6 5 6 21 6")], []),
+    h.path(
+      [h.D("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2")],
+      [],
+    ),
+    h.line([h.X1("10"), h.Y1("11"), h.X2("10"), h.Y2("17")], []),
+    h.line([h.X1("14"), h.Y1("11"), h.X2("14"), h.Y2("17")], []),
+  ]);
+
+export const filterIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  strokeIcon(h, "2.3", [h.path([h.D("M3 5h18M7 12h10M10 19h4")], [])]);

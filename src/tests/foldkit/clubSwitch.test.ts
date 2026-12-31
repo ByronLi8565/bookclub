@@ -31,11 +31,11 @@ const enter = (model: Model, publicId: string) => {
     }),
   );
 };
-const drafting = (): Model =>
-  update(
-    enter(signIn(initial), "alpha")[0],
-    ChangedNoteDraft({ body: "for alpha only", unresolvedImages: 0 }),
-  )[0];
+const drafting = (): Model => {
+  const [inClub] = enter(signIn(initial), "alpha");
+  const composing: Model = { ...inClub, notes: { ...inClub.notes, composer: { kind: "new" } } };
+  return update(composing, ChangedNoteDraft({ body: "for alpha only", unresolvedImages: 0 }))[0];
+};
 
 const discarding = expect.objectContaining({
   name: DiscardNoteImage.name,

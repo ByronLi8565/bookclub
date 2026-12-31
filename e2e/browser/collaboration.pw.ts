@@ -2,6 +2,8 @@ import { expect } from "@playwright/test";
 import {
   beginNote,
   books,
+  chooseNoteAction,
+  composer,
   eventually,
   openClubDialog,
   openWorkspace,
@@ -90,8 +92,8 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
   await eventually(readerPage.getByText("Original owner note", { exact: true })).toBeVisible();
 
   const readerRoot = readerPage.locator(".note").filter({ hasText: "Original owner note" }).first();
-  await readerRoot.getByRole("button", { name: "reply" }).click();
-  const reply = readerPage.locator(".reply-compose");
+  await readerRoot.getByRole("button", { name: "Reply" }).click();
+  const reply = composer(readerPage);
   await reply.locator(".note-editor-input").fill("Reader reply");
   await reply.getByRole("button", { name: "Reply" }).click();
   await eventually(
@@ -100,8 +102,8 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
   ).toBeVisible();
 
   const ownerRoot = page.locator(".note").filter({ hasText: "Original owner note" }).first();
-  await ownerRoot.getByRole("button", { name: "edit" }).click();
-  const editing = page.locator(".note.editing");
+  await chooseNoteAction(ownerRoot, "Edit");
+  const editing = composer(page);
   await editing.locator(".note-editor-input").fill("Edited owner note");
   await editing.getByRole("button", { name: "Save" }).click();
   await eventually(
@@ -110,8 +112,15 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
   ).toBeVisible();
 
   const editedRoot = page.locator(".note").filter({ hasText: "Edited owner note" }).first();
-  await editedRoot.getByRole("button", { name: "delete" }).click();
-  await editedRoot.getByRole("button", { name: "Delete note" }).click();
+  await expect(
+    editedRoot.getByText("edited", { exact: true }),
+    "a changed note says so beside its time",
+  ).toBeVisible();
+  await chooseNoteAction(editedRoot, "Delete note");
+  await editedRoot
+    .getByRole("dialog", { name: "Confirm delete" })
+    .getByRole("button", { name: "Delete note" })
+    .click();
   await eventually(
     readerPage.getByText(/This note was deleted on/u),
     "the deleted parent becomes a tombstone in the other browser",
@@ -148,7 +157,7 @@ test("Collaboration · notes written in two tabs without a connection survive a 
   connected = true;
   await openWorkspace(page, ref);
   for (const { text } of tabs) {
-    const note = page.locator(".note-result").filter({ hasText: text });
+    const note = page.locator(".note").filter({ hasText: text });
     await expect(note).toBeVisible();
     await eventually(note.locator(".note-sync")).toHaveCount(0);
   }

@@ -126,6 +126,7 @@ import {
 } from "./presence.ts";
 import {
   AttachedNoteHighlight,
+  ClosedConversation,
   FocusedNoteHighlight,
   NotesModel,
   SubmittedNoteOperation,
@@ -133,12 +134,15 @@ import {
   initialNotesModel,
   openNotesFor,
   isNotesMessage,
+  makeNotesSubscriptions,
+  notesDockView,
   notesHighlights,
   notesView,
   notesUserCommands,
   selectionHighlight,
   updateNotes,
   type NotesMessage,
+  type NotesViewContext,
 } from "./notes.ts";
 import {
   CancelledBookRename,
@@ -889,6 +893,10 @@ const navigateTo = (model: Model, route: AppRoute): Next => {
   ];
 };
 
+/** What the reader just asked to see is in the notes, so they cannot stay hidden. */
+const withNotesPane = (model: Model): Model =>
+  model.expandedPane === "left" ? { ...model, expandedPane: null } : model;
+
 const commitSelection = (
   model: Model,
   selection: ReaderSelection,
@@ -896,12 +904,9 @@ const commitSelection = (
   intent: "note" | "highlight",
 ): Next => {
   const highlight = selectionHighlight(sourceId, selection);
-  return updateNotesSlice(
-    model,
-    intent === "highlight"
-      ? SubmittedNoteOperation({ op: highlightNoteOp(sourceId, highlight) })
-      : AttachedNoteHighlight({ highlight }),
-  );
+  return intent === "highlight"
+    ? updateNotesSlice(model, SubmittedNoteOperation({ op: highlightNoteOp(sourceId, highlight) }))
+    : updateNotesSlice(withNotesPane(model), AttachedNoteHighlight({ highlight }));
 };
 
 /** A book uploaded without a title gets the one its file carries, saved for the
@@ -937,9 +942,11 @@ const updateReaderSlice = (model: Model, message: ReaderMessage): Next => {
     (current) => {
       if (message._tag === "ClickedEpubHighlight")
         return updateNotesSlice(
-          current,
+          withNotesPane(current),
           FocusedNoteHighlight({ highlightId: message.highlightId }),
         );
+      if (message._tag === "SwitchedReaderPane")
+        return updateNotesSlice(current, ClosedConversation());
       return message._tag === "CommittedReaderSelection" && before.selection !== null
         ? commitSelection(current, before.selection, before.sourceId, message.intent)
         : saveParsedTitle(before)(current);
@@ -1715,6 +1722,7 @@ const commandShortcutSubscriptions = makeCommandShortcutSubscriptions(
   discoverUserCommands,
   (model: Model) => !isCovered(model),
 );
+const notesSubscriptions = makeNotesSubscriptions<Model>((model) => model.notes);
 const paletteSubscriptions = makePaletteSubscriptions<Model>((model) => model.palette);
 
 /** The page of a club without a book is the upload view itself. */
@@ -1814,6 +1822,7 @@ const subscriptions = {
   ...shellSubscriptions,
   ...paletteSubscriptions,
   ...noteAgentSubscriptions,
+  ...notesSubscriptions,
   ...readerSubscriptions,
   ...commandShortcutSubscriptions,
   ...uploadSubscriptions,
@@ -1825,8 +1834,7 @@ const paneClass = (base: string, hidden: boolean): string =>
 
 const notesPanelLazy = createLazy();
 
-const notesPanelView = (
-  notes: Model["notes"],
+const notesContext = (
   sourceId: string,
   groupRef: string,
   viewerId: string,
@@ -1834,39 +1842,42 @@ const notesPanelView = (
   canWrite: boolean,
   prefs: Model["settings"]["prefs"]["notes"],
   members: Model["members"],
-  h: HtmlBuilder<Message>,
-): Html => {
+  narrow: boolean,
+): NotesViewContext<Message> => {
   const membersById = new Map(members.map((member) => [member.id, member]));
-  return notesView(
-    notes,
-    {
-      sourceId,
-      groupRef,
-      jumpToHighlight,
-      viewer: { userId: viewerId, isOwner: group?.ownerId === viewerId },
-      canWrite,
-      showTags: prefs.showHashtags,
-      extractTags: prefs.hashtagsAddTags,
-      avatarFor: prefs.showAvatars
-        ? (author) => {
-            const member = membersById.get(author.id);
-            return {
-              url:
-                member?.avatarImageId === undefined
-                  ? null
-                  : avatarImagePath(author.id, member.avatarImageId),
-              initials: author.name.slice(0, 1).toUpperCase(),
-              name: author.name,
-            };
-          }
-        : undefined,
-      bookTitles: new Map(
-        (group ? books(group) : []).map(({ id, title }) => [id, title ?? "Untitled book"]),
-      ),
-    },
-    h,
-  );
+  return {
+    sourceId,
+    groupRef,
+    jumpToHighlight,
+    viewer: { userId: viewerId, isOwner: group?.ownerId === viewerId },
+    canWrite,
+    showTags: prefs.showHashtags,
+    extractTags: prefs.hashtagsAddTags,
+    avatarFor: prefs.showAvatars
+      ? (author) => {
+          const member = membersById.get(author.id);
+          return {
+            url:
+              member?.avatarImageId === undefined
+                ? null
+                : avatarImagePath(author.id, member.avatarImageId),
+            initials: author.name.slice(0, 1).toUpperCase(),
+            name: author.name,
+          };
+        }
+      : undefined,
+    bookTitles: new Map(
+      (group ? books(group) : []).map(({ id, title }) => [id, title ?? "Untitled book"]),
+    ),
+    narrow,
+  };
 };
+
+const notesPanelView = (
+  notes: Model["notes"],
+  h: HtmlBuilder<Message>,
+  ...context: Parameters<typeof notesContext>
+): Html => notesView(notes, notesContext(...context), h);
 
 const workspaceLayoutView = (
   model: Model,
@@ -1878,8 +1889,7 @@ const workspaceLayoutView = (
   const viewerId = viewerOf(model)?.id ?? "";
   // Every argument is the Model's own reference or a primitive, so the panel is
   // rebuilt only when something it shows changed.
-  const notes = notesPanelLazy(notesPanelView, [
-    model.notes,
+  const panelContext = [
     activeReader.sourceId,
     groupRef,
     viewerId,
@@ -1887,8 +1897,12 @@ const workspaceLayoutView = (
     model.membership?.isMember === true,
     model.settings.prefs.notes,
     model.members,
-    h,
-  ]);
+    narrow,
+  ] as const;
+  const notes = notesPanelLazy(notesPanelView, [model.notes, h, ...panelContext]);
+  const dock = narrow
+    ? notesDockView(model.notes, notesContext(...panelContext), activeReader.pane === "reader", h)
+    : null;
   // Mid-drag both panes stay rendered, so the one being uncovered is already there.
   const share =
     model.expandedPane === "left" ? 100 : model.expandedPane === "right" ? 0 : model.splitShare;
@@ -1899,7 +1913,9 @@ const workspaceLayoutView = (
       h.Class(narrow ? "workspace-layout-track pager-track" : "workspace-layout-track"),
       ...(narrow && activeReader.pane === "notes"
         ? [h.Style({ transform: "translateX(-100%)" })]
-        : []),
+        : dock !== null && model.notes.dock.bookLift > 0
+          ? [h.Style({ transform: `translateY(-${model.notes.dock.bookLift}px)` })]
+          : []),
     ],
     [
       h.div(
@@ -1993,6 +2009,7 @@ const workspaceLayoutView = (
     [h.Class("workspace-layout pager")],
     [
       track,
+      dock,
       h.div(
         [h.Class("pager-tabs")],
         activeReader.selection === null

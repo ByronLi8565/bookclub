@@ -198,14 +198,19 @@ describe("EPUB Foldkit Mount", () => {
     const published = vi.fn();
     const session = openSession(published);
     const cfi = "epubcfi(/6/8!/4/2/2)";
-    let marks: (() => void)[] = [];
+    let marks: ((event: Event) => void)[] = [];
     const view = {
       index: 3,
-      highlight: (_cfi: string, _data: unknown, click: () => void) => void marks.push(click),
+      highlight: (_cfi: string, _data: unknown, click: (event: Event) => void) =>
+        void marks.push(click),
       unhighlight: () => void marks.pop(),
     };
-    Object.defineProperty(session.book.rendition, "views", { value: () => [view] });
+    let views: unknown[] = [];
+    Object.defineProperty(session.book.rendition, "views", { value: () => views });
 
+    session.syncHighlights([{ id: "a", cfi }]);
+    session.syncHighlights([]);
+    views = [view];
     session.syncHighlights([
       { id: "a", cfi },
       { id: "b", cfi },
@@ -213,7 +218,11 @@ describe("EPUB Foldkit Mount", () => {
     expect(marks).toHaveLength(1);
     session.syncHighlights([{ id: "b", cfi }]);
     expect(marks).toHaveLength(1);
-    marks[0]?.();
+    // A view can be given its highlights before epub.js announces it as rendered.
+    void session.book.rendition.hooks.render.trigger(view);
+    expect(marks).toHaveLength(1);
+    marks[0]?.(new Event("touchstart"));
+    marks[0]?.(new Event("click"));
     expect(published).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ _tag: "ClickedEpubHighlight", highlightId: "b" }),
     );

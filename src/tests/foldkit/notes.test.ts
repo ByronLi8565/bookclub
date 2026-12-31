@@ -35,15 +35,15 @@ describe("a passage attached to the draft", () => {
     expect(attach(once, { ...highlight, id: "highlight-2" }).draftHighlights).toEqual([highlight]);
   });
 
-  it("gives way to a second one, keeping what was written under it", () => {
+  it("gives way to a second one, keeping what was written about it", () => {
     const second = makeHighlight({
       id: "second",
       anchor: { kind: "epub-cfi", value: "epubcfi(/6/4)" },
       quote: { ...highlight.quote, exact: "passage B" },
     });
-    const written = { ...attach(panel(), highlight), draft: "> passage\n\nmy thought" };
+    const written = { ...attach(panel(), highlight), draft: "my thought" };
     expect(attach(written, second)).toMatchObject({
-      draft: "> passage B\n\nmy thought",
+      draft: "my thought",
       draftHighlights: [second],
     });
   });

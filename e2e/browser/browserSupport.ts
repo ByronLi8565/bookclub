@@ -273,10 +273,25 @@ export async function selectPdfText(page: Page): Promise<void> {
     });
 }
 
+/** The one composer, whatever it writes: a note, a reply, or an edit. */
+export const composer = (page: Page): Locator => page.locator(".note-composer");
+
+export async function chooseNoteAction(note: Locator, name: "Edit" | "Delete note"): Promise<void> {
+  await note.getByRole("button", { name: /^More for note/u }).click();
+  await note.getByRole("button", { name, exact: true }).click();
+}
+
+export async function openNoteFilter(page: Page): Promise<Locator> {
+  await page.getByTitle("Note filters").click();
+  const filter = page.getByLabel("Filter notes");
+  await expect(filter, "opening the filters is ready for typing").toBeFocused();
+  return filter;
+}
+
 export async function beginNote(page: Page): Promise<{ compose: Locator; editor: Locator }> {
   await selectPdfText(page);
   await page.getByTitle("Add a note on this selection").click();
-  const compose = page.locator(".note.compose");
+  const compose = composer(page);
   const editor = compose.locator(".note-editor-input");
   await expect(editor).toBeVisible();
   return { compose, editor };

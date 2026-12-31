@@ -74,7 +74,11 @@ export const StartedNoteImageUpload = m("StartedNoteImageUpload", {
   file: FoldkitFile.File,
 });
 
+/** Sent in line behind the draft's own changes, so posting never misses the last of them. */
+export const PressedNotePost = m("PressedNotePost");
+
 export type NoteEditorMessage =
+  | typeof PressedNotePost.Type
   | typeof ChangedNoteDraft.Type
   | typeof ExtractedNoteDraftTags.Type
   | typeof StartedNoteImageUpload.Type;
@@ -328,6 +332,13 @@ const openNoteEditor = (
     );
   });
 
+  element.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    // Lexical listens after this, and would break the line.
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    publish(PressedNotePost());
+  });
   element.addEventListener("paste", (event) => {
     const file = pastedImage(event.clipboardData);
     if (!file) return;
@@ -370,8 +381,10 @@ const openNoteEditor = (
     discrete: true,
     tag: HISTORY_MERGE_TAG,
   });
+  editor.focus();
 
   return {
+    focus: (): void => editor.focus(),
     finishUpload: (token: string, imageId: string): void => {
       const previewUrl = uploads.get(token)?.previewUrl;
       if (previewUrl !== undefined) URL.revokeObjectURL(previewUrl);
@@ -405,6 +418,7 @@ export const NoteDraftEditor = Mount.defineStream(
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
   StartedNoteImageUpload,
+  PressedNotePost,
 )(
   (args) => (element) =>
     Stream.callback<NoteEditorMessage>((queue) =>
@@ -434,4 +448,5 @@ export const noteEditor = {
   finishUpload: (token: string, imageId: string) =>
     onLiveEditor((editor) => editor.finishUpload(token, imageId)),
   failUpload: (token: string) => onLiveEditor((editor) => editor.failUpload(token)),
+  focus: onLiveEditor((editor) => editor.focus()),
 };

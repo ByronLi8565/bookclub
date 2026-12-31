@@ -379,6 +379,11 @@
   fill: var(--color-highlight);
   fill-opacity: var(--highlight-opacity);
 
+  .epub-frame-deaf & {
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
   mix-blend-mode: multiply;
 }
 

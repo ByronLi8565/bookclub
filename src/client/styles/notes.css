@@ -1,359 +1,592 @@
 .note-panel {
-  padding: 18px;
-  overflow-y: auto;
+  display: flex;
   flex: 1;
+  min-height: 0;
+  flex-direction: column;
 
-  & h2 {
-    margin: 0 0 12px;
+  & > h2 {
+    margin: 18px 18px 12px;
     font-size: var(--font-sm);
   }
 
-  & .empty {
-    opacity: var(--muted-opacity);
-  }
-
   & ul {
-    gap: 16px;
+    gap: 14px;
   }
 
-  & .note {
-    display: flex;
-    flex-direction: column;
-    border: var(--line);
+  & .empty {
+    margin: 0;
+    color: var(--color-quiet);
+    font-size: var(--font-sm);
   }
-
-  & .note--deleted {
-    opacity: 0.75;
-  }
-
-  & .note-head {
-    display: flex;
-  }
-
-  & .note-seq {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    align-self: stretch;
-    min-width: 34px;
-    padding: 0 6px;
-    background: var(--color-background);
-    color: var(--color-text);
-    font-weight: 700;
-    border-right: var(--line);
-  }
-
-  & .quote {
-    flex: 1;
-    border: none;
-    padding: 4px 10px;
-    text-align: left;
-  }
-
-  & .replies,
-  & .reply-compose {
-    margin-left: 16px;
-    padding-left: 12px;
-    border-left: var(--line);
-  }
-
-  & .replies {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  & .reply,
-  & .edit,
-  & .delete {
-    border: none;
-    border-left: var(--line);
-  }
-
-  & .delete-wrap {
-    position: relative;
-    display: flex;
-    border-left: var(--line);
-
-    & .delete {
-      border-left: none;
-    }
-  }
-
-  & .edit {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    & svg {
-      width: 14px;
-      height: 14px;
-    }
-  }
-
-  & .note-header + .note-body,
-  & .note-header + .note-card-tags,
-  & .note-head + .note-editor {
-    border-top: var(--line);
-  }
-}
-
-.note-thread {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.note-result {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.note-result--context {
-  opacity: 0.68;
-}
-
-.note-metadata {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.note-book-property {
-  padding: 3px 7px;
-  border: var(--line-thin);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.note-tags {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.note-tag,
-.note-filter-chip {
-  display: inline-flex;
-  border: var(--line-thin);
-  background: var(--color-background);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.note-tag button,
-.note-filter-chip button {
-  padding: 3px 6px;
-  border: 0;
-}
-
-.note-filter-chip button + button {
-  border-left: var(--line-thin);
-}
-
-.note-tag {
-  align-items: center;
-  height: 20px;
-  border: 0;
-}
-
-.note-tag > button:first-child {
-  height: 100%;
-  padding-block: 0;
-  border: var(--line-thin);
-}
-
-.note-tag .note-tag-remove {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: var(--line-thin);
-  border-left: 0;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.note-tag .note-tag-remove:focus-visible {
-  background: var(--color-text);
-  color: var(--color-background);
-}
-
-.note-filter-suggestions {
-  z-index: 8;
-  inset: 100% 0 auto;
-  display: flex;
-  min-width: 190px;
-  max-height: 240px;
-  overflow-y: auto;
-  flex-direction: column;
-  box-shadow: var(--shadow-popover);
-}
-
-.note-filter-suggestions button {
-  display: grid;
-  grid-template-columns: 60px 1fr auto;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 0;
-  border-bottom: var(--line-thin);
-  text-align: left;
 }
 
 .note-panel-toolbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: var(--line-thin);
+  justify-content: space-between;
+  padding: 8px 18px 0;
 
   & h2 {
-    flex: 0 0 auto;
     margin: 0;
+    font-size: var(--font-sm);
+  }
+
+  & .icon-button {
+    width: 32px;
+    height: 32px;
+    border: 0;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+    }
   }
 }
 
-.note-filter-bar {
-  display: contents;
+.note-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 18px 18px;
 }
 
-.note-filter-bar--active .note-filter-terms {
-  order: 2;
-  flex-basis: 100%;
+/* One conversation: the passage on top, what people said about it under it. */
+.note-thread {
+  border: var(--line);
+
+  &:has([aria-current]) {
+    box-shadow: var(--shadow-sm);
+  }
 }
 
-.note-filter-bar--active .note-scope,
-.note-filter-bar--active .note-filter-entry {
-  opacity: 1;
-  pointer-events: auto;
+.note-passage,
+.note-book-property {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--color-quiet);
+  text-align: left;
+
+  &:hover {
+    background: none;
+    color: var(--color-text);
+  }
 }
 
-.note-scope,
-.note-filter-terms,
-.note-filter-status {
+.note-passage {
   display: flex;
-  align-items: center;
-  gap: 5px;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 12px 4px;
 }
 
-.note-scope {
-  flex: 0 0 auto;
+.note-passage-text {
+  flex: 1;
+  min-width: 0;
+  padding-left: 10px;
+  border-left: var(--line-thin);
+  font:
+    15px/20px "EB Garamond",
+    Garamond,
+    "Hoefler Text",
+    Georgia,
+    serif;
+
+  .note-passage & {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
+.note-passage-page {
+  font-size: var(--font-xs);
+  line-height: 20px;
   white-space: nowrap;
 }
 
-.note-scope,
-.note-filter-entry {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 100ms linear;
+.note-book-property {
+  padding: 10px 12px 0;
+  font-size: var(--font-xs);
+  font-weight: 700;
+
+  & + .note-passage {
+    padding-top: 6px;
+  }
 }
 
-.note-panel-toolbar:hover .note-scope,
-.note-panel-toolbar:hover .note-filter-entry,
-.note-panel-toolbar:focus-within .note-scope,
-.note-panel-toolbar:focus-within .note-filter-entry {
-  opacity: 1;
-  pointer-events: auto;
+.note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 10px;
+  padding: 8px 8px 12px 12px;
+
+  &:has(> .note-avatar) {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  & > .note-avatar {
+    grid-row: 1 / span 3;
+  }
+
+  & > :not(.note-avatar) {
+    grid-column: -2;
+  }
+
+  &[aria-current] {
+    background: color-mix(in srgb, var(--color-text) 6%, var(--color-background));
+  }
 }
 
-.note-filter-terms {
+/* The sheet shows nothing else, so only a reply needs telling apart there. */
+.note-sheet .note-list > .note[aria-current] {
+  background: none;
+}
+
+.note-avatar {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  font-size: 13px;
+  overflow: hidden;
+}
+
+/* A colour rather than an opacity, which the menu inside would share. */
+.note--deleted,
+.note--context {
+  color: var(--color-quiet);
+}
+
+.note-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* The name and time wrap before either is cut short. */
+.note-byline {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
   min-width: 0;
+  min-height: 28px;
+  color: var(--color-quiet);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+
+  & strong {
+    max-width: 100%;
+    color: var(--color-text);
+    font-size: var(--font-sm);
+  }
 }
 
-.note-scope button,
-.note-filter-status button {
-  padding: 4px 7px;
-  font-size: 0.72rem;
+.note-actions {
+  display: flex;
+  opacity: 0;
+  transition: opacity 100ms linear;
+
+  .note:hover &,
+  .note:focus-within &,
+  &:has([aria-expanded="true"]) {
+    opacity: 1;
+  }
+
+  & > button,
+  .note-more > button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    font-size: var(--font-xs);
+
+    &:hover,
+    &[aria-expanded="true"] {
+      background: var(--color-text);
+      color: var(--color-background);
+    }
+  }
+
+  & .note-reply {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  & .note-more > button {
+    font-size: var(--font-md);
+    font-weight: 700;
+  }
 }
 
-.note-scope button.active {
-  background: var(--color-text);
-  color: var(--color-background);
+.note-more {
+  position: relative;
 }
 
-.note-filter-chip.excluded {
-  text-decoration: line-through;
+.note-menu {
+  inset: calc(100% + 4px) 0 auto auto;
+  z-index: 4;
+  width: 168px;
+  color: var(--color-text);
+  box-shadow: var(--shadow-popover);
+
+  & > * {
+    display: block;
+    width: 100%;
+    padding: 9px 12px;
+    border: 0;
+    font-size: var(--font-sm);
+    text-align: left;
+  }
+
+  & > * + * {
+    border-top: var(--line-hair);
+  }
+
+  & .note-seq {
+    color: var(--color-quiet);
+    font-size: var(--font-xs);
+  }
+
+  & .note-menu-delete:not(:disabled) {
+    color: var(--color-danger);
+
+    &:hover {
+      background: var(--color-danger);
+      color: var(--color-background);
+    }
+  }
+}
+
+.replies {
+  margin-left: 25px;
+  border-left: var(--line-thin);
+}
+
+.note-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+
+  .note > & {
+    margin-top: 6px;
+  }
+}
+
+.note-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--font-xs);
+
+  & .note-tag-name {
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--color-quiet);
+
+    &::before {
+      content: "#";
+    }
+  }
+
+  & button.note-tag-name:hover {
+    color: var(--color-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.note-tag-remove {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--font-sm);
+}
+
+.note-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 18px;
+  font-size: var(--font-xs);
+
+  & button,
+  & input {
+    min-height: 30px;
+    border: var(--line-thin);
+  }
+}
+
+.note-scope {
+  display: flex;
+
+  & button + button {
+    border-left: 0;
+  }
+
+  & button[aria-pressed="true"] {
+    background: var(--color-text);
+    color: var(--color-background);
+  }
 }
 
 .note-filter-entry {
   position: relative;
   flex: 1;
-  min-width: 90px;
-}
-
-.note-filter-entry input {
   min-width: 110px;
-  padding: 4px 7px;
-  border: var(--line-thin);
-  font-size: 0.75rem;
-  width: 100%;
-}
 
-.note-filter-suggestions button > span {
-  opacity: var(--muted-opacity);
-  font-size: 0.68rem;
-  font-variant: all-small-caps;
-}
+  & input {
+    width: 100%;
+    padding: 0 8px;
+  }
 
-.note-filter-status {
-  flex: 0 0 auto;
-  font-size: 0.72rem;
-}
-
-.note-filter-status:empty {
-  display: none;
-}
-
-.note-card-tags,
-.note-editor-header {
-  padding: 8px 10px 0;
-}
-
-@media (hover: none) {
-  .note-scope,
-  .note-filter-entry {
+  & input::placeholder {
+    color: var(--color-quiet);
     opacity: 1;
-    pointer-events: auto;
   }
 }
 
-/* Chat-style row: the author's avatar floats left of the card; the card and
-   any inline editor share the right-hand column so they align to the gutter. */
-.note-row {
+.note-filter-suggestions {
+  z-index: 8;
+  inset: calc(100% + 4px) 0 auto auto;
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  min-width: max(210px, 100%);
+  max-height: 240px;
+  overflow-y: auto;
+  flex-direction: column;
+  box-shadow: var(--shadow-popover);
+
+  & button {
+    display: grid;
+    flex: none;
+    grid-template-columns: 60px 1fr auto;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 0;
+    text-align: left;
+  }
+
+  & button + button {
+    border-top: var(--line-hair);
+  }
+
+  & button > span {
+    opacity: var(--subtle-opacity);
+  }
 }
 
-.note-row-body {
+.note-filter-terms {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
   gap: 8px;
+
+  & > button {
+    border-color: transparent;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
-.note-avatar {
-  width: 40px;
-  height: 40px;
-  font-size: 15px;
+.note-filter-chip {
+  display: inline-flex;
+
+  & button + button {
+    border-left: 0;
+  }
+
+  &.excluded button:first-child {
+    text-decoration: line-through;
+  }
+}
+
+.note-composer {
+  flex: none;
+  border-top: var(--line);
+  background: var(--color-background);
+}
+
+.note-composer-about {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 0 18px;
+  color: var(--color-quiet);
+  font-size: var(--font-xs);
+
+  & > .truncate {
+    flex: 1;
+  }
+
+  & > button {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    font-size: var(--font-md);
+  }
+}
+
+.note-composer-target {
+  max-width: 60%;
   overflow: hidden;
+  color: var(--color-text);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Replies sit under a smaller avatar so the thread hierarchy still reads. */
-.replies .note-avatar {
-  width: 30px;
-  height: 30px;
-  font-size: 13px;
+.note-composer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 0 18px 16px;
+  font-size: var(--font-xs);
+
+  & .primary-button {
+    min-height: 36px;
+    margin-left: auto;
+    padding: 0 16px;
+    font-size: var(--font-sm);
+  }
+}
+
+.note-composer-status {
+  color: var(--color-quiet);
+}
+
+/* No height of its own, so what it holds lies over the book instead of making it
+   lay itself out again. */
+.notes-dock {
+  position: relative;
+  z-index: 7;
+  height: 0;
+}
+
+.notes-dock-body {
+  position: absolute;
+  inset-inline: 0;
+  animation: note-dock-rise var(--chrome-collapse-duration) var(--chrome-ease);
+}
+
+@keyframes note-dock-rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.note-sheet {
+  display: flex;
+  max-height: 52dvh;
+  flex-direction: column;
+  border-top: var(--line);
+  background: var(--color-background);
+
+  & .note-list {
+    padding: 4px 6px 8px;
+  }
+}
+
+.note-sheet-head {
+  display: flex;
+  align-items: center;
+  border-bottom: var(--line-hair);
+
+  & strong {
+    flex: 1;
+    padding-left: 18px;
+    font-size: var(--font-sm);
+  }
+
+  & button {
+    width: 48px;
+    height: var(--control-min);
+    border: 0;
+    font-size: 18px;
+  }
+
+  & button:disabled {
+    opacity: 0.35;
+  }
+}
+
+@media (hover: none) {
+  .note-actions {
+    opacity: 1;
+  }
+
+  /* A tapped button keeps its hover until the next tap somewhere else. */
+  .note-actions .note-reply:hover:not(:active),
+  .note-sheet-head button:hover:not(:active) {
+    background: none;
+    color: var(--color-text);
+  }
+}
+
+@media (max-width: 720px) {
+  .note-actions > button,
+  .note-actions .note-more > button,
+  .note-composer-about > button,
+  .note-panel-toolbar .icon-button {
+    min-width: var(--control-min);
+    height: var(--control-min);
+  }
+
+  .note-byline,
+  .note-menu > button,
+  .note-filter button,
+  .note-filter input,
+  .note-tag button,
+  .note-composer-foot .primary-button {
+    min-height: var(--control-min);
+  }
+
+  .note-tag button {
+    min-width: var(--control-min);
+    text-align: left;
+  }
+
+  .note > .note-avatar {
+    margin-top: 8px;
+  }
+
+  .note {
+    padding-block: 4px 8px;
+  }
+
+  .note > .note-tags {
+    margin-top: 0;
+  }
+
+  .replies {
+    margin-left: 14px;
+  }
+
+  /* Smaller text makes iOS zoom the page when the field takes focus. */
+  .note-filter input,
+  .note-editor-input {
+    font-size: 16px;
+  }
+
+  /* Room to scroll the last note clear of a composer lying over the list. */
+  .pager:has(.note-composer) .note-panel .note-list {
+    padding-bottom: 50dvh;
+  }
 }
 
 .note-body,
 .note-editor-input {
-  padding: 8px 10px;
-  font-size: var(--font-sm);
+  font-size: 15px;
   line-height: 1.5;
 }
 
@@ -549,6 +782,7 @@
 }
 
 .home-info-cards .note-body {
+  padding: 8px 10px;
   font-size: var(--font-md);
 
   & p {
@@ -582,14 +816,16 @@
   color: var(--color-background);
 }
 
-.note-editor {
-  display: flex;
-  flex-direction: column;
-}
-
 .note-editor-input {
-  min-height: 64px;
+  min-height: 72px;
+  max-height: 34dvh;
+  overflow-y: auto;
+  padding: 8px 18px 14px;
   outline: none;
+
+  & p {
+    margin: 0;
+  }
 
   & .bc-bold {
     font-weight: 700;
@@ -604,38 +840,6 @@
     border-left: 3px solid var(--color-border);
     opacity: 0.8;
   }
-}
-
-.note-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 6px;
-  border-top: var(--line);
-
-  & .primary {
-    font-weight: 700;
-  }
-}
-
-.note-editor-hint {
-  margin: 0;
-  padding: 4px 8px 6px;
-  font-size: 0.75rem;
-  font-style: italic;
-  color: var(--color-muted);
-}
-
-.note-sync {
-  font-size: 0.7rem;
-  font-variant: all-small-caps;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  opacity: 0.85;
-}
-
-.note-sync--pending {
-  color: var(--color-muted);
 }
 
 .note-sync--failed {

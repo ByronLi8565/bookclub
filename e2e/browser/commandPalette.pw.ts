@@ -5,6 +5,7 @@ import {
   books,
   createClub,
   openClub,
+  openNoteFilter,
   openWorkspace,
   seedWorkspace,
   turnForward,
@@ -167,7 +168,7 @@ test("Commands · keyboard navigation, empty search, dismissal, and focus preser
   await expect(search(page)).toHaveValue("");
   await page.locator(".modal-backdrop").click({ position: { x: 5, y: 5 } });
   await expect(palette(page)).toHaveCount(0);
-  const filter = page.getByRole("textbox", { name: "Filter notes" });
+  const filter = await openNoteFilter(page);
   await filter.fill("keep this draft");
   await filter.press("Meta+k");
   await expect(search(page), "the shortcut works from a typing control").toBeFocused();
@@ -353,7 +354,7 @@ test("Theme · a dark theme chosen elsewhere arrives on tab return and keeps eve
     await expect(field).toHaveCSS("background-color", "rgb(36, 36, 36)");
   };
 
-  await expectLegible(page.getByRole("textbox", { name: "Filter notes" }));
+  await expectLegible(await openNoteFilter(page));
   const paper = () =>
     page
       .locator(".pdf-pane canvas")

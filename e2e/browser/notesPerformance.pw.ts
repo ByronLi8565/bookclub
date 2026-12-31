@@ -1,7 +1,14 @@
 import { expect, type Page } from "@playwright/test";
 import type { NoteOp } from "../../src/shared/types/notes.ts";
 import { pdfNoteOp } from "../src/fixtures.ts";
-import { books, connectNotes, eventually, seedWorkspace, test } from "./browserSupport.ts";
+import {
+  books,
+  connectNotes,
+  eventually,
+  openNoteFilter,
+  seedWorkspace,
+  test,
+} from "./browserSupport.ts";
 
 // A measurement loop, not a pass/fail gate: how the reader and the notes panel
 // hold up in a club with a large note history. Only the Performance project
@@ -129,7 +136,7 @@ test("Notes performance · a club with a long note history @perf", async ({ page
   }
 
   const filterKey: number[] = [];
-  const filter = page.getByLabel("Filter notes");
+  const filter = await openNoteFilter(page);
   for (let index = 0; index < iterations; index++) {
     await filter.fill("");
     filterKey.push(await frameAfter(page, "type in the filter"));

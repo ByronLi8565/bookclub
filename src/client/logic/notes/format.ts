@@ -1,10 +1,5 @@
 import { REFERENCE_PATTERN } from "../../../shared/references.ts";
-import { isHighlight, type Note } from "../../../shared/types/notes.ts";
-
-export function noteTitle(note: Note): string {
-  const verb = note.parent === null ? (isHighlight(note) ? "highlighted" : "posted") : "replied";
-  return `${note.author.name} ${verb} ${formatNoteTimestamp(note.createdAt)}`;
-}
+import type { Note } from "../../../shared/types/notes.ts";
 
 export function blockquote(exact: string): string {
   return `> ${exact.replaceAll(/\s+/gu, " ").trim()}`;
@@ -19,7 +14,7 @@ export function highlightMark(exact: string): string {
 // it formats in the zone the page runs in.
 let noteTimestamp: Intl.DateTimeFormat | null = null;
 
-function formatNoteTimestamp(createdAt: string): string {
+export function formatNoteTimestamp(createdAt: string): string {
   noteTimestamp ??= new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
@@ -29,10 +24,20 @@ function formatNoteTimestamp(createdAt: string): string {
   return noteTimestamp.format(new Date(createdAt));
 }
 
+/** The note's own words. Its passage is shown above them, and a highlight or a
+ *  note from before that repeats it at the start of its body. */
+function withoutPassage(body: string, passage: string): string {
+  const repeated = [blockquote(passage), highlightMark(passage)].find(
+    (quote) => body === quote || body.startsWith(`${quote}\n`),
+  );
+  return body.slice(repeated?.length ?? 0).trimStart();
+}
+
 /** What a note says. The server cannot word a deletion's time in the reader's
  *  zone, and older tombstones name it in the server's. */
-export function noteText({ body, deletedAt }: Note): string {
-  return deletedAt === null ? body : `*This note was deleted on ${formatNoteTimestamp(deletedAt)}*`;
+export function noteText({ body, deletedAt, highlights: [highlight] }: Note): string {
+  if (deletedAt !== null) return `*This note was deleted on ${formatNoteTimestamp(deletedAt)}*`;
+  return highlight === undefined ? body : withoutPassage(body, highlight.quote.exact);
 }
 
 export function noteSnippet(note: Note, max = 80): string {

@@ -17,19 +17,15 @@ div.modal-backdrop[role=presentation]
             "Theme"
       div.modal-body.settings-body[role=tabpanel aria-labelledby=modal-tab-account]
         section.settings-item.settings-item--stacked
-          div.settings-item-text
-            h2.settings-item-head
-              "Passkeys"
-            p.settings-item-desc
-              "Sign in with Face ID, Touch ID, or a security key."
+          h2.settings-item-head
+            "Passkeys"
           div.account-passkey-add
             input[type=text aria-label=Passkey name placeholder=passkey name (optional)]
             button.settings-action[type=button title=Add a passkey]
               "add passkey"
         section.settings-item.settings-item--stacked
-          div.settings-item-text
-            h2.settings-item-head
-              "Password"
+          h2.settings-item-head
+            "Password"
           form.account-password-form
             input[type=password aria-label=New password placeholder=password]
             button.settings-action[type=submit title=Set password disabled]

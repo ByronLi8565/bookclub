@@ -177,22 +177,12 @@ export const updateAccount = (
 
 const itemView = <Message>(
   heading: string,
-  description: string | null,
   controls: readonly (Html | null)[],
   h: HtmlBuilder<Message | AccountMessage>,
 ): Html =>
   h.section(
     [h.Class("settings-item settings-item--stacked")],
-    [
-      h.div(
-        [h.Class("settings-item-text")],
-        [
-          h.h2([h.Class("settings-item-head")], [heading]),
-          description === null ? null : h.p([h.Class("settings-item-desc")], [description]),
-        ],
-      ),
-      ...controls,
-    ],
+    [h.h2([h.Class("settings-item-head")], [heading]), ...controls],
   );
 
 const passkeyControls = <Message>(
@@ -323,12 +313,11 @@ export const accountView = <Message>(
   return [
     itemView(
       "Passkeys",
-      "Sign in with Face ID, Touch ID, or a security key.",
       passkeysSupported()
         ? passkeyControls(model, passkeys, h)
         : [h.p([h.Class("settings-item-desc")], ["This browser doesn't support passkeys."])],
       h,
     ),
-    itemView("Password", null, [passwordForm(model, hasPassword, h)], h),
+    itemView("Password", [passwordForm(model, hasPassword, h)], h),
   ];
 };
