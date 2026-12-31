@@ -20,15 +20,16 @@ async function uploadThroughUi(
   kind: keyof typeof books,
   first: boolean,
 ): Promise<void> {
+  const file = fileURLToPath(books[kind].file);
   if (first) {
-    await page.getByTitle("Upload a book or PDF").click();
-  } else {
-    await page.getByTitle("switch book").click();
-    await page.getByTitle("Add a book").click();
+    const card = page.locator(".home-card");
+    await card.locator('input[type="file"]').setInputFiles(file);
+    await finishUpload(card, books[kind]);
+    return;
   }
-  const dialog = await pickUpload(page, fileURLToPath(books[kind].file));
-  await eventually(dialog.getByRole("heading", { name: "upload info" })).toBeVisible();
-  await finishUpload(dialog, books[kind]);
+  await page.getByTitle("switch book").click();
+  await page.getByTitle("Add a book").click();
+  await finishUpload(await pickUpload(page, file), books[kind]);
 }
 
 test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors", async ({

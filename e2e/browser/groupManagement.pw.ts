@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import {
+  addBookButton,
   authenticateContext,
   books,
   connectNotes,
@@ -233,7 +234,7 @@ test("Library · choosing a PDF shows how much of it has been checked, then its 
   });
 
   const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
-  await eventually(dialog.getByTitle("Upload book")).toBeEnabled();
+  await eventually(addBookButton(dialog)).toBeEnabled();
   await expect(dialog.getByRole("progressbar")).toHaveCount(0);
   const seen = await checked.jsonValue();
   expect(seen, "the bar only moves forward").toEqual(seen.toSorted((a, b) => a - b));
@@ -242,13 +243,37 @@ test("Library · choosing a PDF shows how much of it has been checked, then its 
     "the reader sees the check part-way through",
   ).toBe(true);
 
-  await dialog.getByTitle("Double-click to edit title").dblclick();
-  const title = dialog.getByRole("textbox", { name: "title" });
-  await expect(title, "the field sits in its row rather than filling the modal").toHaveCSS(
-    "padding",
-    "0px 4px",
+  await dialog.getByRole("textbox", { name: "Title" }).fill("The Whale");
+  await finishUpload(dialog, books.pdf);
+  await expect(page.locator(".reader-title"), "the book takes the title given here").toHaveText(
+    "The Whale",
   );
-  expect((await title.boundingBox())?.width).toBeLessThanOrEqual(260);
+});
+
+test("Library · a file dropped beside the drop area is taken instead of opened by the browser", async ({
+  page,
+}) => {
+  await openClub(page);
+  /** Drops a file on the page itself, and says whether the browser was left to open it. */
+  const dropOnPage = () =>
+    page.evaluate(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["%PDF-1.6"], "dropped.pdf", { type: "application/pdf" }));
+      return ["dragover", "drop"].map((type) => {
+        const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
+        document.body.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    });
+
+  await page.getByTitle("Switch book").click();
+  await page.getByTitle("Add a book").click();
+  const dialog = page.getByRole("dialog", { name: "add a book" });
+  await expect(dialog).toBeVisible();
+  expect(await dropOnPage(), "the browser never gets the file").toEqual([true, true]);
+  await expect(dialog.locator(".upload-error"), "the dropped file was read").toHaveText(
+    /This PDF could not be opened/u,
+  );
 });
 
 test("Library · an open reader can add a PDF after inspection assets retire", async ({ page }) => {
@@ -258,7 +283,7 @@ test("Library · an open reader can add a PDF after inspection assets retire", a
 
   const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
   await eventually(
-    dialog.getByTitle("Upload book"),
+    addBookButton(dialog),
     "an already-open app can inspect a PDF after a deployment",
   ).toBeEnabled();
   await finishUpload(dialog, books.pdf);
@@ -279,7 +304,7 @@ for (const asset of ["parser", "viewer", "worker"] as const) {
     });
 
     const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
-    const upload = dialog.getByTitle("Upload book");
+    const upload = addBookButton(dialog);
     await eventually(
       upload,
       "the app recovers without reloading or choosing the file again",
@@ -313,7 +338,7 @@ test("Library · a deployment during PDF startup recovers without losing the fil
 
   const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
   await eventually(
-    dialog.getByTitle("Upload book"),
+    addBookButton(dialog),
     "a fresh deployment lookup automatically resumes inspection",
   ).toBeEnabled();
   expect(lookups, "recovery discovers the currently deployed assets").toBe(2);
@@ -335,7 +360,7 @@ test("Library · unavailable PDF assets stop retrying and show a concise error",
     "Couldn't inspect “moby-dick.pdf”. The PDF reader is temporarily unavailable.",
   );
   expect(lookups, "a continuing outage cannot cause a retry or reload loop").toBe(2);
-  await expect(dialog.getByTitle("Upload book")).toBeDisabled();
+  await expect(addBookButton(dialog)).toHaveCount(0);
 });
 
 test("Library · a damaged PDF reports its parser error before upload", async ({ page }) => {
@@ -349,7 +374,7 @@ test("Library · a damaged PDF reports its parser error before upload", async ({
     dialog.getByText(/This PDF could not be opened\. Invalid PDF structure/u),
     "the parser explains why the PDF cannot open",
   ).toBeVisible();
-  await expect(dialog.getByTitle("Upload book")).toBeDisabled();
+  await expect(addBookButton(dialog)).toHaveCount(0);
 });
 
 test("Reader · an EPUB starts and advances in linear spine order", async ({ page }) => {
@@ -360,8 +385,8 @@ test("Reader · an EPUB starts and advances in linear spine order", async ({ pag
     mimeType: "application/epub+zip",
     buffer: epubWithNavigationOnlyCover(),
   });
-  await eventually(uploadDialog.getByRole("heading", { name: "upload info" })).toBeVisible();
-  await uploadDialog.getByTitle("Upload book").click();
+  await eventually(addBookButton(uploadDialog)).toBeVisible();
+  await addBookButton(uploadDialog).click();
 
   const book = page.frameLocator(books.epub.ready);
   await eventually(
@@ -488,9 +513,9 @@ test("Library · an expired session prompts sign-in and preserves the chosen upl
 }) => {
   const { ref, owner } = await openClub(page);
   const uploadDialog = await chooseUpload(page, fileURLToPath(books.epub.file));
-  await eventually(uploadDialog.getByRole("heading", { name: "upload info" })).toBeVisible();
+  await eventually(addBookButton(uploadDialog)).toBeVisible();
   await page.context().clearCookies();
-  await uploadDialog.getByTitle("Upload book").click();
+  await addBookButton(uploadDialog).click();
   const login = page.getByRole("dialog", { name: "sign in" });
   await expect(
     login,
@@ -499,10 +524,10 @@ test("Library · an expired session prompts sign-in and preserves the chosen upl
   await expect(
     page.getByText("Please sign in again. Your session is no longer valid."),
   ).toBeVisible();
-  await login.getByLabel("Email address").fill(owner.email);
-  await login.getByRole("button", { name: "send code" }).click();
+  await login.getByLabel("Email").fill(owner.email);
+  await login.getByRole("button", { name: "email me a code" }).click();
   await expect(uploadDialog, "signing in returns to the already inspected file").toBeVisible();
-  await expect(uploadDialog.getByText("dorian.epub", { exact: true })).toBeVisible();
+  await expect(uploadDialog.getByText("dorian.epub")).toBeVisible();
   await finishUpload(uploadDialog, books.epub);
   const response = await page.context().request.get(`/groups/${ref}`);
   expect(response.ok()).toBe(true);

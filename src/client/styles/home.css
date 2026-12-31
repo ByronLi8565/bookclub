@@ -1,4 +1,5 @@
 .home {
+  position: relative;
   height: 100%;
   display: grid;
   place-items: center;
@@ -7,6 +8,9 @@
 
 .home-card {
   position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
   width: min(900px, 92vw);
   height: min(560px, 82vh);
   background: var(--color-background);
@@ -21,16 +25,8 @@
     15px 15px 0 3px var(--color-shadow),
     20px 20px 0 0 var(--color-shadow);
 
-  &::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    left: 50%;
-    border-left: var(--line);
-    transform: translateX(-50%);
-  }
-
-  &::after {
+  /* The ribbon's end, where no page is held. */
+  &:not(:has(.home-ribbon))::after {
     content: "";
     position: absolute;
     top: -42px;
@@ -44,12 +40,8 @@
   }
 }
 
-.home-corner {
-  position: absolute;
-}
-
 .home-top-buttons {
-  position: fixed;
+  position: absolute;
   top: 28px;
   right: 28px;
   z-index: 2;
@@ -58,33 +50,27 @@
   gap: 8px;
 }
 
-.home-corner--login {
-  top: 18px;
-  right: 22px;
-}
-
-.home-corner--credit {
-  bottom: 18px;
-  right: 22px;
-  font-weight: 700;
-}
-
-.home-main {
-  position: absolute;
-  left: 48px;
-  width: calc(50% - 72px);
-  max-width: calc(100% - 96px);
-  top: 52%;
-  transform: translateY(-50%);
+.home-leaf {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  padding: 18px 36px;
+  overflow-y: auto;
+}
+
+.home-page {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: var(--line);
 }
 
 .home-title {
   max-width: 100%;
-  margin: 0 0 10px;
+  margin: 44px 0 30px;
   font-size: clamp(40px, 8vw, 72px);
   line-height: 1;
   letter-spacing: -1px;
@@ -92,14 +78,39 @@
   text-wrap: balance;
 }
 
-.home-action {
-  font-size: 15px;
+/* Alone on its page, the wordmark stands in the middle of it. */
+.home-title:first-child {
+  margin-top: auto;
+}
+
+.home-credit {
+  margin-top: auto;
+  padding-top: 18px;
+}
+
+.home-account,
+.home-credit,
+.home-status {
+  font-size: var(--font-sm);
+}
+
+.home-account {
+  display: flex;
+  gap: 12px;
+  max-width: 100%;
+
+  & .login-link {
+    flex: none;
+  }
+}
+
+.home-status {
+  margin-top: 10px;
+  color: var(--color-quiet);
 }
 
 .home-back {
-  position: absolute;
-  top: 18px;
-  left: 22px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -110,8 +121,12 @@
   line-height: 1;
   text-decoration: none;
   background: var(--color-text);
-  color: var(--color-background);
   border: var(--line);
+
+  &,
+  &:visited {
+    color: var(--color-background);
+  }
 
   &:hover {
     background: var(--color-background);
@@ -119,76 +134,688 @@
   }
 }
 
-.home-upload-link {
-  font-size: 15px;
-  color: var(--color-link);
-  text-decoration: underline;
+.home-contents {
+  align-self: stretch;
+  flex: 0 1 auto;
+  min-height: 132px;
+  margin: 0 -36px 18px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: var(--line);
+
+  & li {
+    position: relative;
+    border-bottom: var(--line-thin);
+  }
+
+  & a,
+  & a:visited {
+    display: grid;
+    grid-template-columns: auto minmax(16px, 1fr) auto;
+    column-gap: 8px;
+    padding: 11px 30px 11px 12px;
+    color: inherit;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+
+  & a:focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: -7px;
+  }
+
+  & .is-open {
+    background: var(--color-text);
+    color: var(--color-background);
+  }
+
+  & .login-link {
+    position: absolute;
+    right: 18px;
+    bottom: 4px;
+    padding: 8px 12px;
+    font-size: var(--font-sm);
+
+    &:hover {
+      color: inherit;
+    }
+  }
+}
+
+.home-contents-name,
+.home-contents-place {
+  font-weight: 700;
+}
+
+.home-contents-place {
+  font-variant-numeric: tabular-nums;
+}
+
+.home-contents-leader {
+  border-bottom: 2px dotted currentColor;
+  transform: translateY(-6px);
+
+  &:has(+ .home-contents-place:empty) {
+    visibility: hidden;
+  }
+}
+
+.home-contents-book {
+  grid-column: 1 / -1;
+  padding-right: 64px;
+  font-size: var(--font-sm);
+}
+
+@media (hover: hover) {
+  .home-contents li:not(:hover, :focus-within) .login-link {
+    opacity: 0;
+  }
+}
+
+.home-place {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+
+  &,
+  &:visited {
+    color: var(--color-text);
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--color-text);
+    outline-offset: -9px;
+  }
+
+  &:hover .page-foot-action {
+    background: var(--color-background);
+    color: var(--color-text);
+  }
+}
+
+.home-place-page {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: cover;
+  object-position: top;
+}
+
+.home-place-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 16px;
+  font-size: var(--font-sm);
+  line-height: 1.45;
+
+  & strong {
+    font-size: var(--font-md);
+  }
+}
+
+.home-ribbon {
+  position: absolute;
+  top: -42px;
+  right: 26px;
+  z-index: 1;
+  width: 42px;
+  height: 116px;
+  pointer-events: none;
+
+  & svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: var(--color-danger);
+    stroke: var(--color-border);
+    stroke-width: 3px;
+  }
+
+  & span {
+    position: absolute;
+    inset: 58px 0 auto;
+    text-align: center;
+    font-size: var(--font-md);
+    font-weight: 700;
+    color: var(--color-background);
+  }
+}
+
+/* A book's own first page, set from what is known of it. */
+.title-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 104px 32px 0;
+  container-type: inline-size;
+  overflow: hidden;
+  text-align: center;
+  font-family: "EB Garamond", "Hoefler Text", Baskerville, Garamond, Georgia, serif;
+  font-weight: 700;
+
+  & input {
+    width: 100%;
+    padding: 4px;
+    border: 0;
+    border-bottom: 2px dotted var(--color-border);
+    border-radius: 0;
+    background: none;
+    text-align: center;
+    font-family: inherit;
+    font-weight: inherit;
+
+    &::placeholder {
+      color: var(--color-quiet);
+      opacity: 1;
+    }
+
+    &:focus {
+      outline: none;
+      border-bottom-style: solid;
+    }
+  }
+}
+
+.title-page-author {
+  max-width: 100%;
+  font-size: 19px;
+  letter-spacing: 0.05em;
+  overflow-wrap: anywhere;
+}
+
+/* Sized to its length, so a long title still shows whole on its one line. */
+.title-page-title {
+  max-width: 100%;
+  font-size: clamp(16px, calc(165cqi / max(var(--letters), 1)), 54px);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+span.title-page-title {
+  font-size: clamp(26px, calc(1300px / max(var(--letters), 1)), 50px);
+}
+
+/* What can be done with the page above it, along its bottom edge. */
+.page-foot {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 66px;
+  border-top: var(--line);
+}
+
+.page-foot-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+  border: 0;
+  background: var(--color-text);
+  color: var(--color-background);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.home-invite {
+  align-self: stretch;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--font-sm);
+
+  & .invite-link {
+    align-self: stretch;
+    gap: 0;
+  }
+
+  & .invite-link input {
+    padding: 8px 10px;
+    border-right: 0;
+    border-radius: 0;
+    font-size: var(--font-sm);
+    text-overflow: ellipsis;
+  }
+
+  & .primary-button {
+    min-width: 84px;
+  }
 }
 
 .home-create {
   display: flex;
   align-items: stretch;
+  max-width: 100%;
 
   & input {
+    min-width: 0;
     border-radius: 0;
-    outline: none;
     padding: 4px 10px;
   }
 }
 
 .home-create-confirm {
-  background: var(--color-text);
-  color: var(--color-background);
-  font-weight: 700;
-  line-height: 1;
+  flex: none;
   width: 34px;
   padding: 0;
-
   border-left: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  line-height: 1;
+}
 
-  &:hover {
-    background: var(--color-background);
-    color: var(--color-text);
+.home-login {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 44px;
+}
+
+form.login-form {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  & label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--font-sm);
+    font-weight: 700;
+    overflow-wrap: anywhere;
   }
 
-  &:disabled,
-  &:disabled:hover {
+  & input {
+    width: 100%;
+    height: 48px;
+    padding: 8px 12px;
+    border-radius: 0;
+    font-size: var(--font-md);
+    font-weight: 400;
+  }
+
+  & #login-code {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 10px;
+  }
+
+  & .primary-button {
+    min-height: 48px;
+  }
+
+  & .login-link {
+    align-self: flex-start;
+    min-height: var(--control-min);
+    font-size: var(--font-sm);
+  }
+
+  & .login-error {
+    margin: 0;
+    font-size: var(--font-sm);
+  }
+}
+
+.login-choices {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+
+  & button {
+    flex: 1;
+    min-height: var(--control-min);
+    padding-inline: 4px;
+    border: var(--line-thin);
+    font-size: var(--font-sm);
+  }
+}
+
+.upload-drop {
+  position: relative;
+  flex: 1;
+  min-height: 250px;
+  margin: 24px;
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border: 3px dashed var(--color-border);
+  text-align: center;
+  cursor: pointer;
+
+  &:hover,
+  &.is-dragging {
     background: var(--color-text);
     color: var(--color-background);
   }
 }
 
-.home-clubs {
-  margin-top: 8px;
+.upload-drop:focus-within,
+.upload-other:focus-within {
+  outline: 3px solid var(--color-text);
+  outline-offset: 3px;
 }
 
-.home-club-results {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* Out of sight but still in the tab order, which `hidden` would take it out of. */
+.upload-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.home-clubs-status {
-  align-self: flex-start;
-  font-size: var(--font-xs);
-  opacity: var(--muted-opacity);
+.upload-drop-label {
+  max-width: 100%;
+  font-size: 18px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
-.home-club-list {
-  gap: 6px;
+.upload-error {
+  margin: 0;
+  font-size: var(--font-sm);
+  font-weight: 700;
+  overflow-wrap: anywhere;
 
-  & li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+  &::before {
+    content: "! ";
   }
 }
 
-.home-existing-label {
-  padding: 4px 10px;
+.upload-progress {
+  width: min(180px, 100%);
+  height: 8px;
+  border: 2px solid currentColor;
+}
+
+.upload-progress-fill {
+  height: 100%;
+  background: currentColor;
+}
+
+.upload-book {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+
+  &.is-dragging {
+    outline: 3px dashed var(--color-text);
+    outline-offset: -12px;
+  }
+}
+
+.upload-book-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 18px;
+  overflow-y: auto;
+
+  & > :not(.title-page) {
+    margin-inline: 32px;
+  }
+
+  & .title-page {
+    flex: none;
+  }
+}
+
+.upload-about {
+  margin-block: auto 0;
+  padding-top: 24px;
+  color: var(--color-quiet);
+  font-size: var(--font-sm);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.upload-checks {
+  margin-block: 0;
+  border-top: var(--line-hair);
+}
+
+.upload-check {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 2px;
+  border-bottom: var(--line-hair);
+  font-size: var(--font-sm);
+
+  & dt {
+    flex: none;
+    color: var(--color-quiet);
+  }
+
+  & dd {
+    margin: 0;
+    text-align: right;
+  }
+}
+
+.upload-check--amiss {
+  font-weight: 700;
+}
+
+.upload-other {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-text);
+    color: var(--color-background);
+  }
+
+  &.is-disabled {
+    background: none;
+    color: var(--color-muted);
+    cursor: not-allowed;
+  }
+
+  & + .page-foot-action {
+    flex: 1;
+    border-left: var(--line);
+  }
+}
+
+.modal--upload .modal-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 40px);
+}
+
+.modal--upload .title-page {
+  padding-top: 48px;
+}
+
+.loading--page {
+  flex: 1;
+}
+
+@media (max-width: 720px) {
+  .home {
+    display: block;
+    padding: 60px 24px 24px 16px;
+    overflow-y: auto;
+  }
+
+  .home-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: auto;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .home-card:not(:has(.home-ribbon))::after {
+    left: 24px;
+  }
+
+  .home-top-buttons {
+    top: 8px;
+    right: 16px;
+
+    & button {
+      width: var(--control-min);
+      height: var(--control-min);
+    }
+  }
+
+  /* The left page's parts and the right page become one column, the page read
+     last standing between the wordmark and the contents. */
+  .home-leaf {
+    display: contents;
+  }
+
+  .home-leaf > * {
+    order: 2;
+    margin: 0 20px 18px;
+  }
+
+  .home-leaf > .home-account {
+    order: 0;
+    max-width: none;
+    align-items: center;
+    margin: 4px 16px 0 20px;
+
+    & .login-email {
+      flex: 1;
+    }
+
+    & .login-link {
+      min-height: var(--control-min);
+    }
+  }
+
+  .home-leaf > .home-back {
+    order: 0;
+    width: var(--control-min);
+    height: var(--control-min);
+    margin: 16px 20px 0;
+  }
+
+  .home-leaf > .home-title {
+    order: 0;
+    margin: 20px;
+    font-size: 44px;
+  }
+
+  .home-leaf > .home-contents {
+    overflow: visible;
+    margin: 0 0 18px;
+    border-top: 0;
+
+    & a,
+    & a:visited {
+      padding-inline: 20px;
+    }
+
+    & .login-link {
+      right: 8px;
+      bottom: 0;
+      min-height: var(--control-min);
+    }
+  }
+
+  .home-action,
+  .home-create,
+  .home-invite .primary-button,
+  .home-invite .login-link {
+    min-height: var(--control-min);
+  }
+
+  .home-leaf > .home-action {
+    align-self: flex-start;
+  }
+
+  .home-create {
+    & input {
+      flex: 1;
+    }
+  }
+
+  .home-create-confirm {
+    width: var(--control-min);
+  }
+
+  .home-page {
+    order: 1;
+    flex: none;
+    margin-bottom: 18px;
+    border-left: 0;
+    border-block: var(--line);
+  }
+
+  .home-page:empty {
+    display: none;
+  }
+
+  /* Stays in sight while a long list of clubs scrolls under it. */
+  .home-page:has(.home-place) {
+    position: sticky;
+    top: -63px;
+    z-index: 1;
+    margin-bottom: 0;
+    background: var(--color-background);
+  }
+
+  .home-place-page {
+    flex: none;
+    height: 170px;
+  }
+
+  .home-place-page.title-page {
+    gap: 12px;
+    padding: 32px 64px 0;
+  }
+
+  span.title-page-title {
+    font-size: clamp(20px, calc(900px / max(var(--letters), 1)), 34px);
+  }
+
+  .home-ribbon {
+    top: -3px;
+    right: 20px;
+    width: 36px;
+    height: 58px;
+
+    & span {
+      inset: 12px 0 auto;
+    }
+  }
+
+  .home-login {
+    padding: 24px 20px;
+  }
+
+  .home-page .title-page {
+    padding-top: 40px;
+  }
+
+  .loading--page {
+    min-height: 170px;
+  }
 }
 
 .home-info-panel {

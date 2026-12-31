@@ -783,11 +783,18 @@ async function startSession(
 function scheduleSnapshot(session: Session): void {
   clearTimeout(session.snapshotTimer);
   session.snapshotTimer = window.setTimeout(() => {
-    const canvas = session.panes[0]?.canvas;
-    if (!canvas?.width) return;
+    const [pane] = session.panes;
+    if (!pane?.canvas.width) return;
+    const { canvas, page } = pane;
     const { width, height } = canvas;
     const dataUrl = canvas.toDataURL("image/webp", 0.82);
-    void putRenderSnapshot(session.sourceId, { dataUrl, width, height }).then(() => {
+    void putRenderSnapshot(session.sourceId, {
+      dataUrl,
+      width,
+      height,
+      page,
+      background: session.wanted.colors.background,
+    }).then(() => {
       session.scroller.dataset.snapshotStatus = "persisted";
     });
   }, 250);

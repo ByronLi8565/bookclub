@@ -168,7 +168,6 @@ button:disabled:hover {
 
 /* Lists shown as plain columns; each sets its own gap. */
 .account-passkey-list,
-.home-club-list,
 .invite-people-list,
 .note-panel ul,
 .theme-config-errors {

@@ -7,10 +7,15 @@ div.modal-backdrop[role=presentation]
         button[type=button aria-label=close title=Close]
           "✕"
       div.modal-body
-        form
-          input[type=email aria-label=Email address placeholder=you@example.com]
-          input[type=password aria-label=Password (optional) placeholder=password (optional)]
-          button.primary[type=submit title=Send a sign-in code disabled]
-            "send code"
-          button.login-passkey.plain-button[type=button title=Sign in with a passkey disabled]
-            "use a passkey"
+        form.login-form[aria-label=sign in]
+          label
+            span
+              "Email"
+            input[type=email]
+          button.primary-button[type=submit]
+            "email me a code"
+          div.login-choices
+            button[type=button]
+              "use a password"
+            button[type=button]
+              "use a passkey"

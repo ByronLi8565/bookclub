@@ -9,7 +9,6 @@ export interface SourceMetadata {
   title: string | null;
   author: string | null;
   wordCount: number | null;
-  cover: string | null;
 }
 
 export interface SourceInspectionResult {

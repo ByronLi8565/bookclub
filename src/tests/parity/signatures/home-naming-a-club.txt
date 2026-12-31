@@ -1,31 +1,45 @@
 div.home
+  div.home-top-buttons
+    button.home-settings-button.icon-button[type=button aria-label=settings title=Settings]
+      svg[aria-hidden]
+        circle
+        path
+    button.home-info-button[type=button aria-label=open info title=About & release log]
+      "i"
   div.home-card
-    div.home-top-buttons
-      button.home-settings-button.icon-button[type=button aria-label=settings title=Settings]
-        svg[aria-hidden]
-          circle
-          path
-      button.home-info-button[type=button aria-label=open info title=About & release log]
-        "i"
-    div.home-corner.home-corner--login
-      div.login.login--authed
-        span.login-email
+    section.home-leaf
+      div.home-account
+        span.login-email.truncate
           "one@example.com"
-        button.login-link.plain-button[type=button title=Sign out]
+        button.login-link.plain-button[type=button]
           "sign out"
-    div.home-main
       h1.home-title
         "Bookclub"
+      ul.home-contents
+        li.is-open
+          a[aria-current href=/clubs/club-alpha-public-1]
+            span.home-contents-name.truncate
+              "Club Alpha"
+            span.home-contents-leader[aria-hidden]
+            span.home-contents-place
+            span.home-contents-book.truncate
+              "The Book"
+          button.login-link.plain-button[type=button aria-label=Invite people to Club Alpha]
+            "invite"
       form.home-create
         input[type=text aria-label=Club name placeholder=club name]
-        button.home-create-confirm[type=submit aria-label=create title=Create club disabled]
+        button.home-create-confirm.primary-button[type=submit aria-label=create title=Create club disabled]
           "+"
-      div.home-clubs
-        ul.home-club-list
-          li
-            a[href=/clubs/club-alpha-public-1]
-              "Club Alpha"
-            button.login-link.plain-button[type=button title=Invite people]
-              "invite"
-    div.home-corner.home-corner--credit
-      "a project by Byron Li"
+      div.home-credit
+        "a project by Byron Li"
+    section.home-page
+      a.home-place[aria-label=Start The Book href=/clubs/club-alpha-public-1]
+        div.home-place-page.title-page
+          span.title-page-author
+            "An Author"
+          span.title-page-title
+            "The Book"
+        div.page-foot
+          div.home-place-text
+          span.page-foot-action
+            "start →"

@@ -160,13 +160,6 @@
   min-height: 34px;
 }
 
-.loading--inline {
-  display: inline-flex;
-  min-height: 0;
-  align-items: flex-start;
-  opacity: 1;
-}
-
 @keyframes loading-dot {
   0%,
   20% {
@@ -176,20 +169,6 @@
   100% {
     opacity: 1;
   }
-}
-
-.login {
-  text-align: right;
-}
-
-.login--authed {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.login-email {
-  font-weight: 700;
 }
 
 .login-link {
@@ -204,17 +183,6 @@
   margin: 8px 0 0;
   color: var(--color-danger);
   font-size: var(--font-xs);
-}
-
-.login-passkey {
-  display: block;
-  margin-top: 12px;
-  font-size: var(--font-xs);
-  text-decoration: underline;
-
-  &:hover:not(:disabled) {
-    text-decoration: none;
-  }
 }
 
 .modal-backdrop {
@@ -299,153 +267,6 @@
   margin: 0;
   font-weight: 700;
   text-align: center;
-}
-
-.modal--upload {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - 40px);
-}
-
-.upload-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  overflow-y: auto;
-}
-
-.upload-drop {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 24px 16px;
-  border: 3px dashed var(--color-border);
-  text-align: center;
-  cursor: pointer;
-
-  &.is-dragging {
-    background: var(--color-highlight);
-    opacity: var(--highlight-opacity);
-  }
-}
-
-.upload-drop-icon {
-  margin-bottom: 4px;
-}
-
-.upload-cover {
-  max-height: 160px;
-  max-width: 70%;
-  margin-bottom: 8px;
-  border: var(--line-thin);
-  box-shadow: var(--shadow-sm);
-  object-fit: contain;
-}
-
-.upload-drop-label {
-  font-weight: 700;
-  word-break: break-word;
-}
-
-.upload-drop-hint {
-  font-size: var(--font-xs);
-  font-style: italic;
-  opacity: var(--subtle-opacity);
-}
-
-.upload-error {
-  margin: 0;
-  color: var(--color-danger);
-  font-size: var(--font-sm);
-  font-weight: 700;
-}
-
-.upload-checking {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--font-sm);
-  opacity: var(--subtle-opacity);
-}
-
-.upload-progress {
-  width: min(180px, 100%);
-  height: 8px;
-  border: var(--line-thin);
-}
-
-.upload-progress-fill {
-  height: 100%;
-  background: var(--color-text);
-}
-
-.upload-info-head {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.upload-info-table {
-  margin: 0;
-  border-top: var(--line-thin);
-}
-
-.upload-info-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 2px;
-  border-bottom: var(--line-thin);
-  font-size: var(--font-sm);
-
-  & dt {
-    opacity: var(--subtle-opacity);
-  }
-
-  & dd {
-    margin: 0;
-    text-align: right;
-    word-break: break-word;
-  }
-
-  & .upload-info-edit {
-    width: min(260px, 100%);
-    text-align: right;
-    border: var(--line-thin);
-    padding: 0 4px;
-  }
-}
-
-.upload-status--ok {
-  color: var(--color-success);
-  font-weight: 700;
-}
-
-.upload-status--warn {
-  color: var(--color-warning);
-  font-weight: 700;
-}
-
-.upload-status--error {
-  color: var(--color-danger);
-  font-weight: 700;
-}
-
-.upload-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.upload-submit {
-  padding: 8px 20px;
-  box-shadow: var(--shadow-sm);
-
-  &:disabled {
-    opacity: var(--muted-opacity);
-    box-shadow: none;
-  }
 }
 
 .note-avatar,

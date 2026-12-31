@@ -1,4 +1,4 @@
-export function blobToDataUrl(blob: Blob): Promise<string> {
+function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     // SAFETY: readAsDataURL yields a string result on the load event.

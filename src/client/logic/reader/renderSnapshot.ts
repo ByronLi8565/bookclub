@@ -5,6 +5,9 @@ export interface RenderSnapshot {
   dataUrl: string;
   width: number;
   height: number;
+  /** The page drawn and the paper it was drawn on, which an earlier release did not keep. */
+  page?: number;
+  background?: string;
 }
 
 export const getRenderSnapshot = (sourceId: string): Promise<RenderSnapshot | null> =>

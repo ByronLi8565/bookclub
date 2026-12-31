@@ -320,7 +320,7 @@ test("Theme · a dark theme chosen elsewhere arrives on tab return and keeps eve
   await page.keyboard.press("Escape");
 
   await runCommand(page, "home", "Go to home");
-  await page.getByTitle("Create a new bookclub").click();
+  await page.getByRole("button", { name: "+ new club" }).click();
   await expectLegible(page.getByRole("textbox", { name: "Club name" }));
 });
 
@@ -330,7 +330,7 @@ test("Commands · signed-out visitors discover global actions without member-onl
   const { ref } = await seedWorkspace(page.context());
   await page.context().clearCookies();
   await page.goto(`/clubs/${ref}`);
-  await expect(page.getByRole("dialog", { name: "sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("form", { name: "sign in" })).toBeVisible();
   await page.keyboard.press("Meta+k");
   await search(page).fill("upload book");
   await expect(palette(page).getByRole("option")).toHaveCount(0);

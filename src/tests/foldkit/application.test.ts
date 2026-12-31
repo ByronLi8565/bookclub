@@ -13,6 +13,7 @@ import {
   JoinedGroup,
   LoadGroup,
   LoadedGroup,
+  LoadedGroups,
   type Model,
   Navigated,
   OpenedOverlay,
@@ -30,6 +31,7 @@ import {
 } from "../../client/foldkit/application.ts";
 import {
   ChangedLoginField,
+  ChoseLoginStep,
   DismissedLogin,
   FailedLogin,
   LoadSession,
@@ -55,6 +57,7 @@ import {
 } from "../../client/foldkit/reader.ts";
 import { Club, Home } from "../../client/foldkit/routes.ts";
 import { OpenedSettings, SavedClubProfile, UploadedAvatar } from "../../client/foldkit/settings.ts";
+import { LoadedPagePicture, LoadedPlaces, closedHome } from "../../client/foldkit/home.ts";
 import { SelectedBookFile, UploadedBook } from "../../client/foldkit/upload.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 import {
@@ -98,13 +101,9 @@ it("gives every reader and notes message exactly one owner", () => {
 });
 
 describe("signing in", () => {
-  it("asks for a mailed code when no password was typed, and starts over afterwards", () => {
+  it("asks for a mailed code, and starts over afterwards", () => {
     const [mailing, commands] = update(
-      after(
-        initial,
-        OpenedOverlay({ overlay: "login" }),
-        ChangedLoginField({ field: "email", value: reader.email }),
-      ),
+      after(inClub, SessionExpired(), ChangedLoginField({ field: "email", value: reader.email })),
       SubmittedLogin({ passkey: false }),
     );
     expect(commands).toMatchObject([{ name: "SubmitLogin", args: { step: "email" } }]);
@@ -123,6 +122,23 @@ describe("signing in", () => {
       overlay: null,
       login: { step: "email", email: "", code: "" },
     });
+  });
+
+  it("asks for an email before a passkey, whose reader the server cannot look up without one", () => {
+    const [asked, commands] = update(initial, SubmittedLogin({ passkey: true }));
+    expect(asked.login.busy).toBe(false);
+    expect(commands).toMatchObject([{ name: "FocusLoginField", args: { field: "email" } }]);
+  });
+
+  it("drops a password typed before choosing a code instead", () => {
+    const typed = after(
+      initial,
+      ChoseLoginStep({ step: "password" }),
+      ChangedLoginField({ field: "email", value: reader.email }),
+      ChangedLoginField({ field: "password", value: "secret" }),
+      ChoseLoginStep({ step: "email" }),
+    );
+    expect(typed.login).toMatchObject({ step: "email", email: reader.email, password: "" });
   });
 
   it("verifies a mailed code, and names a refusal by the server's own code", async () => {
@@ -396,6 +412,49 @@ describe("a finished upload", () => {
       SelectedBookFile({ file: new File(["next"], "next.epub") }),
     );
     expect(after(choosing, finished)).toEqual(choosing);
+  });
+});
+
+describe("home", () => {
+  const place = (groupId: string, page: number, updatedAt: string) => ({
+    kind: "pdf" as const,
+    groupId,
+    sourceId: "source-1",
+    page,
+    scrollRatio: 0,
+    zoom: 100,
+    percentage: 0.1,
+    updatedAt,
+  });
+  const places = [place(club.groupId, 13, "2026-08-22T12:00:00.000Z")];
+  const atHome = after(
+    initial,
+    LoadedSession({ user: reader }),
+    LoadedGroups({ userId: reader.id, groups: [club] }),
+  );
+
+  it("asks for the reader's places once a visit", () => {
+    const [opened, commands] = update(initial, LoadedSession({ user: reader }));
+    expect(commandNames(commands)).toContain("LoadPlaces");
+    const [again, repeated] = update(opened, LoadedSession({ user: reader }));
+    expect(commandNames(repeated)).not.toContain("LoadPlaces");
+    const returned = after(again, Navigated({ route: Club({ groupRef }) }));
+    expect(commandNames(update(returned, Navigated({ route: Home() }))[1])).toContain("LoadPlaces");
+  });
+
+  it("reads a page's picture once, and lets go of all of it with the reader", () => {
+    const [placed, commands] = update(atHome, LoadedPlaces({ userId: reader.id, places }));
+    expect(commandNames(commands)).toEqual(["LoadPagePicture"]);
+    const picture = { dataUrl: "data:,", page: 13 };
+    const [shown, further] = update(placed, LoadedPagePicture({ sourceId: "source-1", picture }));
+    expect(further).toEqual([]);
+    expect(shown.home.pictures).toEqual({ "source-1": picture });
+
+    expect(after(shown, SignedOut()).home).toEqual(closedHome);
+    const replaced = after(shown, LoadedSession({ user: { ...reader, id: "reader-2" } }));
+    expect(replaced.home).toMatchObject({ userId: "reader-2", places: [], pictures: {} });
+    const late = LoadedPlaces({ userId: reader.id, places });
+    expect(after(replaced, late).home.places).toEqual([]);
   });
 });
 

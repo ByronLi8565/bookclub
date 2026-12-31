@@ -1,16 +1,24 @@
 div.home
+  div.home-top-buttons
+    button.home-info-button[type=button aria-label=open info title=About & release log]
+      "i"
   div.home-card
-    div.home-top-buttons
-      button.home-info-button[type=button aria-label=open info title=About & release log]
-        "i"
-    div.home-corner.home-corner--login
-      button.login-signin[type=button title=Sign in]
-        "sign in"
-    div.home-main
+    section.home-leaf
       h1.home-title
         "Bookclub"
-      div.home-clubs
-        span.home-existing-label
-          "sign in to see your clubs"
-    div.home-corner.home-corner--credit
-      "a project by Byron Li"
+      div.home-credit
+        "a project by Byron Li"
+    section.home-page
+      div.home-login
+        form.login-form[aria-label=sign in]
+          label
+            span
+              "Email"
+            input[type=email]
+          button.primary-button[type=submit]
+            "email me a code"
+          div.login-choices
+            button[type=button]
+              "use a password"
+            button[type=button]
+              "use a passkey"

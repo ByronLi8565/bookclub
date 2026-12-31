@@ -46,7 +46,7 @@ export const SettledInvite = m("SettledInvite", {
   email: Schema.String,
   sent: Schema.Boolean,
 });
-const RequestedLinkCopy = m("RequestedLinkCopy");
+export const RequestedLinkCopy = m("RequestedLinkCopy");
 const ShowedLinkCopied = m("ShowedLinkCopied", { copied: Schema.Boolean });
 const RotatedInviteLink = m("RotatedInviteLink");
 
