@@ -7,9 +7,12 @@ div.modal-backdrop[role=presentation]
         button.modal-close[type=button aria-label=close title=Close]
           "✕"
       div.modal-body
-        form
-          p.modal-note
-            "Enter the code we sent to reader@example.com."
-          input[type=text aria-label=Verification code placeholder=6-digit code]
-          button.primary[type=submit title=Verify code disabled]
-            "verify"
+        form.login-form[aria-label=sign in]
+          label
+            span
+              "Code sent to reader@example.com"
+            input[type=text]
+          button.primary-button[type=submit]
+            "sign in"
+          button.login-link.plain-button[type=button]
+            "use a different email"

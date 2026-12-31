@@ -2,7 +2,11 @@ import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi";
 import { ClubProfile } from "../types/profiles.ts";
 import { BookmarksResponse, SetBookmarkRequest } from "../types/bookmarks.ts";
-import { ReadingPositionResponse, SetReadingPositionRequest } from "../types/readingPositions.ts";
+import {
+  ReadingPositionResponse,
+  ReadingPositionsResponse,
+  SetReadingPositionRequest,
+} from "../types/readingPositions.ts";
 import { SetUserPrefsRequest, UserPrefsResponse } from "../types/userPrefs.ts";
 import { Created, StreamBytes } from "./compatibility.ts";
 import { FileUpload, MAX_IMAGE_UPLOAD_BYTES, StoredImage } from "./uploads.ts";
@@ -39,6 +43,10 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
       payload: SetReadingPositionRequest,
       success: ReadingPositionResponse,
       error: BookErrors,
+    }),
+    HttpApiEndpoint.get("readingPositions", "/me/reading-positions", {
+      success: ReadingPositionsResponse,
+      error: [Unauthenticated, InternalError],
     }),
     HttpApiEndpoint.get("bookmarks", "/me/bookmarks", {
       query: { groupId: Schema.String, sourceId: Schema.String },

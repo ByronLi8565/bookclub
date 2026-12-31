@@ -1,0 +1,71 @@
+div.home
+  div.home-top-buttons
+    button.home-settings-button.icon-button[type=button aria-label=settings title=Settings]
+      svg[aria-hidden]
+        circle
+        path
+    button.home-info-button[type=button aria-label=open info title=About & release log]
+      "i"
+  div.home-card
+    section.home-leaf
+      div.home-account
+        span.login-email.truncate
+          "one@example.com"
+        button.login-link.plain-button[type=button]
+          "sign out"
+      h1.home-title
+        "Bookclub"
+      ul.home-contents
+        li
+          a[href=/clubs/club-alpha-public-1]
+            span.home-contents-name.truncate
+              "Club Alpha"
+            span.home-contents-leader[aria-hidden]
+            span.home-contents-place
+            span.home-contents-book.truncate
+              "The Book"
+          button.login-link.plain-button[type=button aria-label=Invite people to Club Alpha]
+            "invite"
+        li.is-open
+          a[aria-current href=/clubs/club-beta-public-2?book=source-1]
+            span.home-contents-name.truncate
+              "Club Beta"
+            span.home-contents-leader[aria-hidden]
+            span.home-contents-place
+              "p. 13"
+            span.home-contents-book.truncate
+              "The Book"
+          button.login-link.plain-button[type=button aria-label=Invite people to Club Beta]
+            "invite"
+        li
+          a[href=/clubs/club-alpha-public-1]
+            span.home-contents-name.truncate
+              "Club Alpha"
+            span.home-contents-leader[aria-hidden]
+            span.home-contents-place
+            span.home-contents-book.truncate
+              "no book"
+          button.login-link.plain-button[type=button aria-label=Invite people to Club Alpha]
+            "invite"
+      button.home-action[type=button]
+        "+ new club"
+      div.home-credit
+        "a project by Byron Li"
+    section.home-page
+      a.home-place[aria-label=Continue The Book, p. 13 href=/clubs/club-beta-public-2?book=source-1]
+        div.home-ribbon[aria-hidden]
+          svg
+            path
+          span
+            "13"
+        div.home-place-page.title-page
+          span.title-page-author
+            "An Author"
+          span.title-page-title
+            "The Book"
+        div.page-foot
+          div.home-place-text
+            span
+              "Aug 22"
+          span.page-foot-action
+            "continue →"

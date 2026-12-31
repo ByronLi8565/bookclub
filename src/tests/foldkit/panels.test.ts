@@ -24,7 +24,6 @@ import {
   updatePresence,
 } from "../../client/foldkit/presence.ts";
 import {
-  CommittedBookFieldEdit,
   CompletedBookInspection,
   EditedBookField,
   FailedBookUpload,
@@ -110,9 +109,7 @@ const book: InspectedBook = {
   title: "The Picture of Dorian Gray",
   author: "Oscar Wilde",
   wordCount: 1234,
-  cover: null,
-  readable: true,
-  health: [],
+  checks: [],
 };
 const chosen = (name: string) => new File([name], name);
 const ready = (file: File): UploadModel => ({
@@ -146,7 +143,8 @@ it("keeps a book chosen while an earlier one was still uploading", () => {
 });
 
 it("takes an emptied title as no title at all", () => {
-  const editing = EditedBookField({ editing: { field: "title", draft: "   " } });
-  const [typed] = updateUpload(ready(chosen("book.epub")), editing);
-  expect(updateUpload(typed, CommittedBookFieldEdit())[0].inspected?.title).toBeNull();
+  const emptied = EditedBookField({ field: "title", value: "   " });
+  const [typed] = updateUpload(ready(chosen("book.epub")), emptied);
+  const [, [upload]] = updateUpload(typed, SubmittedBookUpload({ groupRef: here }));
+  expect(upload?.args).toMatchObject({ title: null, author: "Oscar Wilde" });
 });

@@ -42,51 +42,32 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await expect(card).toHaveCSS("border-top-width", "3px");
   expect(await card.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe("none");
 
-  const cardBefore = await card.boundingBox();
-  await page.getByRole("button", { name: "sign in" }).first().click();
-
-  // A `<dialog>` without `open` is hidden outright by the UA stylesheet, so the
-  // route changes and the reader sees nothing happen.
-  const dialog = page.locator("dialog.modal");
-  await expect(dialog).toBeVisible();
-
-  // The modal lays over the card. If it wraps the card instead, `.home` stops
-  // being a direct child of `.app`, loses its height, and the page jumps.
-  expect(await card.boundingBox()).toEqual(cardBefore);
-
-  await expect(dialog.getByRole("button", { name: "send code" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "use a passkey" })).toBeVisible();
-
   // The dev worker signs a known email in outright rather than mailing a code,
   // which is the only way in for an account with no password set.
-  await dialog.getByLabel("Email address").fill(email);
-  await dialog.getByRole("button", { name: "send code" }).click();
+  const form = page.getByRole("form", { name: "sign in" });
+  await form.getByLabel("Email").fill(email);
+  await form.getByRole("button", { name: "email me a code" }).click();
   await expect(page.locator(".login-email")).toHaveText(email);
 
   await page.getByRole("button", { name: "sign out" }).click();
-  await expect(page.locator(".login-signin")).toBeVisible();
-
-  await page.getByRole("button", { name: "sign in" }).first().click();
-  await dialog.getByLabel("Email address").fill(email);
-  await dialog.getByLabel("Password").fill(PASSWORD);
+  await form.getByRole("button", { name: "use a password" }).click();
+  await form.getByLabel("Email").fill(email);
+  await form.getByLabel("Password").fill(PASSWORD);
   // Each field has to survive the other: a form reporting both as one message
   // writes a stale value back over whichever was edited first.
-  await expect(dialog.getByLabel("Email address")).toHaveValue(email);
-  await expect(dialog.getByLabel("Password")).toHaveValue(PASSWORD);
-
-  const submit = dialog.getByRole("button", { name: "sign in" });
-  await expect(submit).toBeEnabled();
-  await submit.click();
-
+  await expect(form.getByLabel("Email")).toHaveValue(email);
+  await expect(form.getByLabel("Password")).toHaveValue(PASSWORD);
+  await form.getByRole("button", { name: "sign in" }).click();
   await expect(page.locator(".login-email")).toHaveText(email);
-  await expect(dialog).toHaveCount(0);
+  await expect(form).toHaveCount(0);
 
+  const dialog = page.locator("dialog.modal");
   await page.getByRole("button", { name: "settings" }).click();
   await expect(dialog.getByTitle("Change password")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
-  await page.locator(".home-club-list").getByRole("link", { name: DISPLAY_NAME }).click();
+  await page.locator(".home-contents").getByRole("link", { name: DISPLAY_NAME }).click();
   await expect(page).toHaveURL(new RegExp(`/clubs/${REF_PATTERN}$`, "u"));
 
   await expect(page.locator(".app > .topbar")).toBeVisible();
@@ -130,10 +111,9 @@ test("Sign in · an invite link opened signed out lands the reader in the club @
   const { token } = (await invite.json()) as { token: string };
 
   await page.goto(`/clubs/${ref}?invite=${token}`);
-  await expect(page.getByText("Sign in to open this club.")).toBeVisible();
-  const dialog = page.getByRole("dialog", { name: "sign in" });
-  await dialog.getByLabel("Email address").fill(`invited-${ulid().toLowerCase()}@example.com`);
-  await dialog.getByRole("button", { name: "send code" }).click();
+  const form = page.getByRole("form", { name: "sign in" });
+  await form.getByLabel("Email").fill(`invited-${ulid().toLowerCase()}@example.com`);
+  await form.getByRole("button", { name: "email me a code" }).click();
 
   await expect(page.locator(".topbar h1")).toHaveText(DISPLAY_NAME);
   await eventually(page.locator(books.epub.ready).first()).toBeVisible();
@@ -144,4 +124,27 @@ test("Sign in · an invite link opened signed out lands the reader in the club @
   const roles = (await openClubDialog(page, "People")).locator(".invite-person-role");
   await expect(roles, "the reader joined the owner as a member").toHaveCount(2);
   await expect(roles.filter({ hasText: "Member" })).toHaveCount(1);
+});
+
+test("Sign in · a mailed code can be filled in by the browser, and a wrong email changed", async ({
+  page,
+}) => {
+  // A deployed worker mails the code and signs nobody in yet.
+  await page.route("**/auth/start", (route) => route.fulfill({ status: 204 }));
+  await page.goto("/");
+  const form = page.getByRole("form", { name: "sign in" });
+  const email = form.getByLabel("Email");
+
+  await form.getByRole("button", { name: "use a passkey" }).click();
+  await expect(email, "a passkey needs to know whose it is").toBeFocused();
+
+  await email.fill("wrnog@example.com");
+  await email.press("Enter");
+  const code = form.getByLabel("Code sent to wrnog@example.com");
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+
+  await form.getByRole("button", { name: "use a different email" }).click();
+  await expect(email).toBeFocused();
+  await expect(email).toHaveValue("wrnog@example.com");
 });

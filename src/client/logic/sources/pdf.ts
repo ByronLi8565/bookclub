@@ -133,19 +133,6 @@ export async function pageGeometry(page: PDFPageProxy): Promise<PageGeometry> {
   return { text: joined.text, runs };
 }
 
-async function renderPageThumbnail(page: PDFPageProxy, maxWidth = 240): Promise<string | null> {
-  const base = page.getViewport({ scale: 1 });
-  const scale = Math.min(1, maxWidth / base.width);
-  const viewport = page.getViewport({ scale });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-  await page.render({ canvas, canvasContext: context, viewport }).promise;
-  return canvas.toDataURL("image/jpeg", 0.8);
-}
-
 export async function inspectPdf(
   file: File,
   onProgress?: InspectionProgress,
@@ -167,15 +154,10 @@ export async function inspectPdf(
     const meta = await doc.getMetadata().catch(() => null);
     // SAFETY: pdf.js metadata info is the PdfInfo dictionary declared by this module.
     const info = meta?.info as PdfInfo | undefined;
-    const cover = await doc
-      .getPage(1)
-      .then((page) => renderPageThumbnail(page))
-      .catch(() => null);
     const metadata: SourceMetadata = {
       title: info?.Title?.trim() || null,
       author: info?.Author?.trim() || null,
       wordCount: null,
-      cover,
     };
     const numPages = doc.numPages;
 

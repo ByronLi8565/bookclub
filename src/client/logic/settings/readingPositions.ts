@@ -37,9 +37,18 @@ const loadAll = () => decode(PositionCache, readLocal(STORAGE_KEY)) ?? {};
 export const localPosition = (ref: ReaderRef): StoredReadingPosition | undefined =>
   loadAll()[readerKey(ref)]?.position;
 
-const mergePosition = (ref: ReaderRef, position: StoredReadingPosition | null): void => {
-  if (position !== null && isNewer(position, localPosition(ref)))
-    writeLocal(STORAGE_KEY, { ...loadAll(), [readerKey(ref)]: { position } });
+/** Every place this device holds for one account. */
+export const localPositions = (userId: string): readonly StoredReadingPosition[] =>
+  Object.entries(loadAll()).flatMap(([key, { position }]) =>
+    key.startsWith(`${userId}:`) ? [position] : [],
+  );
+
+const mergePositions = (userId: string, positions: readonly StoredReadingPosition[]): void => {
+  const held = loadAll();
+  const newer = positions
+    .map((position) => [readerKey({ ...position, userId }), { position }] as const)
+    .filter(([key, { position }]) => isNewer(position, held[key]?.position));
+  if (newer.length > 0) writeLocal(STORAGE_KEY, { ...held, ...Object.fromEntries(newer) });
 };
 
 export function recordPosition(ref: ReaderRef, position: SourceReadingPosition): void {
@@ -58,7 +67,7 @@ export const pushPosition = Effect.fn("ReadingPositions.push")(
     const saved = yield* client.accounts.setReadingPosition({
       payload: { groupId, sourceId, position },
     });
-    mergePosition(ref, saved.position);
+    if (saved.position !== null) mergePositions(ref.userId, [saved.position]);
   },
   (request) =>
     request.pipe(
@@ -73,7 +82,7 @@ const pullPosition = Effect.fn("ReadingPositions.pull")(
     const { groupId, sourceId } = ref;
     const client = yield* bookclubClient;
     const { position } = yield* client.accounts.readingPosition({ query: { groupId, sourceId } });
-    mergePosition(ref, position);
+    if (position !== null) mergePositions(ref.userId, [position]);
     const local = localPosition(ref);
     // A place from an earlier visit that never reached the account.
     if (local && isNewer(local, position)) yield* Effect.forkDetach(pushPosition(ref));
@@ -81,6 +90,16 @@ const pullPosition = Effect.fn("ReadingPositions.pull")(
   },
   (request) => Effect.ignore(request),
 );
+
+/** The account's places in every book at once. Unanswered, the ones here still stand. */
+export const syncPositions = Effect.fn("ReadingPositions.sync")(function* (userId: string) {
+  yield* bookclubClient.pipe(
+    Effect.flatMap((client) => client.accounts.readingPositions({})),
+    Effect.map(({ positions }) => mergePositions(userId, positions)),
+    Effect.ignore,
+  );
+  return localPositions(userId);
+});
 
 export const restorePosition = Effect.fn("ReadingPositions.restore")(function* (
   ref: ReaderRef,

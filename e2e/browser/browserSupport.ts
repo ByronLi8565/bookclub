@@ -216,12 +216,16 @@ export async function pickUpload(
   return dialog;
 }
 
-/** Sends the inspected file, which closes the dialog and opens the book. */
-export async function finishUpload(dialog: Locator, book: Book): Promise<void> {
-  await dialog.getByTitle("Upload book").click();
-  await expect(dialog).toHaveCount(0);
+/** Offered once the chosen file has been inspected and can be read. */
+export const addBookButton = (view: Locator): Locator =>
+  view.getByRole("button", { name: "add book" });
+
+/** Sends the inspected file, which closes the dialog or page it is in and opens the book. */
+export async function finishUpload(view: Locator, book: Book): Promise<void> {
+  await addBookButton(view).click();
+  await expect(view).toHaveCount(0);
   await eventually(
-    dialog.page().locator(book.ready),
+    view.page().locator(book.ready),
     "the accepted book opens in the reader",
   ).toBeVisible();
 }

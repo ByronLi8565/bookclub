@@ -195,7 +195,6 @@ button:disabled:hover {
 
 /* Lists shown as plain columns; each sets its own gap. */
 .account-passkey-list,
-.home-club-list,
 .note-panel ul {
   list-style: none;
   margin: 0;

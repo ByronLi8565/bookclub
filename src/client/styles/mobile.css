@@ -19,29 +19,6 @@
     display: none;
   }
 
-  .home {
-    padding: 24px;
-    transform: translateX(-8px);
-  }
-
-  .home-card {
-    box-shadow: var(--shadow-lg);
-  }
-
-  .home-card::before {
-    display: none;
-  }
-
-  .home-card::after {
-    left: 10%;
-  }
-
-  .home-main {
-    inset-inline: 0;
-    width: auto;
-    padding: 0 32px;
-  }
-
   .modal-backdrop {
     padding: 12px;
   }

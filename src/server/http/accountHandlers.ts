@@ -51,6 +51,12 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
         return { position: yield* myAccount((account) => account.setReadingPosition(position)) };
       }),
     )
+    .handle("readingPositions", () =>
+      Effect.map(
+        myAccount((account) => account.getReadingPositions()),
+        (positions) => ({ positions }),
+      ),
+    )
     .handle("bookmarks", ({ query: { groupId, sourceId } }) =>
       Effect.gen(function* () {
         yield* sourceKind(groupId, sourceId);

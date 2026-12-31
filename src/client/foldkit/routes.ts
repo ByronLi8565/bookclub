@@ -1,6 +1,8 @@
 import { pipe, Schema } from "effect";
 import { Route } from "foldkit";
 import type { Url } from "foldkit/url";
+import { groupUrlName } from "../../shared/groupUrls.ts";
+import type { GroupSummary } from "../../shared/types/groups.ts";
 
 export const Home = Route.r("Home");
 export const Club = Route.r("Club", {
@@ -39,3 +41,8 @@ export const hrefFor = (route: AppRoute): string =>
           ? { groupRef: route.groupRef }
           : { groupRef: route.groupRef, book: route.book },
       );
+
+export const clubHref = (group: GroupSummary, book: string | null = null): string => {
+  const groupRef = groupUrlName(group);
+  return hrefFor(Club(book === null ? { groupRef } : { groupRef, book }));
+};

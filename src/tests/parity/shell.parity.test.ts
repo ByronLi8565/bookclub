@@ -2,6 +2,7 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import type { GroupSummary } from "../../shared/types/groups.ts";
+import { closedHome } from "../../client/foldkit/home.ts";
 import {
   AnonymousSession,
   AuthenticatedSession,
@@ -55,6 +56,40 @@ const inClub: Model = {
   invite: { ...initial.invite, to: { groupRef: "club-alpha-public-1" } },
 };
 const login = { ...initial, overlay: "login" } as const;
+const pdfClub: GroupSummary = {
+  ...club,
+  groupId: "group-2",
+  slug: "club-beta",
+  publicId: "public-2",
+  displayName: "Club Beta",
+  sourceMeta: { "source-1": { ...club.sourceMeta["source-1"]!, kind: "pdf" } },
+};
+const reading: Model = {
+  ...signedIn,
+  groups: [club, pdfClub, { ...club, groupId: "group-3", sources: [] }],
+  home: {
+    ...closedHome,
+    userId: "reader-1",
+    places: [
+      {
+        kind: "pdf",
+        groupId: "group-2",
+        sourceId: "source-1",
+        page: 13,
+        scrollRatio: 0,
+        zoom: 100,
+        percentage: 0.03,
+        updatedAt: "2026-08-22T12:00:00.000Z",
+      },
+    ],
+    pictures: { "source-1": { dataUrl: "data:,", page: 13, background: "#fff" } },
+  },
+};
+const firstBook: Model = {
+  ...inClub,
+  route: Club({ groupRef: "club-alpha-public1" }),
+  currentGroup: { ...club, publicId: "public1", sources: [] },
+};
 
 const PAGE = ".foldkit-root";
 const MODAL = ".modal-backdrop";
@@ -78,6 +113,21 @@ describe("shell parity", () => {
   it.each<readonly [string, string, Model]>([
     ["home-signed-out", PAGE, { ...initial, session: AnonymousSession() }],
     ["home-club-list", PAGE, signedIn],
+    ["home-last-page", PAGE, reading],
+    ["club-first-book", PAGE, firstBook],
+    [
+      "club-first-book-chosen",
+      PAGE,
+      {
+        ...firstBook,
+        upload: {
+          ...initial.upload,
+          status: "ready",
+          file: new File(["book"], "book.pdf"),
+          inspected: { title: "The Book", author: null, wordCount: 1, checks: [] },
+        },
+      },
+    ],
     [
       "home-naming-a-club",
       PAGE,
@@ -129,6 +179,5 @@ describe("shell parity", () => {
     expect((await render(initial, PAGE)).textContent).toContain("LOADING");
     const clubs = await render({ ...signedIn, groups: [], groupsStatus: "loading" }, PAGE);
     expect(clubs.querySelector(".loading--home-clubs")).not.toBeNull();
-    expect(clubs.textContent).not.toContain("no clubs yet");
   });
 });

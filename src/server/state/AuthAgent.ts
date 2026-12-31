@@ -363,6 +363,10 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return this.state.readingPositions?.[positionKey(groupId, sourceId)] ?? null;
   }
 
+  getReadingPositions(): StoredReadingPosition[] {
+    return Object.values(this.state.readingPositions ?? {});
+  }
+
   setReadingPosition(position: StoredReadingPosition): StoredReadingPosition {
     const key = positionKey(position.groupId, position.sourceId);
     const existing = this.state.readingPositions?.[key];

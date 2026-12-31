@@ -1,7 +1,7 @@
 import { healthError, type SourceErrorCode } from "../../../shared/types/sourceHealth.ts";
 import type { SourceInspectionResult, SourceMetadata } from "./checkHealth.ts";
 
-const EMPTY_METADATA: SourceMetadata = { title: null, author: null, wordCount: null, cover: null };
+const EMPTY_METADATA: SourceMetadata = { title: null, author: null, wordCount: null };
 
 /** Reader exceptions often contain the only clue to a failing file or browser asset. */
 export function inspectionErrorDetail(error: unknown): string {

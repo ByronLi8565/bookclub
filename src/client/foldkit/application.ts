@@ -13,7 +13,7 @@ import {
   type NoteAgentRequirements,
   type NoteAgentService,
 } from "./resources/noteAgent.ts";
-import { AppRoute, Club, Home, hrefFor, routeOf } from "./routes.ts";
+import { AppRoute, Home, clubHref, hrefFor, routeOf } from "./routes.ts";
 import { clubNameErrorMessage } from "../logic/groups/groupMessages.ts";
 import { effectiveHighlight } from "../logic/notes/conversation.ts";
 import { SESSION_EXPIRED_EVENT } from "../logic/net/api.ts";
@@ -38,9 +38,22 @@ import {
   updateAccount,
 } from "./account.ts";
 import { buttonView } from "./button.ts";
+import {
+  HomeModel,
+  closedHome,
+  contentsView,
+  isHomeMessage,
+  lastPageView,
+  makeHomeSubscriptions,
+  settleHome,
+  spreadView,
+  updateHome,
+  type HomeMessage,
+} from "./home.ts";
 import { inlineEditView } from "./inlineEdit.ts";
 import { loadingView } from "./loading.ts";
 import {
+  ChoseLoginStep,
   CloseLoginAfterSuccess,
   type DismissedLogin,
   ForgetSession,
@@ -53,6 +66,7 @@ import {
   type SignedOut,
   initialLoginModel,
   isLoginMessage,
+  loginFormView,
   loginView,
   updateLogin,
 } from "./login.ts";
@@ -82,6 +96,7 @@ import {
 } from "./settings.ts";
 import {
   UploadModel,
+  addBookView,
   initialUploadModel,
   isUploadMessage,
   makeUploadSubscriptions,
@@ -92,6 +107,7 @@ import {
 import {
   InviteModel,
   OpenedInvite,
+  RequestedLinkCopy,
   initialInviteModel,
   inviteView,
   isInviteMessage,
@@ -210,6 +226,7 @@ export const Model = Schema.Struct({
   groups: Schema.Array(GroupSummary),
   groupsStatus: Schema.Literals(["idle", "loading", "ready", "failed"]),
   newClub: Schema.NullOr(NewClub),
+  home: HomeModel,
   currentGroup: Schema.NullOr(GroupSummary),
   membership: Schema.NullOr(Membership),
   members: Schema.Array(RosterEntry),
@@ -285,6 +302,7 @@ export const SavedParsedBookTitle = m("SavedParsedBookTitle", { group: GroupSumm
 const CompletedShellAction = m("CompletedShellAction");
 export type Message =
   | PaletteMessage
+  | HomeMessage
   | LoginMessage
   | AccountMessage
   | ToastMessage
@@ -499,11 +517,6 @@ const MAX_SPLIT_SHARE = 75;
 const can = (model: Model, action: GroupAction): boolean =>
   permits(model.membership?.role ?? "visitor", action);
 
-const clubHref = (group: GroupSummary, book: string | null = null): string => {
-  const groupRef = groupUrlName(group);
-  return hrefFor(Club(book === null ? { groupRef } : { groupRef, book }));
-};
-
 /** An invite names the book it was sent from, when there was one open. */
 const bookInvite = (groupRef: string, open: ReaderWorkspace | null) =>
   open === null ? { groupRef } : { groupRef, sourceId: open.sourceId };
@@ -540,7 +553,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
           id: "app.sign-in",
           title: "Sign in",
           category: "App",
-          message: OpenedOverlay({ overlay: "login" }),
+          message: ChoseLoginStep({ step: "email" }),
         },
   ];
   if (signedIn)
@@ -587,7 +600,8 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
       message: OpenedPresence({ groupRef: groupUrlName(group) }),
     },
   );
-  if (signedIn && can(model, GroupAction.UploadBook))
+  // A club without a book is already on the page that adds one.
+  if (signedIn && can(model, GroupAction.UploadBook) && group.sources.length > 0)
     commands.push({
       id: "club.upload",
       title: "Add a book",
@@ -749,6 +763,7 @@ export const init = (): Model => ({
   groups: [],
   groupsStatus: "idle",
   newClub: null,
+  home: closedHome,
   currentGroup: null,
   membership: null,
   members: [],
@@ -841,7 +856,13 @@ const routeShowsClub = (model: Model, publicId: string | null): boolean =>
   model.route._tag === "Club" &&
   publicIdFromGroupUrl(model.route.groupRef) === publicId;
 
-const outsideClubs = { currentGroup: null, membership: null, members: [], reader: null } as const;
+const outsideClubs = {
+  currentGroup: null,
+  membership: null,
+  members: [],
+  reader: null,
+  upload: initialUploadModel(),
+};
 
 /** A jump held for a book belongs to the page it was made on, so none carries over. */
 const navigateTo = (model: Model, route: AppRoute): Next => {
@@ -1119,6 +1140,7 @@ export const update = (model: Model, message: Message): Next =>
     reconcileReaderPrefs,
     reconcileReaderIdentity,
     reconcilePendingJump,
+    reconcileHome,
   ]);
 
 const reconcileGroupCatalog =
@@ -1155,6 +1177,16 @@ const reconcilePendingJump: Step = (model) => {
     currentReader.loading
     ? [model, []]
     : tellReader({ ...model, pendingJump: null }, JumpedToHighlight(pendingJump));
+};
+
+/** Home holds one visit of one reader, so nothing on it outlives either. */
+const reconcileHome: Step = (model) => {
+  const viewer = viewerOf(model);
+  const [home, commands] =
+    model.route._tag === "Home" && viewer !== null
+      ? settleHome(model.home, viewer.id, model.groups)
+      : [closedHome, []];
+  return home === model.home ? [model, []] : [{ ...model, home }, commands];
 };
 
 const jumpToHighlight = ({ anchor, sourceId }: NoteHighlight): Message =>
@@ -1270,6 +1302,10 @@ const updateSlices = (model: Model, message: Message): Next => {
     const [login, commands] = updateLogin(model.login, message);
     return [{ ...model, login }, commands];
   }
+  if (isHomeMessage(message)) {
+    const [home, commands] = updateHome(model.home, message);
+    return [{ ...model, home }, commands];
+  }
   if (isAccountMessage(message)) {
     const viewer = viewerOf(model);
     if (viewer === null) return [model, []];
@@ -1305,7 +1341,14 @@ const updateSlices = (model: Model, message: Message): Next => {
       return [
         clubToRefresh === null
           ? signedIn
-          : { ...signedIn, membership: null, members: [], clubError: null },
+          : {
+              ...signedIn,
+              membership: null,
+              members: [],
+              clubError: null,
+              // A file still waiting here was another reader's.
+              upload: initialUploadModel(),
+            },
         [
           LoadGroups({ userId: message.user.id }),
           ...(clubToRefresh === null ? [] : [LoadGroup({ groupRef: clubToRefresh })]),
@@ -1319,7 +1362,8 @@ const updateSlices = (model: Model, message: Message): Next => {
         ? [
             {
               ...nobodySignedIn(model),
-              overlay: "login",
+              // Anywhere but in a club the page itself becomes the form.
+              overlay: model.currentGroup === null ? null : "login",
               login: initialLoginModel(),
               resumeUploadAfterLogin: model.overlay === "upload",
             },
@@ -1340,10 +1384,6 @@ const updateSlices = (model: Model, message: Message): Next => {
         {
           ...model,
           overlay: message.overlay,
-          ...(message.overlay === "login" && {
-            login: initialLoginModel(),
-            resumeUploadAfterLogin: false,
-          }),
           ...(message.overlay === "upload" && { upload: initialUploadModel() }),
         },
         [],
@@ -1519,8 +1559,21 @@ const updateSlices = (model: Model, message: Message): Next => {
           currentGroup: group,
           membership: message.membership,
           members: message.members,
+          upload: model.upload.status === "added" ? initialUploadModel() : model.upload,
         },
         [
+          (current) => {
+            const groupRef = groupUrlName(group);
+            const { link, to } = current.invite;
+            if (
+              group.sources.length > 0 ||
+              !can(current, GroupAction.InviteMember) ||
+              (link !== null && to.groupRef === groupRef)
+            )
+              return [current, []];
+            const [invite, commands] = updateInvite(current.invite, OpenedInvite({ groupRef }));
+            return [{ ...current, invite }, commands];
+          },
           (current) => {
             const opening = [linkedBook, message.lastSourceId, group.sources[0]].find(
               (sourceId) => sourceId && group.sources.includes(sourceId),
@@ -1654,7 +1707,16 @@ const commandShortcutSubscriptions = makeCommandShortcutSubscriptions(
 );
 const paletteSubscriptions = makePaletteSubscriptions<Model>((model) => model.palette);
 
-const uploadSubscriptions = makeUploadSubscriptions<Model>((model) => model.upload);
+/** The page of a club without a book is the upload view itself. */
+const awaitsFirstBook = ({ route, currentGroup }: Model): boolean =>
+  route._tag === "Club" && currentGroup?.sources.length === 0;
+
+const uploadSubscriptions = makeUploadSubscriptions<Model>(
+  (model) => model.upload,
+  (model) =>
+    model.overlay === "upload" || (awaitsFirstBook(model) && can(model, GroupAction.UploadBook)),
+);
+const homeSubscriptions = makeHomeSubscriptions<Model>((model) => model.home);
 
 const windowEvent = (type: string, message: Message) =>
   Subscription.fromEvent<Event, Message>({
@@ -1745,6 +1807,7 @@ const subscriptions = {
   ...readerSubscriptions,
   ...commandShortcutSubscriptions,
   ...uploadSubscriptions,
+  ...homeSubscriptions,
 };
 
 const paneClass = (base: string, hidden: boolean): string =>
@@ -2003,9 +2066,7 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
         : inviteView(model.invite, { clubName: invited.displayName, onClose: ClosedOverlay() }, h);
     }
     case null:
-      return model.session._tag === "AnonymousSession" && model.route._tag === "Club"
-        ? loginView(model.login, h)
-        : null;
+      return null;
   }
 };
 
@@ -2116,9 +2177,6 @@ const workspaceView = (
     ],
   );
 
-const homeCard = (h: HtmlBuilder<Message>, children: Html[]): Html =>
-  h.div([h.Class("home")], [h.div([h.Class("home-card")], children)]);
-
 const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("home-top-buttons")],
@@ -2128,90 +2186,27 @@ const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
     ],
   );
 
-const loginCorner = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const { session } = model;
-  return h.div(
-    [h.Class("home-corner home-corner--login")],
+const accountLine = (email: string, h: HtmlBuilder<Message>): Html =>
+  h.div(
+    [h.Class("home-account")],
     [
-      session._tag === "LoadingSession"
-        ? loadingView(h, "loading--inline")
-        : session._tag === "AuthenticatedSession"
-          ? h.div(
-              [h.Class("login login--authed")],
-              [
-                h.span([h.Class("login-email")], [session.user.email]),
-                buttonView(
-                  h,
-                  {
-                    className: "login-link plain-button",
-                    title: "Sign out",
-                    onClick: InvokedUserCommand({ id: "app.sign-out" }),
-                  },
-                  ["sign out"],
-                ),
-              ],
-            )
-          : buttonView(
-              h,
-              {
-                className: "login-signin",
-                title: "Sign in",
-                onClick: InvokedUserCommand({ id: "app.sign-in" }),
-              },
-              ["sign in"],
-            ),
+      h.span([h.Class("login-email truncate")], [email]),
+      buttonView(
+        h,
+        {
+          className: "login-link plain-button",
+          onClick: InvokedUserCommand({ id: "app.sign-out" }),
+        },
+        ["sign out"],
+      ),
     ],
   );
-};
 
-const clubList = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const { session, groupsStatus } = model;
-  const note = (text: string): Html => h.span([h.Class("home-existing-label")], [text]);
-  if (session._tag === "AnonymousSession") return note("sign in to see your clubs");
-  const loading = groupsStatus === "loading";
-  if (session._tag === "LoadingSession" || (loading && model.groups.length === 0))
-    return loadingView(h, "loading--home-clubs");
-  if (model.groups.length === 0)
-    return note(
-      groupsStatus === "failed"
-        ? `clubs unavailable \u2014 ${model.online ? "try again later" : "reconnect to try again"}`
-        : "no clubs yet \u2014 create one above",
-    );
-  return loading || groupsStatus === "failed"
-    ? h.div(
-        [h.Class("home-club-results")],
-        [
-          clubListItems(model, h),
-          h.span(
-            [h.Class("home-clubs-status"), h.Role("status")],
-            [loading ? "refreshing clubs…" : "showing saved clubs"],
-          ),
-        ],
-      )
-    : clubListItems(model, h);
+const clubList = (model: Model, h: HtmlBuilder<Message>): Html | null => {
+  const { groups, groupsStatus } = model;
+  if (groups.length > 0) return contentsView(model.home, groups, h);
+  return groupsStatus === "loading" ? loadingView(h, "loading--home-clubs") : null;
 };
-
-const clubListItems = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.ul(
-    [h.Class("home-club-list")],
-    model.groups.map((group) =>
-      h.li(
-        [h.Key(group.groupId)],
-        [
-          h.a([h.Href(clubHref(group))], [group.displayName]),
-          buttonView(
-            h,
-            {
-              className: "login-link plain-button",
-              title: "Invite people",
-              onClick: OpenedInvite({ groupRef: groupUrlName(group) }),
-            },
-            ["invite"],
-          ),
-        ],
-      ),
-    ),
-  );
 
 const createClubView = ({ newClub }: Model, h: HtmlBuilder<Message>): Html =>
   newClub
@@ -2231,7 +2226,7 @@ const createClubView = ({ newClub }: Model, h: HtmlBuilder<Message>): Html =>
           h.button(
             [
               h.Type("submit"),
-              h.Class("home-create-confirm"),
+              h.Class("home-create-confirm primary-button"),
               h.AriaLabel("create"),
               h.Title("Create club"),
               h.Disabled(newClub.name === "" || newClub.pending),
@@ -2242,53 +2237,126 @@ const createClubView = ({ newClub }: Model, h: HtmlBuilder<Message>): Html =>
       )
     : buttonView(
         h,
-        {
-          className: "home-action",
-          title: "Create a new bookclub",
-          onClick: InvokedUserCommand({ id: "app.create-club" }),
-        },
-        ["create a new bookclub"],
+        { className: "home-action", onClick: InvokedUserCommand({ id: "app.create-club" }) },
+        ["+ new club"],
       );
 
-const homeView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  homeCard(h, [
-    homeTopButtons(model, h),
-    loginCorner(model, h),
-    h.div(
-      [h.Class("home-main")],
-      [
-        h.h1([h.Class("home-title")], ["Bookclub"]),
-        viewerOf(model) === null ? null : createClubView(model, h),
-        model.newClub?.error ? h.p([h.Class("login-error")], [model.newClub.error]) : null,
-        h.div([h.Class("home-clubs")], [clubList(model, h)]),
-      ],
-    ),
-    h.div([h.Class("home-corner home-corner--credit")], ["a project by Byron Li"]),
-  ]);
+const wordmark = (h: HtmlBuilder<Message>): Html => h.h1([h.Class("home-title")], ["Bookclub"]);
 
-const clubCard = (h: HtmlBuilder<Message>, title: string, content: Html): Html =>
-  homeCard(h, [
-    backToClubs("home-back", h),
-    h.div([h.Class("home-main")], [h.h1([h.Class("home-title")], [title]), content]),
-  ]);
+const credit = (h: HtmlBuilder<Message>): Html =>
+  h.div([h.Class("home-credit")], ["a project by Byron Li"]);
 
-const clubMessageView = (h: HtmlBuilder<Message>, title: string, body: string): Html =>
-  clubCard(h, title, h.p([], [body]));
-
-const noBookView = (group: GroupSummary, h: HtmlBuilder<Message>): Html =>
-  clubCard(
+/** Home and a club's link both open here until someone has signed in. */
+const signedOutView = (model: Model, h: HtmlBuilder<Message>): Html =>
+  spreadView(
     h,
-    group.displayName,
-    buttonView(
+    homeTopButtons(model, h),
+    [wordmark(h), credit(h)],
+    h.div([h.Class("home-login")], [loginFormView(model.login, h)]),
+  );
+
+const homeView = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const { session, groupsStatus } = model;
+  if (session._tag === "AnonymousSession") return signedOutView(model, h);
+  if (session._tag === "LoadingSession")
+    return spreadView(
       h,
-      {
-        className: "home-upload-link plain-button",
-        title: "Upload a book or PDF",
-        onClick: InvokedUserCommand({ id: "club.upload" }),
-      },
-      ["upload the club's book or PDF"],
+      homeTopButtons(model, h),
+      [wordmark(h), credit(h)],
+      loadingView(h, "loading--page"),
+    );
+  return spreadView(
+    h,
+    homeTopButtons(model, h),
+    [
+      accountLine(session.user.email, h),
+      wordmark(h),
+      clubList(model, h),
+      createClubView(model, h),
+      model.newClub?.error
+        ? h.p([h.Class("login-error"), h.Role("alert")], [model.newClub.error])
+        : null,
+      groupsStatus === "failed"
+        ? h.span(
+            [h.Class("home-status"), h.Role("status")],
+            [model.groups.length > 0 ? "showing saved clubs" : "clubs unavailable"],
+          )
+        : null,
+      credit(h),
+    ],
+    lastPageView(
+      model.home,
+      model.groups,
+      resolveThemeTokens(model.settings.prefs.appearance).background,
+      h,
     ),
   );
+};
+
+const clubMessageView = (
+  model: Model,
+  h: HtmlBuilder<Message>,
+  title: string,
+  body: string,
+): Html =>
+  spreadView(
+    h,
+    homeTopButtons(model, h),
+    [backToClubs("home-back", h), h.h1([h.Class("home-title")], [title]), h.p([], [body])],
+    null,
+  );
+
+const inviteLinkView = ({ invite }: Model, groupRef: string, h: HtmlBuilder<Message>): Html =>
+  h.div(
+    [h.Class("home-invite")],
+    [
+      h.div(
+        [h.Class("invite-link")],
+        [
+          h.input([
+            h.Type("text"),
+            h.Readonly(true),
+            h.AriaLabel("invite link"),
+            h.Value(invite.link?.replace(/^https?:\/\//u, "") ?? ""),
+          ]),
+          buttonView(
+            h,
+            {
+              className: "primary-button",
+              ariaLabel: "copy invite link",
+              disabled: invite.link === null,
+              onClick: RequestedLinkCopy(),
+            },
+            [invite.copied ? "copied" : "copy"],
+          ),
+        ],
+      ),
+      buttonView(h, { className: "login-link plain-button", onClick: OpenedInvite({ groupRef }) }, [
+        "invite by email",
+      ]),
+    ],
+  );
+
+const firstBookView = (model: Model, group: GroupSummary, h: HtmlBuilder<Message>): Html => {
+  const groupRef = groupUrlName(group);
+  return spreadView(
+    h,
+    homeTopButtons(model, h),
+    [
+      backToClubs("home-back", h),
+      h.h1([h.Class("home-title")], [group.displayName]),
+      model.membership !== null && !can(model, GroupAction.UploadBook)
+        ? h.p([h.Class("home-status")], ["no book"])
+        : null,
+      can(model, GroupAction.InviteMember) ? inviteLinkView(model, groupRef, h) : null,
+    ],
+    model.membership === null
+      ? loadingView(h, "loading--page")
+      : can(model, GroupAction.UploadBook)
+        ? addBookView(model.upload, groupRef, h)
+        : null,
+  );
+};
 
 /** So the page does not jump when the book arrives. */
 const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
@@ -2343,20 +2411,15 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
 };
 
 const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): Html => {
-  if (model.session._tag === "AnonymousSession") {
-    return homeCard(h, [
-      loginCorner(model, h),
-      h.div(
-        [h.Class("home-main")],
-        [h.h1([h.Class("home-title")], ["Bookclub"]), h.p([], ["Sign in to open this club."])],
-      ),
-    ]);
-  }
+  // A session that ends mid-book asks over the book, which keeps its place and any draft.
+  if (model.session._tag === "AnonymousSession" && model.overlay !== "login")
+    return signedOutView(model, h);
   if (model.clubError === "notfound") {
-    return clubMessageView(h, "No such club", `"${groupRef}" doesn't exist.`);
+    return clubMessageView(model, h, "No such club", `"${groupRef}" doesn't exist.`);
   }
   if (model.clubError === "offline") {
     return clubMessageView(
+      model,
       h,
       "You're offline",
       "Can't reach the server, and this club isn't cached on this device yet. Reconnect and try again.",
@@ -2364,6 +2427,7 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
   }
   if (model.clubError === "failed") {
     return clubMessageView(
+      model,
       h,
       "Couldn't open this club",
       "The server had a problem. Reload the page to try again.",
@@ -2374,9 +2438,9 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
     return workspaceLoadingView(model, h);
   }
   if (model.membership !== null && !model.membership.isMember) {
-    return clubMessageView(h, "Members only", "You need an invite to join this club.");
+    return clubMessageView(model, h, "Members only", "You need an invite to join this club.");
   }
-  if (group.sources.length === 0) return noBookView(group, h);
+  if (awaitsFirstBook(model)) return firstBookView(model, group, h);
   return model.reader === null
     ? workspaceLoadingView(model, h)
     : workspaceView(model, model.reader, groupRef, h);

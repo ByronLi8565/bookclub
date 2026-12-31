@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
-import { Command, type Update } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Command, Dom, type Update } from "foldkit";
+import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { PublicUser } from "../../shared/http/compatibility.ts";
 import { passkeyLogin, passkeysSupported } from "../logic/auth/authClient.ts";
@@ -20,7 +20,7 @@ import {
 import { RaisedToast } from "./toast.ts";
 
 const LoginForm = {
-  step: Schema.Literals(["email", "code", "done"]),
+  step: Schema.Literals(["email", "password", "code", "done"]),
   email: Schema.String,
   password: Schema.String,
   code: Schema.String,
@@ -50,15 +50,25 @@ export const DismissedLogin = m("DismissedLogin");
 
 // One field at a time: a handler that outlives an edit to another field would
 // otherwise write that field's stale value back over it.
+const LoginField = Schema.Literals(["email", "password", "code"]);
 export const ChangedLoginField = m("ChangedLoginField", {
-  field: Schema.Literals(["email", "password", "code"]),
+  field: LoginField,
   value: Schema.String,
 });
+export const ChoseLoginStep = m("ChoseLoginStep", { step: LoginField });
+const FocusedLoginField = m("FocusedLoginField");
 export const SubmittedLogin = m("SubmittedLogin", { passkey: Schema.Boolean });
 export const SentLoginCode = m("SentLoginCode");
 export const FailedLogin = m("FailedLogin", { error: Schema.String });
 
-const LoginMessage = Schema.Union([ChangedLoginField, SubmittedLogin, SentLoginCode, FailedLogin]);
+const LoginMessage = Schema.Union([
+  ChangedLoginField,
+  ChoseLoginStep,
+  FocusedLoginField,
+  SubmittedLogin,
+  SentLoginCode,
+  FailedLogin,
+]);
 export type LoginMessage = typeof LoginMessage.Type;
 export const isLoginMessage = tagGuard(LoginMessage);
 
@@ -119,13 +129,14 @@ export const SignOut = Command.define("SignOut", {
 
 const SignIn = Schema.Struct({ ...LoginForm, passkey: Schema.Boolean });
 
-/** With neither a code nor a password typed the server mails a code and answers
- *  with no content, except that a dev worker signs the reader in outright. */
+/** Asked with an email alone the server mails a code and answers with no content,
+ *  except that a dev worker signs the reader in outright. */
 const signIn = ({ step, email, password, code }: typeof SignIn.Type) =>
   Effect.gen(function* () {
     const { auth } = yield* bookclubClient;
     if (step === "code") return (yield* auth.verify({ payload: { email, code } })).body;
-    if (password !== "") return (yield* auth.passwordLogin({ payload: { email, password } })).body;
+    if (step === "password")
+      return (yield* auth.passwordLogin({ payload: { email, password } })).body;
     return (yield* auth.start({ payload: { email } }))?.body;
   });
 
@@ -142,6 +153,13 @@ export const SubmitLogin = Command.define("SubmitLogin", {
     }).pipe(Effect.catch((error) => Effect.succeed(FailedLogin({ error: apiErrorCode(error) })))),
 });
 
+const FocusLoginField = Command.define("FocusLoginField", {
+  args: { field: LoginField },
+  messages: [FocusedLoginField],
+  execute: ({ field }) =>
+    Dom.focus(`#login-${field}`).pipe(Effect.ignore, Effect.as(FocusedLoginField())),
+});
+
 /** A sign-in that vanishes instantly reads as a failure, so the success note
  *  stays up for a beat before the modal goes away. */
 export const CloseLoginAfterSuccess = Command.define("CloseLoginAfterSuccess", {
@@ -156,103 +174,113 @@ export const updateLogin = (
   switch (message._tag) {
     case "ChangedLoginField":
       return [{ ...model, [message.field]: message.value }, []];
+    case "ChoseLoginStep": {
+      const { step } = message;
+      return [
+        { ...model, step, password: "", code: "", error: null },
+        [FocusLoginField({ field: step })],
+      ];
+    }
+    case "FocusedLoginField":
+      return [model, []];
     case "SubmittedLogin": {
       const { step, email, password, code } = model;
+      if (model.busy) return [model, []];
+      // The server looks up an account's passkeys by its email.
+      if (message.passkey && email === "") return [model, [FocusLoginField({ field: "email" })]];
       return [
         { ...model, busy: true, error: null },
         [SubmitLogin({ step, email, password, code, passkey: message.passkey })],
       ];
     }
     case "SentLoginCode":
-      return [{ ...model, step: "code", busy: false }, []];
+      return [{ ...model, step: "code", busy: false }, [FocusLoginField({ field: "code" })]];
     case "FailedLogin":
       return [{ ...model, busy: false, error: loginErrorMessage(message.error) }, []];
   }
 };
 
-type LoginHtml<Message> = HtmlBuilder<Message | LoginMessage | typeof DismissedLogin.Type>;
+const SUBMITS = { email: "email me a code", password: "sign in", code: "sign in" };
 
-const emailStep = <Message>(model: LoginModel, h: LoginHtml<Message>): readonly (Html | null)[] => [
-  h.input([
-    h.Id("login-email"),
-    h.Type("email"),
-    // `webauthn` is what offers a passkey from the browser's own autofill.
-    h.Autocomplete("username webauthn"),
-    h.AriaLabel("Email address"),
-    h.Placeholder("you@example.com"),
-    h.Value(model.email),
-    h.OnInput((value) => ChangedLoginField({ field: "email", value })),
-  ]),
-  h.input([
-    h.Id("login-password"),
-    h.Type("password"),
-    h.Autocomplete("current-password"),
-    h.AriaLabel("Password (optional)"),
-    h.Placeholder("password (optional)"),
-    h.Value(model.password),
-    h.OnInput((value) => ChangedLoginField({ field: "password", value })),
-  ]),
-  h.button(
+/** The form itself, for a page to hold as well as the dialog. */
+export const loginFormView = <Message>(
+  model: LoginModel,
+  h: HtmlBuilder<Message | LoginMessage>,
+): Html => {
+  const { step } = model;
+  if (step === "done")
+    return h.p([h.Class("modal-success"), h.Role("status")], ["\u2713 Signed in"]);
+
+  const field = (
+    name: typeof LoginField.Type,
+    label: string,
+    attributes: readonly Attribute<Message | LoginMessage>[],
+  ): Html =>
+    h.label(
+      [h.Key(name)],
+      [
+        h.span([], [label]),
+        h.input([
+          h.Id(`login-${name}`),
+          h.Required(true),
+          h.Value(model[name]),
+          h.OnInput((value) => ChangedLoginField({ field: name, value })),
+          ...attributes,
+        ]),
+      ],
+    );
+  const choice = (label: string, onClick: LoginMessage, className?: string): Html =>
+    buttonView<Message | LoginMessage>(h, { className, disabled: model.busy, onClick }, [label]);
+
+  return h.form(
+    [h.Class("login-form"), h.AriaLabel("sign in"), h.OnSubmit(SubmittedLogin({ passkey: false }))],
     [
-      h.Type("submit"),
-      h.Class("primary"),
-      h.Title(model.password === "" ? "Send a sign-in code" : "Sign in with password"),
-      h.Disabled(model.busy || model.email === ""),
+      step === "code"
+        ? field("code", `Code sent to ${model.email}`, [
+            h.Type("text"),
+            h.InputMode("numeric"),
+            h.Autocomplete("one-time-code"),
+          ])
+        : field("email", "Email", [
+            h.Type("email"),
+            // `webauthn` is what offers a passkey from the browser's own autofill.
+            h.Autocomplete("username webauthn"),
+          ]),
+      step === "password"
+        ? field("password", "Password", [h.Type("password"), h.Autocomplete("current-password")])
+        : null,
+      model.error === null ? null : h.p([h.Class("login-error"), h.Role("alert")], [model.error]),
+      h.button(
+        [h.Type("submit"), h.Class("primary-button"), h.Disabled(model.busy)],
+        [SUBMITS[step]],
+      ),
+      step === "code"
+        ? choice(
+            "use a different email",
+            ChoseLoginStep({ step: "email" }),
+            "login-link plain-button",
+          )
+        : h.div(
+            [h.Class("login-choices")],
+            [
+              step === "email"
+                ? choice("use a password", ChoseLoginStep({ step: "password" }))
+                : choice("use a code", ChoseLoginStep({ step: "email" })),
+              passkeysSupported()
+                ? choice("use a passkey", SubmittedLogin({ passkey: true }))
+                : null,
+            ],
+          ),
     ],
-    [model.password === "" ? "send code" : "sign in"],
-  ),
-  passkeysSupported()
-    ? buttonView(
-        h,
-        {
-          className: "login-passkey plain-button",
-          title: "Sign in with a passkey",
-          disabled: model.busy || model.email === "",
-          onClick: SubmittedLogin({ passkey: true }),
-        },
-        ["use a passkey"],
-      )
-    : null,
-];
+  );
+};
 
-const codeStep = <Message>(model: LoginModel, h: LoginHtml<Message>): readonly Html[] => [
-  h.p([h.Class("modal-note")], [`Enter the code we sent to ${model.email}.`]),
-  h.input([
-    h.Id("login-code"),
-    h.Type("text"),
-    h.InputMode("numeric"),
-    h.AriaLabel("Verification code"),
-    h.Placeholder("6-digit code"),
-    h.Value(model.code),
-    h.OnInput((value) => ChangedLoginField({ field: "code", value })),
-  ]),
-  h.button(
-    [
-      h.Type("submit"),
-      h.Class("primary"),
-      h.Title("Verify code"),
-      h.Disabled(model.busy || model.code === ""),
-    ],
-    ["verify"],
-  ),
-];
-
-export const loginView = <Message>(model: LoginModel, h: LoginHtml<Message>): Html =>
+export const loginView = <Message>(
+  model: LoginModel,
+  h: HtmlBuilder<Message | LoginMessage | typeof DismissedLogin.Type>,
+): Html =>
   modalView<Message | LoginMessage | typeof DismissedLogin.Type>(
     { title: "sign in", onClose: DismissedLogin() },
     h,
-    [
-      h.div(
-        [h.Class("modal-body")],
-        [
-          model.step === "done"
-            ? h.p([h.Class("modal-success")], ["\u2713 Sign in successful"])
-            : h.form(
-                [h.OnSubmit(SubmittedLogin({ passkey: false }))],
-                model.step === "email" ? emailStep(model, h) : codeStep(model, h),
-              ),
-          model.error === null ? null : h.p([h.Class("login-error")], [model.error]),
-        ],
-      ),
-    ],
+    [h.div([h.Class("modal-body")], [loginFormView(model, h)])],
   );
