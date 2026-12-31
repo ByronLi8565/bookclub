@@ -13,6 +13,7 @@ import {
   openClub,
   openClubDialog,
   openWorkspace,
+  rename,
   pickUpload,
   seedWorkspace,
   uploadBook,
@@ -158,8 +159,8 @@ for (const mobile of [false, true]) {
       });
     }
     await openWorkspace(page, ref);
-    await page.getByRole("button", { name: "switch book", exact: true }).click();
-    const menu = page.locator(".reader-bar").getByRole("menu");
+    await page.getByTitle("Switch book").click();
+    const menu = page.locator(".topbar").getByRole("menu");
     await expect(menu).toBeVisible();
     const bounds = await menu.boundingBox();
     expect(bounds!.y + bounds!.height, "the dropdown fits within the viewport").toBeLessThanOrEqual(
@@ -179,8 +180,8 @@ for (const mobile of [false, true]) {
     await expect(menu).toHaveCount(0);
     await expect(page.locator(".reader-title")).toHaveText("Library book 14");
     await expect(page.locator(books.pdf.ready).first()).toBeVisible();
-    await page.getByRole("button", { name: "switch book", exact: true }).click();
-    await menu.getByRole("menuitem", { name: "+ Add a book", exact: true }).click();
+    await page.getByTitle("Switch book").click();
+    await menu.getByRole("menuitem", { name: "Add a book", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "add a book" })).toBeVisible();
   });
 }
@@ -509,14 +510,10 @@ test("Reader · a saved non-linear EPUB position falls forward to reading order"
 test("Naming · club and book renames survive a reload", async ({ page }) => {
   await openClub(page);
 
-  await page.getByTitle("Double-click to rename the club").dblclick();
-  await page.getByLabel("club name").fill("Renamed Reading Club");
-  await page.getByLabel("club name").press("Enter");
+  await rename(page, "club", "Renamed Reading Club");
   await expect(page.getByRole("heading", { name: "Renamed Reading Club" })).toBeVisible();
 
-  await page.getByTitle("Double-click to rename the book").dblclick();
-  await page.getByLabel("book title").fill("The Whale");
-  await page.getByLabel("book title").press("Enter");
+  await rename(page, "book", "The Whale");
   await expect(page.getByText("The Whale", { exact: true })).toBeVisible();
 
   await page.reload();

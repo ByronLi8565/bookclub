@@ -14,7 +14,7 @@ import { pdfNoteOp } from "../src/fixtures.ts";
 
 async function noteOnEpub(page: Page, passage: number, text: string): Promise<void> {
   await selectEpubText(page, passage);
-  await page.locator(".pager-add-note").first().tap();
+  await page.getByTitle("Add a note on this selection").tap();
   const editor = composer(page).locator(".note-editor-input");
   await expect(editor, "the composer is ready for typing").toBeFocused();
   await expect(composer(page), "and wholly on screen").toBeInViewport({ ratio: 1 });

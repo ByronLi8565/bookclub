@@ -191,7 +191,11 @@ export const enterDialogStream: Stream.Stream<never> = Stream.unwrap(
 /** Hands the keyboard back to whatever opened a dialog, unless something else took it. */
 export const returnFocusStream: Stream.Stream<never> = Stream.unwrap(
   Effect.acquireRelease(
-    Effect.sync(() => document.activeElement),
+    Effect.sync(() => {
+      const active = document.activeElement;
+      // A menu closes behind the dialog its item opened, leaving only its button.
+      return active?.closest(".more-menu")?.querySelector("button") ?? active;
+    }),
     (opener) =>
       Render.afterPaint.pipe(
         Effect.andThen(

@@ -1,10 +1,4 @@
 aside.note-panel[aria-label=Notes]
-  div.note-panel-toolbar
-    h2.label
-      "Notes"
-    button.icon-button[type=button aria-expanded=false title=Note filters]
-      svg[aria-hidden]
-        path
   div.note-list
     output.loading.loading--note-panel[aria-label=Loading aria-live=polite]
       span.loading-text

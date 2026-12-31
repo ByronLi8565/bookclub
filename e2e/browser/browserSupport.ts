@@ -168,7 +168,7 @@ export async function openWorkspace(
 ): Promise<void> {
   await page.goto(`/clubs/${ref}`);
   await eventually(page.locator(ready)).toBeVisible();
-  await eventually(page.getByRole("heading", { name: "Notes" })).toBeVisible();
+  await eventually(page.locator(".note-panel")).toBeVisible();
   await expect(page.locator(".split-divider, .pager-tabs").first()).toBeVisible();
 }
 
@@ -184,17 +184,29 @@ export async function openClubDialog(
   page: Page,
   tab: "People" | "Books" | "Images",
 ): Promise<Locator> {
-  await page.getByTitle("Club", { exact: true }).click();
+  if (page.viewportSize()!.width > 720) await page.getByTitle("Club", { exact: true }).click();
+  else {
+    await page.getByTitle("More", { exact: true }).click();
+    await page.getByRole("menuitem", { name: "People" }).click();
+  }
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: tab }).click();
   return dialog;
+}
+
+/** A club keeps settings in its menu; home shows the button itself. */
+export async function clickSettings(page: Page): Promise<void> {
+  const opener = page.locator('.topbar [title="More"], .home-settings-button').first();
+  await opener.click();
+  const item = page.getByRole("menuitem", { name: "Settings" });
+  if ((await opener.getAttribute("title")) === "More") await item.click();
 }
 
 export async function openSettings(
   page: Page,
   tab: "Account" | "You" | "Notes" | "Reading" | "Theme",
 ): Promise<Locator> {
-  await page.getByTitle("Settings", { exact: true }).click();
+  await clickSettings(page);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("tab", { name: tab }).click();
   return dialog;
@@ -204,6 +216,25 @@ export async function switchBook(page: Page, book: Book): Promise<void> {
   await page.getByTitle("Switch book").click();
   await page.getByTitle(new RegExp(`Open ${book.title}`, "u")).click();
   await eventually(page.locator(book.ready)).toBeVisible();
+}
+
+/** Zoom or text size, fit and layout, which on a phone are in the header's one menu. */
+export async function openViewControls(page: Page): Promise<void> {
+  if (await page.locator(".view-controls").isVisible()) return;
+  await page
+    .locator('[title="Text size and layout"], .more-menu:not(.topbar-club *) > button')
+    .first()
+    .click();
+  await expect(page.locator(".view-controls")).toBeVisible();
+}
+
+/** Renames from the book menu: the menu's entry, the field it opens, and the new name. */
+export async function rename(page: Page, kind: "club" | "book", name: string): Promise<void> {
+  await page.getByTitle("Switch book").click();
+  await page.getByRole("menuitem", { name: `Rename ${kind}` }).click();
+  const field = page.getByLabel(`${kind === "club" ? "club name" : "book title"}`);
+  await field.fill(name);
+  await field.press("Enter");
 }
 
 /** Picks a file in the open "Add a book" dialog, as far as its inspection. */
@@ -345,7 +376,7 @@ export function currentPage(page: Page): Promise<number | null> {
 
 export async function turnForward(page: Page): Promise<number | null> {
   const before = await currentPage(page);
-  await page.getByTitle("Next page").click();
+  await page.locator(".reader-page-turn--next").click();
   await eventually.poll(() => currentPage(page)).not.toBe(before);
   return currentPage(page);
 }

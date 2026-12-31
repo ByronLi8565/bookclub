@@ -1,18 +1,23 @@
 header.topbar
-  a.topbar-home[aria-label=back to your clubs href=/]
-    "‹"
-  h1[title=Double-click to rename the club]
-    "Club Alpha"
-  button.presence-indicator[type=button aria-label=Club, 2 online: Reader One, Reader Two title=Club]
-    span.invite-avatar[aria-hidden]
-      "R"
-      span.presence-pip
-    span.invite-avatar[aria-hidden]
-      "R"
-      span.presence-pip
-  button.icon-button.settings-button[type=button aria-label=settings title=Settings]
-    svg[aria-hidden]
-      circle
-      path
-  button.workspace-info-button[type=button aria-label=open info title=About & release log]
-    "i"
+  div.topbar-reader
+    a.topbar-home[aria-label=back to your clubs href=/]
+      "‹"
+    div.topbar-titles
+      h1.truncate
+        "Club Alpha"
+    span.spacer
+  div.topbar-club
+    h2.label
+      "Notes"
+    span.spacer
+    button.presence-indicator[type=button aria-label=Club, 2 online: Reader One, Reader Two title=Club]
+      span.invite-avatar[aria-hidden]
+        "R"
+        span.presence-pip
+      span.invite-avatar[aria-hidden]
+        "R"
+        span.presence-pip
+    div.more-menu.reader-menu
+      button.tool[type=button aria-label=More aria-expanded=false title=More]
+        svg[aria-hidden]
+          path

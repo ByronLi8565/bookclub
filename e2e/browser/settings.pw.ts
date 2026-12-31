@@ -5,8 +5,8 @@ test("Settings · beside the book, from the keyboard, a theme shows as it is cho
   page,
 }) => {
   await openClub(page);
-  const opener = page.getByTitle("Settings", { exact: true });
-  await opener.focus();
+  await page.getByTitle("More", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).focus();
   await page.keyboard.press("Enter");
   const settings = page.getByRole("dialog", { name: "Settings" });
   const tab = (name: string) => settings.getByRole("tab", { name });
@@ -24,6 +24,7 @@ test("Settings · beside the book, from the keyboard, a theme shows as it is cho
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(36, 36, 36)");
   await expect(page.locator(books.pdf.ready).first(), "the book stays in view").toBeVisible();
   expect(await currentPage(page), "the arrow chose a theme and turned no page").toBe(firstPage);
+  await expect(page.getByRole("menu", { name: "More" }), "their menu is gone").toHaveCount(0);
   await turnForward(page);
   await expect(settings, "the book can be used beside them").toBeVisible();
 
@@ -34,8 +35,10 @@ test("Settings · beside the book, from the keyboard, a theme shows as it is cho
 
 test("Settings · leaving returns the keyboard to what opened them", async ({ page }) => {
   await openClub(page);
-  const opener = page.getByTitle("Settings", { exact: true });
+  const opener = page.getByTitle("More", { exact: true });
   await opener.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Settings" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("tab", { name: "You" })).toBeFocused();
   await page.keyboard.press("Escape");

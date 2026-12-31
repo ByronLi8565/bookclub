@@ -76,7 +76,8 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await eventually(page.locator(".page-count")).toContainText("/");
   await expect(page.locator(".split-pane")).toHaveCount(2);
   await expect(page.locator(".split-divider")).toBeVisible();
-  await page.getByRole("button", { name: "open info" }).click();
+  await page.getByTitle("More", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "About" }).click();
   await expect(page.locator("dialog.modal.home-info-panel[open]")).toBeVisible();
   await page.getByRole("button", { name: "close" }).click();
   await expect(page.locator("dialog.modal")).toHaveCount(0);

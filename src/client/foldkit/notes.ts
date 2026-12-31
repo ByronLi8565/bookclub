@@ -42,7 +42,6 @@ import {
 import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
 import { buttonView } from "./button.ts";
 import { confirmRowView } from "./confirmRow.ts";
-import { filterIconView } from "./icons.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { dialogKeyStream, pressOutsideModalStream } from "./modal.ts";
@@ -563,7 +562,13 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
           ? "all-books"
           : model.scope;
       return [
-        { ...model, scope, filterInput: "", filterTerms: [...model.filterTerms, message.term] },
+        {
+          ...model,
+          scope,
+          filterOpen: true,
+          filterInput: "",
+          filterTerms: [...model.filterTerms, message.term],
+        },
         [],
       ];
     }
@@ -725,6 +730,11 @@ export const notesHighlights = (
   ]
     .filter((highlight) => highlight.sourceId === sourceId)
     .map((highlight) => ({ id: highlight.id, anchor: highlight.anchor }));
+
+export const notesInScope = ({ notes, scope }: NotesModel, sourceId: string): readonly Note[] =>
+  notes.filter(
+    (note) => note.deletedAt === null && (scope === "all-books" || note.sourceId === sourceId),
+  );
 
 /** `initials` show in place of a missing picture. */
 export interface AuthorAvatar {
@@ -1305,25 +1315,6 @@ const filterRowView = <Message>(
   );
 };
 
-/** Holds the filter icon until the club's header does. */
-const toolbarView = <Message>(model: NotesModel, h: HtmlBuilder<Message | NotesMessage>): Html =>
-  h.div(
-    [h.Key("toolbar"), h.Class("note-panel-toolbar")],
-    [
-      h.h2([h.Class("label")], ["Notes"]),
-      buttonView(
-        h,
-        {
-          className: "icon-button",
-          title: "Note filters",
-          onClick: ToggledNoteFilter(),
-          attributes: [h.AriaExpanded(isNoteFilterOpen(model))],
-        },
-        [filterIconView(h)],
-      ),
-    ],
-  );
-
 export const notesView = <Message>(
   model: NotesModel,
   context: NotesViewContext<Message>,
@@ -1365,7 +1356,6 @@ export const notesView = <Message>(
   return h.aside(
     [h.Class("note-panel"), h.AriaLabel("Notes")],
     [
-      toolbarView(model, h),
       isNoteFilterOpen(model) ? filterRowView(model, bookTitles, h) : null,
       h.div(
         [h.Key("list"), h.Class("note-list")],

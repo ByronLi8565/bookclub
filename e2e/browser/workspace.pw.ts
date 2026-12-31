@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { books, currentPage, openClub, test } from "./browserSupport.ts";
+import { books, currentPage, openClub, rename, test } from "./browserSupport.ts";
 
 test("Workspace · a global toast is rendered exactly once", async ({ page }) => {
   const { ref } = await openClub(page);
@@ -7,9 +7,7 @@ test("Workspace · a global toast is rendered exactly once", async ({ page }) =>
     route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"failed"}' }),
   );
 
-  await page.getByTitle("Double-click to rename the club").dblclick();
-  await page.getByLabel("club name").fill("A rename that will fail");
-  await page.getByLabel("club name").press("Enter");
+  await rename(page, "club", "A rename that will fail");
 
   await expect(page.locator(".toast-viewport")).toHaveCount(1);
   await expect(page.locator(".toast").filter({ hasText: "Something went wrong" })).toHaveCount(1);
@@ -109,7 +107,7 @@ for (const { kind, book, drift } of [
 
     await page.getByTitle("Show notes").click();
     await expect(page.getByTitle("Show notes")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
+    await expect(page.getByTitle("Note filters")).toBeVisible();
     await page.getByTitle("Show reader").click();
     await expect(rendition).toBeVisible();
 
@@ -117,6 +115,9 @@ for (const { kind, book, drift } of [
     await expect(page.locator(".split"), "returning to desktop restores both panes").toBeVisible();
     await expect(page.locator(".split-pane")).toHaveCount(2);
     await expect(rendition, "the open book survives desktop restore").toBeVisible();
-    await expectSamePlace("desktop restoration keeps the same reading page");
+    // The phone's count of the pages can still be showing until this layout has its own.
+    await expect(() => expectSamePlace("desktop restoration keeps the same reading page")).toPass({
+      timeout: 15_000,
+    });
   });
 }

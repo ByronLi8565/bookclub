@@ -1,6 +1,6 @@
 import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Mount, Subscription } from "foldkit";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
+import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { HighlightAnchor, QuoteSelector } from "../../shared/types/notes.ts";
 import { BOOKMARK_COLORS, BookmarkColor, StoredBookmark } from "../../shared/types/bookmarks.ts";
@@ -22,7 +22,16 @@ import {
   restorePosition,
   type ReaderRef,
 } from "../logic/settings/readingPositions.ts";
+import { anchorOf, pageOf, type NotePlace } from "../logic/reader/places.ts";
 import { buttonView } from "./button.ts";
+import {
+  arrowIconView,
+  bookmarkIconView,
+  listIconView,
+  notesPaneIconView,
+  searchIconView,
+} from "./icons.ts";
+import { inlineEditView } from "./inlineEdit.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import type { CommandBinding, UserCommand } from "./userCommands.ts";
@@ -62,17 +71,19 @@ export const ReaderSelection = Schema.Struct({
 });
 export type ReaderSelection = typeof ReaderSelection.Type;
 
-/** First the surrounding app chrome hides, then the reader's own toolbar. */
-export const ChromeLevel = Schema.Literals([0, 1, 2]);
-export type ChromeLevel = typeof ChromeLevel.Type;
-
 export const ReaderPane = Schema.Literals(["reader", "notes"]);
 export type ReaderPane = typeof ReaderPane.Type;
 
-export const stepChrome = (level: ChromeLevel, direction: "hide" | "show"): ChromeLevel => {
-  const next = level + (direction === "hide" ? 1 : -1);
-  return next <= 0 ? 0 : next >= 2 ? 2 : 1;
-};
+const ReaderMenu = Schema.Literals(["books", "bookmark", "view", "places"]);
+
+/** An entry of the book's own contents. */
+export const Chapter = Schema.Struct({
+  title: Schema.String,
+  depth: Schema.Number,
+  anchor: HighlightAnchor,
+  page: Schema.NullOr(Schema.Number),
+});
+export type Chapter = typeof Chapter.Type;
 
 export const ReaderSnapshotImage = Schema.Struct({
   dataUrl: Schema.String,
@@ -82,11 +93,9 @@ export const ReaderSnapshotImage = Schema.Struct({
 export type ReaderSnapshotImage = typeof ReaderSnapshotImage.Type;
 
 export const ReaderWorkspace = Schema.Struct({
-  bookMenuOpen: Schema.Boolean,
+  openMenu: Schema.NullOr(ReaderMenu),
   renamingBook: Schema.Boolean,
   bookTitleDraft: Schema.String,
-  bookmarkMenuOpen: Schema.Boolean,
-  bookmarkJumpMenuOpen: Schema.Boolean,
   groupRef: Schema.String,
   sourceId: Schema.String,
   kind: SourceKind,
@@ -131,7 +140,13 @@ export const ReaderWorkspace = Schema.Struct({
   searchMarked: Schema.Boolean,
   highlights: Schema.Array(ReaderHighlight),
   selection: Schema.NullOr(ReaderSelection),
-  chromeLevel: ChromeLevel,
+  barsHidden: Schema.Boolean,
+  /** Whether this view of the book shows its progress bar. Null follows the preference. */
+  progressShown: Schema.NullOr(Schema.Boolean),
+  /** A page being typed or dragged to. */
+  pageDraft: Schema.NullOr(Schema.String),
+  /** Read from the book when its list is first opened. */
+  chapters: Schema.NullOr(Schema.Array(Chapter)),
   pane: ReaderPane,
   snapshot: Schema.NullOr(ReaderSnapshotImage),
   error: Schema.NullOr(Schema.String),
@@ -160,16 +175,23 @@ export const SteppedReaderZoom = m("SteppedReaderZoom", {
 });
 export const TurnedReaderPage = m("TurnedReaderPage", {
   direction: Schema.Literals(["next", "previous"]),
+  /** Skips scrolling through the page first. */
+  whole: Schema.optionalKey(Schema.Boolean),
 });
+/** Asks for the page typed or slid to: the draft, as `update` last heard it. */
+export const SubmittedPageDraft = m("SubmittedPageDraft");
+export const ChangedPageDraft = m("ChangedPageDraft", { page: Schema.NullOr(Schema.String) });
+export const LoadedChapters = m("LoadedChapters", {
+  sourceId: Schema.String,
+  chapters: Schema.Array(Chapter),
+});
+export const ShowedReaderProgress = m("ShowedReaderProgress", { shown: Schema.Boolean });
 export const ShowedReaderHighlights = m("ShowedReaderHighlights", {
   highlights: Schema.Array(ReaderHighlight),
 });
-export const SteppedReaderChrome = m("SteppedReaderChrome", {
-  direction: Schema.Literals(["hide", "show"]),
-});
 const SEARCH_RESULTS_PAGE = 100;
 
-export const ToggledReaderChrome = m("ToggledReaderChrome");
+export const ToggledReaderBars = m("ToggledReaderBars");
 export const SwitchedReaderPane = m("SwitchedReaderPane", { pane: ReaderPane });
 export const IdentifiedReaderSession = m("IdentifiedReaderSession", {
   userId: Schema.String,
@@ -205,8 +227,6 @@ export const SettledReaderPosition = m("SettledReaderPosition");
 export const PressedBookmarkButton = m("PressedBookmarkButton");
 export const ChangedBookmarkColor = m("ChangedBookmarkColor", { color: BookmarkColor });
 export const RemovedBookmark = m("RemovedBookmark");
-export const ToggledBookmarkJumpMenu = m("ToggledBookmarkJumpMenu");
-export const JumpedToBookmarkColor = m("JumpedToBookmarkColor", { color: BookmarkColor });
 export const RestoredReaderBookmarks = m("RestoredReaderBookmarks", {
   ...readerAccountScope,
   bookmarks: Schema.Array(StoredBookmark),
@@ -220,7 +240,7 @@ export const CommittedReaderSelection = m("CommittedReaderSelection", {
 });
 export const DismissedReaderSelection = m("DismissedReaderSelection");
 export const RequestedFitToText = m("RequestedFitToText");
-export const ToggledBookMenu = m("ToggledBookMenu");
+export const ToggledReaderMenu = m("ToggledReaderMenu", { menu: ReaderMenu });
 export const ClosedReaderMenus = m("ClosedReaderMenus");
 export const StartedBookRename = m("StartedBookRename", { title: Schema.String });
 export const ChangedBookTitleDraft = m("ChangedBookTitleDraft", { title: Schema.String });
@@ -267,9 +287,12 @@ export const ReaderMessage = Schema.Union([
   ChangedReaderLayout,
   SteppedReaderZoom,
   TurnedReaderPage,
+  SubmittedPageDraft,
+  ChangedPageDraft,
+  LoadedChapters,
+  ShowedReaderProgress,
   ShowedReaderHighlights,
-  SteppedReaderChrome,
-  ToggledReaderChrome,
+  ToggledReaderBars,
   SwitchedReaderPane,
   IdentifiedReaderSession,
   ClearedReaderIdentity,
@@ -279,14 +302,12 @@ export const ReaderMessage = Schema.Union([
   PressedBookmarkButton,
   ChangedBookmarkColor,
   RemovedBookmark,
-  ToggledBookmarkJumpMenu,
-  JumpedToBookmarkColor,
   RestoredReaderBookmarks,
   ShowedReaderSnapshot,
   CommittedReaderSelection,
   DismissedReaderSelection,
   RequestedFitToText,
-  ToggledBookMenu,
+  ToggledReaderMenu,
   ClosedReaderMenus,
   StartedBookRename,
   ChangedBookTitleDraft,
@@ -331,26 +352,21 @@ export const readerUserCommands = (
     });
   const isEpub = reader.kind === "epub";
 
-  offer(
-    "reader.chrome-hide",
-    "Hide a level of reader controls",
-    SteppedReaderChrome({ direction: "hide" }),
-  );
-  offer(
-    "reader.chrome-show",
-    "Show a level of reader controls",
-    SteppedReaderChrome({ direction: "show" }),
-  );
   offer("reader.search", "Search in book", OpenedReaderSearch());
   offer(
     "reader.books",
-    reader.bookMenuOpen ? "Close book menu" : "Choose a book",
-    ToggledBookMenu(),
+    reader.openMenu === "books" ? "Close book menu" : "Choose a book",
+    ToggledReaderMenu({ menu: "books" }),
   );
   offer(
     "reader.chrome",
-    reader.chromeLevel === 0 ? "Hide reader controls" : "Show reader controls",
-    ToggledReaderChrome(),
+    reader.barsHidden ? "Show controls" : "Hide controls",
+    ToggledReaderBars(),
+  );
+  offer(
+    reader.barsHidden ? "reader.chrome-show" : "reader.chrome-hide",
+    reader.barsHidden ? "Show bars" : "Hide bars",
+    ToggledReaderBars(),
   );
   if (reader.loading || reader.error !== null) return commands;
   if (!reader.atEnd) offer("reader.next", "Next page", TurnedReaderPage({ direction: "next" }));
@@ -366,6 +382,9 @@ export const readerUserCommands = (
     isEpub ? "Decrease text size" : "Zoom out",
     SteppedReaderZoom({ direction: "out" }),
   );
+  offer("reader.places", "Contents, bookmarks and notes", ToggledReaderMenu({ menu: "places" }), {
+    keywords: ["chapters", "jump to bookmark", "go to page"],
+  });
   offer("reader.bookmark", "Add or edit bookmark", PressedBookmarkButton(), {
     keywords: ["save place"],
   });
@@ -399,16 +418,22 @@ export const loadBookBytes = async (sourceId: string, groupRef: string): Promise
   return file.arrayBuffer();
 };
 
-/** What the reader bar needs from the club around it: which books there are,
+/** What the reader's controls need from the club around it: which books there are,
  *  and what selecting, renaming or adding one means to the host. */
 export interface ReaderViewContext<Message> {
   readonly books: readonly SourceSummary[];
   readonly title: string | null;
   readonly onSelectBook: (sourceId: string) => Message;
   readonly onRenameBook: ((sourceId: string, title: string) => Message) | null;
+  readonly onRenameClub: Message | null;
   readonly onAddBook: Message | null;
+  readonly onChangeLayout: (layout: PdfPageLayout) => Message;
   readonly onCommand: (id: string) => Message;
-  readonly readerOnlyControl: { readonly expanded: boolean; readonly onToggle: Message } | null;
+  readonly narrow: boolean;
+  /** Null where the notes have no pane beside the book. */
+  readonly notesHidden: boolean | null;
+  readonly progressShown: boolean;
+  readonly notePlaces: readonly NotePlace[];
   /** Only an EPUB session needs this at mount time — its content lives in an
    *  iframe the app's `:root` custom properties can't reach. A later theme
    *  change is pushed in through `ApplyReaderColors` instead of a remount. */
@@ -421,24 +446,32 @@ const named = (text: string) => ({ title: text, ariaLabel: text });
 
 const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
-const pathIcon = <Message>(
-  h: ReaderBuilder<Message>,
-  path: string,
-  strokeWidth: string,
-  joins: readonly Attribute<Message | ReaderMessage>[],
-  color: string | null = null,
+/** A borderless icon in the header or the progress bar. */
+export const toolView = <Message>(
+  h: HtmlBuilder<Message>,
+  tool: {
+    readonly title: string;
+    readonly onClick: Message;
+    readonly expanded?: boolean;
+    readonly pressed?: boolean;
+    readonly disabled?: boolean;
+    readonly className?: string;
+  },
+  icon: Html | string,
 ): Html =>
-  h.svg(
-    [h.ViewBox("0 0 24 24"), h.AriaHidden(true)],
-    [
-      h.path([
-        h.D(path),
-        h.Fill(color ?? "none"),
-        h.Stroke(color ?? "currentColor"),
-        h.StrokeWidth(strokeWidth),
-        ...joins,
-      ]),
-    ],
+  buttonView(
+    h,
+    {
+      ...named(tool.title),
+      className: tool.className === undefined ? "tool" : `tool ${tool.className}`,
+      disabled: tool.disabled,
+      onClick: tool.onClick,
+      attributes: [
+        ...(tool.expanded === undefined ? [] : [h.AriaExpanded(tool.expanded)]),
+        ...(tool.pressed === undefined ? [] : [h.AriaPressed(String(tool.pressed))]),
+      ],
+    },
+    [icon],
   );
 
 /** A stored title, else the open book's parsed one, else the kind and a short id. */
@@ -448,106 +481,86 @@ const bookLabel = (book: SourceSummary, activeTitle: string | null, isActive: bo
     ? activeTitle
     : `${book.kind.toUpperCase()} · ${book.id.slice(0, 8)}`);
 
-const bookTitleView = <Message>(
-  reader: ReaderWorkspace,
-  context: ReaderViewContext<Message>,
-  label: string,
-  h: ReaderBuilder<Message>,
-): Html => {
-  const rename = context.onRenameBook;
-  if (rename === null || label === "") return h.span([h.Class("reader-title")], [label]);
-  if (!reader.renamingBook)
-    return h.span(
-      [
-        h.Class("reader-title"),
-        h.Title("Double-click to rename the book"),
-        h.OnDoubleClick(StartedBookRename({ title: label })),
-      ],
-      [label],
-    );
-  const save = rename(reader.sourceId, reader.bookTitleDraft.trim());
-  return h.input([
-    h.Class("reader-title-edit"),
-    h.Autofocus(true),
-    h.AriaLabel("book title"),
-    h.Value(reader.bookTitleDraft),
-    h.OnInput((title) => ChangedBookTitleDraft({ title })),
-    h.OnBlur(save),
-    h.OnKeyDownPreventDefault((key) =>
-      key === "Enter"
-        ? Option.some(save)
-        : key === "Escape"
-          ? Option.some(CancelledBookRename())
-          : Option.none(),
-    ),
-  ]);
-};
-
-const bookMenu = <Message>(
+export const bookMenuView = <Message>(
   reader: ReaderWorkspace,
   context: ReaderViewContext<Message>,
   h: ReaderBuilder<Message>,
 ): Html => {
-  const active = context.books.find((book) => book.id === reader.sourceId) ?? null;
+  const { books, onRenameBook, onRenameClub, onAddBook } = context;
+  const active = books.find((book) => book.id === reader.sourceId) ?? null;
   const label = active === null ? (context.title ?? "") : bookLabel(active, context.title, true);
-  const title = bookTitleView(reader, context, label, h);
-  if (context.books.length <= 1 && context.onAddBook === null) return title;
-  const bookItem = (book: SourceSummary) => {
-    const isActive = book.id === reader.sourceId;
-    const name = bookLabel(book, context.title, isActive);
-    return h.li(
-      [h.Key(book.id), h.Role("none")],
-      [
-        buttonView(
-          h,
-          {
-            className: isActive ? "book-menu-item is-active" : "book-menu-item",
-            title: `Open ${name}`,
-            onClick: context.onSelectBook(book.id),
-            attributes: [h.Role("menuitemradio"), h.AriaChecked(isActive)],
-          },
-          [name],
-        ),
-      ],
-    );
-  };
+  if (reader.renamingBook && onRenameBook !== null)
+    return inlineEditView<Message | ReaderMessage>(h, {
+      className: "topbar-title-edit",
+      label: "book title",
+      value: reader.bookTitleDraft,
+      onInput: (title) => ChangedBookTitleDraft({ title }),
+      onCommit: onRenameBook(reader.sourceId, reader.bookTitleDraft.trim()),
+      onCancel: CancelledBookRename(),
+    });
+  const title = h.span([h.Class("reader-title")], [label]);
+  const actions = [
+    onRenameBook === null || label === ""
+      ? null
+      : (["Rename book", StartedBookRename({ title: label })] as const),
+    onRenameClub === null ? null : (["Rename club", onRenameClub] as const),
+    onAddBook === null ? null : (["Add a book", onAddBook] as const),
+  ].filter((action) => action !== null);
+  if (books.length <= 1 && actions.length === 0) return title;
+  const open = reader.openMenu === "books";
   return h.div(
-    [h.Class("book-menu")],
+    [h.Class("book-menu reader-menu")],
     [
-      title,
       buttonView(
         h,
         {
-          className: "book-menu-arrow",
+          className: "book-button",
           title: "Switch book",
-          ariaLabel: "switch book",
           onClick: context.onCommand("reader.books"),
-          attributes: [h.AriaHasPopup("menu"), h.AriaExpanded(reader.bookMenuOpen)],
+          attributes: [h.AriaHasPopup("menu"), h.AriaExpanded(open)],
         },
-        ["\u25BE"],
+        [title, h.span([h.AriaHidden(true)], ["\u25BE"])],
       ),
-      reader.bookMenuOpen
+      open
         ? h.ul(
             [h.Class("book-menu-list"), h.Role("menu")],
             [
-              ...context.books.map(bookItem),
-              context.onAddBook === null
-                ? null
-                : h.li(
-                    [h.Key("add-book"), h.Role("none"), h.Class("book-menu-add")],
-                    [
-                      buttonView(
-                        h,
-                        {
-                          className: "book-menu-item",
-                          title: "Add a book",
-                          onClick: context.onAddBook,
-                          attributes: [h.Role("menuitem")],
-                        },
-                        ["+ Add a book"],
-                      ),
-                    ],
-                  ),
+              ...books.map((book) => {
+                const isActive = book.id === reader.sourceId;
+                const name = bookLabel(book, context.title, isActive);
+                return h.li(
+                  [h.Key(book.id), h.Role("none")],
+                  [
+                    buttonView(
+                      h,
+                      {
+                        className: isActive ? "book-menu-item is-active" : "book-menu-item",
+                        title: `Open ${name}`,
+                        onClick: context.onSelectBook(book.id),
+                        attributes: [h.Role("menuitemradio"), h.AriaChecked(isActive)],
+                      },
+                      [name],
+                    ),
+                  ],
+                );
+              }),
+              ...actions.map(([text, onClick]) =>
+                h.li(
+                  [h.Key(text), h.Role("none"), h.Class("book-menu-action")],
+                  [
+                    buttonView(
+                      h,
+                      {
+                        className: "book-menu-item",
+                        title: text,
+                        onClick,
+                        attributes: [h.Role("menuitem")],
+                      },
+                      [text],
+                    ),
+                  ],
+                ),
+              ),
             ],
           )
         : null,
@@ -555,48 +568,49 @@ const bookMenu = <Message>(
   );
 };
 
-const pageCount = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Message>): Html =>
-  reader.totalPages === 0
-    ? null
-    : h.span(
-        [h.Class("page-count"), h.Role("status")],
-        [
-          `${reader.page} / ${reader.totalPages}`,
-          reader.percentage > 0 ? ` · ${Math.round(reader.percentage * 100)}%` : "",
-        ],
-      );
-
-const readerZoom = <Message>(
+/** Zoom or text size, fit and layout. A phone never has room for two pages. */
+export const viewControlsView = <Message>(
   reader: ReaderWorkspace,
-  { onCommand }: ReaderViewContext<Message>,
+  { onCommand, onChangeLayout, narrow }: ReaderViewContext<Message>,
   h: ReaderBuilder<Message>,
-): Html[] => {
+): Html => {
   const isEpub = reader.kind === "epub";
   const shown = Number((isEpub ? reader.fontSizePoints : reader.zoomPercent).toPrecision(4));
   const zoomButton = (id: string, title: string, sign: string) =>
-    buttonView(h, { title, disabled: reader.loading, onClick: onCommand(id) }, [sign]);
-  return [
-    isEpub
-      ? null
-      : buttonView(
-          h,
-          {
-            ...named("Fit text to screen"),
-            className: "reader-fit",
-            disabled: reader.loading,
-            onClick: onCommand("reader.fit"),
-          },
-          [
-            pathIcon(h, "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", "2.5", [
-              h.StrokeLinecap("square"),
-              h.StrokeLinejoin("miter"),
-            ]),
-          ],
-        ),
-    zoomButton("reader.zoom-out", isEpub ? "Decrease text size" : "Zoom out", "\u2212"),
-    h.span([h.Class("font-size")], [`${shown}${isEpub ? " pt" : "%"}`]),
-    zoomButton("reader.zoom-in", isEpub ? "Increase text size" : "Zoom in", "+"),
-  ];
+    buttonView(h, { ...named(title), disabled: reader.loading, onClick: onCommand(id) }, [sign]);
+  const layoutButton = (layout: PdfPageLayout, text: string) =>
+    buttonView(
+      h,
+      {
+        onClick: onChangeLayout(layout),
+        attributes: [h.AriaPressed(String(reader.layout === layout))],
+      },
+      [text],
+    );
+  return h.div(
+    [h.Class("view-controls")],
+    [
+      h.div(
+        [h.Class("segments")],
+        [
+          zoomButton("reader.zoom-out", isEpub ? "Decrease text size" : "Zoom out", "\u2212"),
+          h.span([h.Class("font-size"), h.Role("status")], [`${shown}${isEpub ? " pt" : "%"}`]),
+          zoomButton("reader.zoom-in", isEpub ? "Increase text size" : "Zoom in", "+"),
+        ],
+      ),
+      isEpub
+        ? null
+        : buttonView(h, { disabled: reader.loading, onClick: onCommand("reader.fit") }, [
+            "Fit text to screen",
+          ]),
+      narrow
+        ? null
+        : h.div(
+            [h.Class("segments")],
+            [layoutButton("single", "One page"), layoutButton("auto", "Two pages")],
+          ),
+    ],
+  );
 };
 
 const searchExcerpt = <Message>(
@@ -720,123 +734,352 @@ const bookmarkAtCurrentPlace = (reader: ReaderWorkspace): StoredBookmark | null 
   );
 };
 
+const bookmarkColorView = <Message>(color: BookmarkColor, h: ReaderBuilder<Message>): Html =>
+  h.span(
+    [
+      h.Class("bookmark-color"),
+      h.Style({ background: `var(--bookmark-${color})` }),
+      h.AriaHidden(true),
+    ],
+    [],
+  );
+
+const placeView = <Message>(
+  h: ReaderBuilder<Message>,
+  place: {
+    readonly mark: Html;
+    readonly text: string;
+    readonly detail: string;
+    readonly onClick: ReaderMessage;
+    readonly depth?: number;
+    readonly current?: boolean;
+  },
+): Html =>
+  buttonView(
+    h,
+    {
+      className: "place",
+      onClick: place.onClick,
+      attributes: [
+        h.Style({ "--depth": String(place.depth ?? 0) }),
+        ...(place.current === true ? [h.AriaCurrent("location")] : []),
+      ],
+    },
+    [place.mark, h.span([h.Class("truncate")], [place.text]), h.span([], [place.detail])],
+  );
+
+const bookmarkPlacesView = <Message>(
+  reader: ReaderWorkspace,
+  h: ReaderBuilder<Message>,
+): readonly Html[] =>
+  liveBookmarks(reader).map(({ color, position }) =>
+    placeView(h, {
+      mark: bookmarkColorView(color, h),
+      text: capitalized(color),
+      detail:
+        position.kind === "epub" && reader.totalPages === 0
+          ? `${Math.round(position.percentage * 100)}%`
+          : String(pageOf(position, reader.totalPages)),
+      onClick: JumpedToHighlight({ sourceId: reader.sourceId, anchor: anchorOf(position) }),
+    }),
+  );
+
+const bookmarkMenuView = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Message>): Html => {
+  const saved = liveBookmarks(reader);
+  const current = bookmarkAtCurrentPlace(reader);
+  if (current === null)
+    return saved.length < BOOKMARK_COLORS.length
+      ? null
+      : h.div(
+          [h.Class("bookmark-menu")],
+          [
+            h.p([h.Role("alert")], ["All five bookmarks are in use."]),
+            ...bookmarkPlacesView(reader, h),
+          ],
+        );
+  const used = new Set(saved.map((bookmark) => bookmark.color));
+  return h.div(
+    [h.Class("bookmark-menu"), h.Role("menu"), h.AriaLabel("Edit bookmark")],
+    [
+      ...BOOKMARK_COLORS.map((color) =>
+        buttonView(
+          h,
+          {
+            disabled: used.has(color) && current.color !== color,
+            onClick: ChangedBookmarkColor({ color }),
+            attributes: [h.Role("menuitemradio"), h.AriaChecked(current.color === color)],
+          },
+          [bookmarkColorView(color, h), capitalized(color)],
+        ),
+      ),
+      buttonView(h, { onClick: RemovedBookmark(), attributes: [h.Role("menuitem")] }, [
+        "Remove bookmark",
+      ]),
+    ],
+  );
+};
+
 const bookmarkControls = <Message>(
   reader: ReaderWorkspace,
   { onCommand }: ReaderViewContext<Message>,
   h: ReaderBuilder<Message>,
 ): Html => {
   const current = bookmarkAtCurrentPlace(reader);
-  const saved = liveBookmarks(reader);
-  const used = new Set(saved.map((bookmark) => bookmark.color));
   const ready = reader.bookmarksStatus === "ready";
-  const canAdd = saved.length < BOOKMARK_COLORS.length;
-  const place = current === null ? "Bookmark this location" : "Edit this bookmark";
-  const label = ready ? place : "Loading bookmarks";
-  const title =
-    ready && current !== null
-      ? `Edit ${current.color} bookmark`
-      : ready && !canAdd
-        ? "All five bookmark colors are in use"
-        : label;
-  const colorDot = (color: BookmarkColor) =>
-    h.span(
-      [
-        h.Class("bookmark-color"),
-        h.Style({ background: `var(--bookmark-${color})` }),
-        h.AriaHidden(true),
-      ],
-      [],
+  const place = current === null ? "Bookmark this location" : `Edit ${current.color} bookmark`;
+  const open = reader.openMenu === "bookmark";
+  return h.div(
+    [h.Class("reader-menu")],
+    [
+      toolView(
+        h,
+        {
+          title: ready ? place : "Loading bookmarks",
+          className: "reader-bookmark-button",
+          disabled: !ready || reader.position === null,
+          expanded: open,
+          onClick: onCommand("reader.bookmark"),
+        },
+        bookmarkIconView(h, current === null ? null : `var(--bookmark-${current.color})`),
+      ),
+      open ? bookmarkMenuView(reader, h) : null,
+    ],
+  );
+};
+
+export const readerToolsView = <Message>(
+  reader: ReaderWorkspace,
+  context: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): readonly Html[] => {
+  const { onCommand, narrow, notesHidden } = context;
+  const viewing = reader.openMenu === "view";
+  return [
+    toolView(h, { title: "Find in book", onClick: onCommand("reader.search") }, searchIconView(h)),
+    bookmarkControls(reader, context, h),
+    narrow
+      ? null
+      : h.div(
+          [h.Class("reader-menu")],
+          [
+            toolView(
+              h,
+              {
+                title: "Text size and layout",
+                expanded: viewing,
+                onClick: ToggledReaderMenu({ menu: "view" }),
+              },
+              "Aa",
+            ),
+            viewing ? h.div([h.Class("popover")], [viewControlsView(reader, context, h)]) : null,
+          ],
+        ),
+    notesHidden === null
+      ? null
+      : toolView(
+          h,
+          {
+            title: notesHidden ? "Show notes" : "Hide notes",
+            onClick: onCommand("workspace.notes"),
+          },
+          notesPaneIconView(h),
+        ),
+  ];
+};
+
+const placesListView = <Message>(
+  reader: ReaderWorkspace,
+  { notePlaces }: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): Html => {
+  const goTo = (anchor: HighlightAnchor) =>
+    JumpedToHighlight({ sourceId: reader.sourceId, anchor });
+  const noMark = h.span([], []);
+  const chapters = reader.chapters ?? [];
+  const reading = chapters.findLast(({ page }) => page !== null && page <= reader.page);
+  const sections = [
+    ["Bookmarks", bookmarkPlacesView(reader, h)],
+    [
+      "Notes",
+      notePlaces.map(({ anchor, page, quote, authors }) => {
+        const names = authors.join(", ");
+        return placeView(h, {
+          mark: h.span([h.Class("note-pip"), h.AriaHidden(true)], []),
+          text: page === null ? quote : names,
+          detail: page === null ? names : String(page),
+          onClick: goTo(anchor),
+        });
+      }),
+    ],
+    [
+      "Contents",
+      chapters.map((chapter) =>
+        placeView(h, {
+          mark: noMark,
+          text: chapter.title,
+          detail: chapter.page === null ? "" : String(chapter.page),
+          depth: chapter.depth,
+          current: chapter === reading,
+          onClick: goTo(chapter.anchor),
+        }),
+      ),
+    ],
+  ] as const;
+  const filled = sections.filter(([, places]) => places.length > 0);
+  return h.nav(
+    [h.Class("popover places"), h.AriaLabel("Places in this book")],
+    filled.length === 0
+      ? [h.p([], [reader.chapters === null ? "\u2026" : "No contents, bookmarks or notes"])]
+      : filled.map(([heading, places]) =>
+          h.section([h.Key(heading)], [h.h3([h.Class("label")], [heading]), ...places]),
+        ),
+  );
+};
+
+const progressView = <Message>(
+  reader: ReaderWorkspace,
+  context: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): Html => {
+  const { page, totalPages, pageDraft } = reader;
+  const uncounted = totalPages === 0;
+  const listing = reader.openMenu === "places";
+  const turn = (direction: "next" | "previous", title: string, icon: Html, disabled: boolean) =>
+    toolView(h, { title, disabled, onClick: TurnedReaderPage({ direction, whole: true }) }, icon);
+  /** Where a page sits on the line, whose ends are the middle of the thumb. */
+  const at = (marked: number) => {
+    const share = totalPages <= 1 ? 0 : clamp((marked - 1) / (totalPages - 1), 0, 1);
+    return h.Style({ "--at": String(share) });
+  };
+  const markView = (
+    className: string,
+    marked: number,
+    title: string,
+    anchor: HighlightAnchor,
+    color?: BookmarkColor,
+  ) =>
+    buttonView(
+      h,
+      {
+        className,
+        title,
+        onClick: JumpedToHighlight({ sourceId: reader.sourceId, anchor }),
+        // The list beside the line offers the same places to a keyboard.
+        attributes: [h.Tabindex(-1), h.AriaHidden(true), at(marked)],
+      },
+      [color === undefined ? h.span([h.Class("note-pip")], []) : bookmarkColorView(color, h)],
     );
   return h.div(
-    [h.Class("reader-bookmarks")],
+    [h.Key("progress"), h.Class("reader-progress"), h.Role("group"), h.AriaLabel("Progress")],
+    [
+      turn("previous", "Previous page", arrowIconView(h, "left"), reader.loading || reader.atStart),
+      h.div(
+        [h.Class("reader-menu places-menu")],
+        [
+          toolView(
+            h,
+            {
+              title: "Contents, bookmarks and notes",
+              disabled: reader.loading,
+              expanded: listing,
+              onClick: ToggledReaderMenu({ menu: "places" }),
+            },
+            listIconView(h),
+          ),
+          listing ? placesListView(reader, context, h) : null,
+        ],
+      ),
+      h.span(
+        [h.Class("page-field")],
+        [
+          h.input([
+            h.AriaLabel("Page"),
+            h.InputMode("numeric"),
+            h.Disabled(uncounted),
+            h.Value(pageDraft ?? (uncounted ? "" : String(page))),
+            h.OnInput((value) => ChangedPageDraft({ page: value })),
+            h.OnBlur(ChangedPageDraft({ page: null })),
+            h.OnKeyDownPreventDefault((key) =>
+              key === "Enter" ? Option.some(SubmittedPageDraft()) : Option.none(),
+            ),
+          ]),
+          `/ ${uncounted ? "\u2026" : totalPages}`,
+        ],
+      ),
+      h.div(
+        [h.Class("progress-line")],
+        [
+          h.input([
+            h.Type("range"),
+            h.AriaLabel("Place in book"),
+            h.AriaValuetext(`Page ${page} of ${totalPages}`),
+            h.Min("1"),
+            h.Max(String(Math.max(1, totalPages))),
+            h.Disabled(uncounted),
+            h.Value(pageDraft ?? String(Math.max(1, page))),
+            h.OnInput((value) => ChangedPageDraft({ page: value })),
+            h.OnChange(() => SubmittedPageDraft()),
+          ]),
+          ...(uncounted
+            ? []
+            : [
+                ...context.notePlaces.flatMap(({ page: marked, authors, anchor }) =>
+                  marked === null
+                    ? []
+                    : markView(
+                        "progress-mark",
+                        marked,
+                        `Page ${marked}: ${authors.join(", ")}`,
+                        anchor,
+                      ),
+                ),
+                ...liveBookmarks(reader).map(({ color, position }) =>
+                  markView(
+                    "progress-mark progress-mark--bookmark",
+                    pageOf(position, totalPages),
+                    `${capitalized(color)} bookmark`,
+                    anchorOf(position),
+                    color,
+                  ),
+                ),
+              ]),
+        ],
+      ),
+      turn("next", "Next page", arrowIconView(h, "right"), reader.loading || reader.atEnd),
+    ],
+  );
+};
+
+/** All that is left when everything else is hidden. It stays while the progress
+ *  bar is open, to close it again. */
+const handleView = <Message>(
+  reader: ReaderWorkspace,
+  { onCommand, progressShown }: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): Html => {
+  const { barsHidden, page, totalPages } = reader;
+  const title = barsHidden
+    ? "Show controls"
+    : progressShown
+      ? "Hide progress bar"
+      : "Show progress bar";
+  return h.div(
+    [h.Key("handle"), h.Class("reader-handle")],
     [
       buttonView(
         h,
         {
-          className: "reader-bookmark-button",
           title,
-          ariaLabel: label,
-          disabled: !ready || reader.position === null || (current === null && !canAdd),
-          onClick: onCommand("reader.bookmark"),
-          attributes: [h.AriaExpanded(reader.bookmarkMenuOpen)],
+          onClick: onCommand(barsHidden ? "reader.chrome" : "reader.progress"),
+          attributes: [h.AriaExpanded(!barsHidden && progressShown)],
         },
         [
-          pathIcon(
-            h,
-            "M6 3h12v18l-6-4-6 4z",
-            "2",
-            [h.StrokeLinejoin("round")],
-            current === null ? null : `var(--bookmark-${current.color})`,
+          h.span(
+            [h.Class("page-count"), h.Role("status")],
+            [totalPages === 0 ? "" : `${page} / ${totalPages}`],
           ),
         ],
       ),
-      ready
-        ? null
-        : h.span(
-            [
-              h.Class("reader-bookmarks-status"),
-              h.Role("status"),
-              h.AriaLabel("Loading bookmarks"),
-            ],
-            ["…"],
-          ),
-      reader.bookmarkMenuOpen && current !== null
-        ? h.div(
-            [h.Class("bookmark-menu"), h.Role("menu"), h.AriaLabel("Edit bookmark")],
-            [
-              ...BOOKMARK_COLORS.map((color) =>
-                buttonView(
-                  h,
-                  {
-                    disabled: used.has(color) && current.color !== color,
-                    onClick: ChangedBookmarkColor({ color }),
-                    attributes: [h.Role("menuitemradio"), h.AriaChecked(current.color === color)],
-                  },
-                  [colorDot(color), capitalized(color)],
-                ),
-              ),
-              buttonView(h, { onClick: RemovedBookmark(), attributes: [h.Role("menuitem")] }, [
-                "Remove bookmark",
-              ]),
-            ],
-          )
-        : null,
-      saved.length === 0
-        ? null
-        : buttonView(
-            h,
-            {
-              ...named("Jump to bookmark"),
-              className: "reader-bookmark-button",
-              onClick: ToggledBookmarkJumpMenu(),
-              attributes: [h.AriaExpanded(reader.bookmarkJumpMenuOpen)],
-            },
-            [
-              pathIcon(h, "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", "2", [
-                h.StrokeLinecap("round"),
-              ]),
-              h.span([h.Class("bookmark-jump-arrow")], ["▾"]),
-            ],
-          ),
-      reader.bookmarkJumpMenuOpen && saved.length > 0
-        ? h.div(
-            [h.Class("bookmark-menu bookmark-jump-menu"), h.Role("menu")],
-            saved.map(({ color, position }) =>
-              buttonView(
-                h,
-                { onClick: JumpedToBookmarkColor({ color }), attributes: [h.Role("menuitem")] },
-                [
-                  colorDot(color),
-                  `${capitalized(color)} · ${
-                    position.kind === "pdf"
-                      ? `page ${position.page}`
-                      : `${Math.round(position.percentage * 100)}%`
-                  }`,
-                ],
-              ),
-            ),
-          )
-        : null,
     ],
   );
 };
@@ -851,7 +1094,7 @@ const selectionActions = <Message>(
   return h.div(
     [
       h.Class("selection-actions"),
-      h.Style({ left: `${selection.point.x}px`, top: `${selection.point.y}px` }),
+      h.Style({ "--x": `${selection.point.x}px`, "--y": `${selection.point.y}px` }),
     ],
     [
       action("reader.highlight", "Highlight this selection", "Highlight"),
@@ -861,11 +1104,9 @@ const selectionActions = <Message>(
 };
 
 export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorkspace => ({
-  bookMenuOpen: false,
+  openMenu: null,
   renamingBook: false,
   bookTitleDraft: "",
-  bookmarkMenuOpen: false,
-  bookmarkJumpMenuOpen: false,
   groupRef: input.groupRef,
   sourceId: input.sourceId,
   kind: input.kind,
@@ -898,14 +1139,16 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   searchMarked: false,
   highlights: [],
   selection: null,
-  chromeLevel: 0,
+  barsHidden: false,
+  progressShown: null,
+  pageDraft: null,
+  chapters: null,
   pane: "reader",
   snapshot: null,
   error: null,
 });
 
 const NO_MATCHES = { searchMatches: [], activeSearchMatch: 0 };
-const CLOSED_MENUS = { bookMenuOpen: false, bookmarkMenuOpen: false, bookmarkJumpMenuOpen: false };
 
 export type ReaderUpdate = readonly [
   ReaderWorkspace,
@@ -919,17 +1162,21 @@ export interface ReaderBackend {
   turnPage(direction: "next" | "previous", smartArrows: SmartArrows): Effect.Effect<void, unknown>;
   setLayout(layout: PdfPageLayout): Effect.Effect<void, unknown>;
   goTo(anchor: HighlightAnchor): Effect.Effect<void, unknown>;
+  goToPage(page: number): Effect.Effect<void, unknown>;
+  readonly chapters: Effect.Effect<readonly Chapter[], unknown>;
   setSearchHighlight(match: typeof ReaderSearchMatch.Type | null): Effect.Effect<void, never>;
   syncHighlights(highlights: readonly ReaderHighlight[]): Effect.Effect<void, never>;
   dismissSelection: Effect.Effect<void, never>;
 }
 
-const PANE_SWIPE_DELTA_PX = 50;
-const CHROME_SWIPE_DELTA_PX = 80;
-const SWIPE_DURATION_MS = 500;
+const SWIPE_DELTA_PX = 50;
+const TAP_DELTA_PX = 10;
+const TOUCH_DURATION_MS = 500;
+/** What the next press anywhere is for: letting go of these. */
+const DISMISSIBLE = ".selection-actions, .reader-menu [aria-expanded=true]";
 
 /** A swipe that starts inside something the user can pan sideways belongs to
- *  that scroller, not to the workspace. */
+ *  that scroller, not to the book. */
 function startedOnHorizontalScroller(target: EventTarget | null): boolean {
   let element = target instanceof Element ? target : null;
   while (element) {
@@ -954,76 +1201,100 @@ const refocusOpenReaderSearch = (event: KeyboardEvent, searchOpen: boolean): boo
   return true;
 };
 
-interface SwipeStart {
-  x: number;
-  y: number;
-  at: number;
-  locked: boolean;
+/** A highlight answers a tap itself. Its marks take no presses, so only their boxes tell. */
+const isOnHighlight = (x: number, y: number): boolean =>
+  [
+    ...document.querySelectorAll(
+      ".pdf-highlights .bc-highlight, .reader-surface g.bc-highlight rect",
+    ),
+  ]
+    .map((mark) => mark.getBoundingClientRect())
+    .some(({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom);
+
+interface TouchStarted {
+  readonly x: number;
+  readonly y: number;
+  readonly at: number;
+  readonly pans: boolean;
+  readonly taps: boolean;
 }
 
-/** Swipes defer to a horizontal scroller under the finger. */
-export const readerSwipeStream = (pane: ReaderPane): Stream.Stream<ReaderMessage> =>
-  Stream.callback<ReaderMessage>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        let start: SwipeStart | null = null;
-        const onStart = (event: TouchEvent) => {
-          const touch = event.touches[0];
-          start =
-            touch === undefined || event.touches.length > 1
-              ? null
-              : {
-                  x: touch.clientX,
-                  y: touch.clientY,
-                  at: event.timeStamp,
-                  locked: startedOnHorizontalScroller(event.target),
-                };
-        };
-        const onEnd = (event: TouchEvent) => {
-          const began = start;
-          start = null;
-          const touch = event.changedTouches[0];
-          if (began === null || touch === undefined) return;
-          if (event.timeStamp - began.at > SWIPE_DURATION_MS) return;
-          const deltaX = touch.clientX - began.x;
-          const deltaY = touch.clientY - began.y;
-          const horizontal = Math.abs(deltaX) >= Math.abs(deltaY);
-          if (horizontal) {
-            if (began.locked || Math.abs(deltaX) < PANE_SWIPE_DELTA_PX) return;
-            Queue.offerUnsafe(queue, SwitchedReaderPane({ pane: deltaX < 0 ? "notes" : "reader" }));
-            return;
-          }
-          if (pane !== "reader" || Math.abs(deltaY) < CHROME_SWIPE_DELTA_PX) return;
+/** A sideways swipe over the book turns its page; a tap hides or shows the bars. */
+const readerTouchStream: Stream.Stream<ReaderMessage> = Stream.callback<ReaderMessage>((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      let start: TouchStarted | null = null;
+      const onStart = ({ touches, target, timeStamp }: TouchEvent) => {
+        const touch = touches[0];
+        start =
+          touch === undefined ||
+          touches.length > 1 ||
+          !(target instanceof Element) ||
+          target.closest(".reader-stage") === null
+            ? null
+            : {
+                x: touch.clientX,
+                y: touch.clientY,
+                at: timeStamp,
+                pans: startedOnHorizontalScroller(target),
+                taps:
+                  target.closest("button") === null && document.querySelector(DISMISSIBLE) === null,
+              };
+      };
+      const onEnd = ({ changedTouches, timeStamp }: TouchEvent) => {
+        const began = start;
+        start = null;
+        const touch = changedTouches[0];
+        if (began === null || touch === undefined || timeStamp - began.at > TOUCH_DURATION_MS)
+          return;
+        const deltaX = touch.clientX - began.x;
+        const across = Math.abs(deltaX);
+        const down = Math.abs(touch.clientY - began.y);
+        if (across < TAP_DELTA_PX && down < TAP_DELTA_PX) {
+          if (began.taps && !isOnHighlight(began.x, began.y))
+            Queue.offerUnsafe(queue, ToggledReaderBars());
+        } else if (!began.pans && across >= SWIPE_DELTA_PX && across > down)
           Queue.offerUnsafe(
             queue,
-            SteppedReaderChrome({ direction: deltaY < 0 ? "hide" : "show" }),
+            TurnedReaderPage({ direction: deltaX < 0 ? "next" : "previous", whole: true }),
           );
-        };
-        document.addEventListener("touchstart", onStart, { passive: true });
-        document.addEventListener("touchend", onEnd, { passive: true });
-        return () => {
-          document.removeEventListener("touchstart", onStart);
-          document.removeEventListener("touchend", onEnd);
-        };
-      }),
-      (remove) => Effect.sync(remove),
-    ).pipe(Effect.andThen(Effect.never)),
+      };
+      document.addEventListener("touchstart", onStart, { passive: true });
+      document.addEventListener("touchend", onEnd, { passive: true });
+      return () => {
+        document.removeEventListener("touchstart", onStart);
+        document.removeEventListener("touchend", onEnd);
+      };
+    }),
+    (remove) => Effect.sync(remove),
+  ).pipe(Effect.andThen(Effect.never)),
+);
+
+/** Presses outside `selector`. One inside an EPUB is only heard as the window losing focus to it. */
+export const pressOutsideStream = <Message>(
+  selector: string,
+  message: Message,
+): Stream.Stream<Message> =>
+  Stream.merge(
+    Subscription.fromEventFilterMap<PointerEvent, Message>({
+      target: () => globalThis.document,
+      type: "pointerdown",
+      toMessage: ({ target }) =>
+        target instanceof Element && target.closest(selector) !== null
+          ? Option.none()
+          : Option.some(message),
+    }),
+    Subscription.fromEvent<Event, Message>({
+      target: () => globalThis.window,
+      type: "blur",
+      toMessage: () => message,
+    }),
   );
 
 export const makeReaderSubscriptions = <Model>(
   modelToReader: (model: Model) => ReaderWorkspace | null,
   canUseKeyboard: (model: Model) => boolean = () => true,
 ) => {
-  const pressOutside = (selector: string, message: () => ReaderMessage) =>
-    Subscription.fromEventFilterMap<PointerEvent, ReaderMessage>({
-      target: globalThis.document,
-      type: "pointerdown",
-      toMessage: ({ target }) =>
-        target instanceof Element && target.closest(selector) !== null
-          ? Option.none()
-          : Option.some(message()),
-    });
-
   const whenPageIs = (state: DocumentVisibilityState, message: () => ReaderMessage) =>
     Subscription.fromEventFilterMap<Event, ReaderMessage>({
       target: globalThis.document,
@@ -1034,17 +1305,23 @@ export const makeReaderSubscriptions = <Model>(
 
   return Subscription.make<Model, ReaderMessage>()((entry) => ({
     readerKeyboard: entry(
-      { open: Schema.Boolean, searchOpen: Schema.Boolean, searchMarked: Schema.Boolean },
+      {
+        open: Schema.Boolean,
+        menuOpen: Schema.Boolean,
+        searchOpen: Schema.Boolean,
+        searchMarked: Schema.Boolean,
+      },
       {
         modelToDependencies: (model) => {
           const reader = modelToReader(model);
           return {
             open: reader !== null && canUseKeyboard(model),
+            menuOpen: reader !== null && reader.openMenu !== null,
             searchOpen: reader?.searchOpen ?? false,
             searchMarked: reader?.searchMarked ?? false,
           };
         },
-        dependenciesToStream: ({ open, searchOpen, searchMarked }) =>
+        dependenciesToStream: ({ open, menuOpen, searchOpen, searchMarked }) =>
           open
             ? Subscription.fromEventFilterMap<KeyboardEvent, ReaderMessage>({
                 target: globalThis.document,
@@ -1053,6 +1330,7 @@ export const makeReaderSubscriptions = <Model>(
                 toMessage: (event) => {
                   if (refocusOpenReaderSearch(event, searchOpen) || event.key !== "Escape")
                     return Option.none();
+                  if (menuOpen) return Option.some(ClosedReaderMenus());
                   if (searchOpen) return Option.some(ClosedReaderSearch());
                   return searchMarked ? Option.some(DismissedSearchMark()) : Option.none();
                 },
@@ -1063,16 +1341,11 @@ export const makeReaderSubscriptions = <Model>(
     readerMenuDismissal: entry(
       { open: Schema.Boolean },
       {
-        modelToDependencies: (model) => {
-          const reader = modelToReader(model);
-          return {
-            open:
-              reader !== null &&
-              (reader.bookMenuOpen || reader.bookmarkMenuOpen || reader.bookmarkJumpMenuOpen),
-          };
-        },
+        modelToDependencies: (model) => ({
+          open: (modelToReader(model)?.openMenu ?? null) !== null,
+        }),
         dependenciesToStream: ({ open }) =>
-          open ? pressOutside(".book-menu, .reader-bookmarks", ClosedReaderMenus) : Stream.empty,
+          open ? pressOutsideStream(".reader-menu", ClosedReaderMenus()) : Stream.empty,
       },
     ),
     readerSelectionDismissal: entry(
@@ -1083,7 +1356,7 @@ export const makeReaderSubscriptions = <Model>(
         }),
         dependenciesToStream: ({ selecting }) =>
           selecting
-            ? pressOutside(".selection-actions, .pager-tabs", DismissedReaderSelection)
+            ? pressOutsideStream(".selection-actions", DismissedReaderSelection())
             : Stream.empty,
       },
     ),
@@ -1117,14 +1390,11 @@ export const makeReaderSubscriptions = <Model>(
             : Stream.empty,
       },
     ),
-    readerSwipe: entry(
-      { open: Schema.Boolean, pane: ReaderPane },
+    readerTouch: entry(
+      { open: Schema.Boolean },
       {
-        modelToDependencies: (model) => {
-          const reader = modelToReader(model);
-          return { open: reader !== null, pane: reader?.pane ?? "reader" };
-        },
-        dependenciesToStream: ({ open, pane }) => (open ? readerSwipeStream(pane) : Stream.empty),
+        modelToDependencies: (model) => ({ open: modelToReader(model) !== null }),
+        dependenciesToStream: ({ open }) => (open ? readerTouchStream : Stream.empty),
       },
     ),
   }));
@@ -1191,6 +1461,20 @@ export const makeReaderSlice = () => {
     { anchor: HighlightAnchor, kind: SourceKind },
     ({ anchor, kind }) => backendFor(kind).goTo(anchor),
   );
+  const GoToReaderPage = readerAction(
+    "GoToReaderPage",
+    { page: Schema.Number, kind: SourceKind },
+    ({ page, kind }) => backendFor(kind).goToPage(page),
+  );
+  const LoadChapters = Command.define("LoadChapters", {
+    args: { sourceId: Schema.String, kind: SourceKind },
+    messages: [LoadedChapters],
+    execute: ({ sourceId, kind }) =>
+      backendFor(kind).chapters.pipe(
+        Effect.catch(() => Effect.succeed([])),
+        Effect.map((chapters) => LoadedChapters({ sourceId, chapters })),
+      ),
+  });
   const ClearSearchHighlight = readerAction(
     "ClearSearchHighlight",
     { kind: SourceKind },
@@ -1300,16 +1584,6 @@ export const makeReaderSlice = () => {
     };
   };
 
-  /** The renderer navigates by anchor, and a stored place is one in all but
-   *  name: a CFI for an epub, a page for a PDF. */
-  const goToPlace = (kind: SourceKind, place: SourceReadingPosition) => {
-    const anchor: HighlightAnchor =
-      place.kind === "epub"
-        ? { kind: "epub-cfi", value: place.cfi }
-        : { kind: "pdf-text", page: place.page, rects: [] };
-    return GoToReaderAnchor({ anchor, kind });
-  };
-
   const updateReader = (reader: ReaderWorkspace, message: ReaderMessage): ReaderUpdate => {
     const { kind } = reader;
     const unchanged: ReaderUpdate = [reader, []];
@@ -1329,7 +1603,9 @@ export const makeReaderSlice = () => {
     };
     /** A renderer reports its place after every layout. Only a new one is dated
      *  and kept, or merely opening a book would outrank reading done elsewhere. */
-    const moveTo = (moved: ReaderWorkspace): ReaderUpdate => {
+    const moveTo = (next: ReaderWorkspace): ReaderUpdate => {
+      // A renderer can report the same page again while the next one is being typed.
+      const moved = next.page === reader.page ? next : { ...next, pageDraft: null };
       const scope = accountScopeOf(moved);
       const { position } = moved;
       return scope === null || position === null || samePlace(reader.position, position)
@@ -1415,7 +1691,7 @@ export const makeReaderSlice = () => {
         return set({ zoomPercent: percent }, ApplyPdfZoom({ percent }));
       }
       case "TurnedReaderPage": {
-        const { smartArrows } = reader;
+        const smartArrows = message.whole === true ? "off" : reader.smartArrows;
         const turn = TurnReaderPage({ direction: message.direction, kind, smartArrows });
         // Turning on from the page search found is moving on from its match.
         return reader.searchMarked
@@ -1426,10 +1702,24 @@ export const makeReaderSlice = () => {
         const { highlights } = message;
         return set({ highlights }, PaintReaderHighlights({ highlights, kind }));
       }
-      case "SteppedReaderChrome":
-        return set({ chromeLevel: stepChrome(reader.chromeLevel, message.direction) });
-      case "ToggledReaderChrome":
-        return set({ chromeLevel: reader.chromeLevel === 0 ? 2 : 0 });
+      case "SubmittedPageDraft": {
+        const wanted = Math.round(Number(reader.pageDraft));
+        if (!(wanted >= 1)) return set({ pageDraft: null });
+        const page = clamp(wanted, 1, reader.totalPages);
+        // The field keeps showing the page asked for until the book is there.
+        return set(
+          { pageDraft: page === reader.page ? null : String(page) },
+          GoToReaderPage({ page, kind }),
+        );
+      }
+      case "ChangedPageDraft":
+        return set({ pageDraft: message.page });
+      case "LoadedChapters":
+        return set({ chapters: message.chapters });
+      case "ShowedReaderProgress":
+        return set({ progressShown: message.shown, barsHidden: false, openMenu: null });
+      case "ToggledReaderBars":
+        return set({ barsHidden: !reader.barsHidden, openMenu: null });
       case "SwitchedReaderPane":
         return set({ pane: message.pane });
       case "IdentifiedReaderSession": {
@@ -1456,8 +1746,7 @@ export const makeReaderSlice = () => {
           positionStatus: reader.positionStatus === "loading" ? "ready" : reader.positionStatus,
           bookmarks: [],
           bookmarksStatus: "idle",
-          bookmarkMenuOpen: false,
-          bookmarkJumpMenuOpen: false,
+          openMenu: null,
         });
       case "RestoredReaderPosition": {
         if (!matchesReaderAccount(reader, message)) return unchanged;
@@ -1478,12 +1767,10 @@ export const makeReaderSlice = () => {
           : unchanged;
       case "PressedBookmarkButton": {
         if (reader.bookmarksStatus !== "ready") return unchanged;
-        if (bookmarkAtCurrentPlace(reader) !== null)
-          return set({ ...CLOSED_MENUS, bookmarkMenuOpen: !reader.bookmarkMenuOpen });
         const used = new Set(liveBookmarks(reader).map((bookmark) => bookmark.color));
         const color = BOOKMARK_COLORS.find((candidate) => !used.has(candidate));
-        return color === undefined
-          ? unchanged
+        return color === undefined || bookmarkAtCurrentPlace(reader) !== null
+          ? set({ openMenu: reader.openMenu === "bookmark" ? null : "bookmark", barsHidden: false })
           : [reader, saveBookmark(reader.position, null, color)];
       }
       case "ChangedBookmarkColor":
@@ -1492,18 +1779,7 @@ export const makeReaderSlice = () => {
         const newColor = message._tag === "RemovedBookmark" ? null : message.color;
         return current === null
           ? unchanged
-          : set(
-              { bookmarkMenuOpen: false },
-              ...saveBookmark(current.position, current.color, newColor),
-            );
-      }
-      case "ToggledBookmarkJumpMenu":
-        return set({ ...CLOSED_MENUS, bookmarkJumpMenuOpen: !reader.bookmarkJumpMenuOpen });
-      case "JumpedToBookmarkColor": {
-        const bookmark = liveBookmarks(reader).find((one) => one.color === message.color);
-        return bookmark === undefined
-          ? unchanged
-          : set({ bookmarkJumpMenuOpen: false }, goToPlace(kind, bookmark.position));
+          : set({ openMenu: null }, ...saveBookmark(current.position, current.color, newColor));
       }
       case "ShowedReaderSnapshot":
         return set({ snapshot: message.snapshot });
@@ -1514,13 +1790,24 @@ export const makeReaderSlice = () => {
       case "DismissedReaderSelection":
         return set({ selection: null }, DismissReaderSelection({ kind }));
       case "JumpedToHighlight":
-        return set({ pane: "reader" }, GoToReaderAnchor({ anchor: message.anchor, kind }));
-      case "ToggledBookMenu":
-        return set({ ...CLOSED_MENUS, bookMenuOpen: !reader.bookMenuOpen });
+        return set(
+          { pane: "reader", openMenu: null },
+          GoToReaderAnchor({ anchor: message.anchor, kind }),
+        );
+      case "ToggledReaderMenu": {
+        const openMenu = message.menu === reader.openMenu ? null : message.menu;
+        // The list hangs off the progress bar. An EPUB's page numbers follow its layout.
+        return openMenu === "places"
+          ? set(
+              { openMenu, progressShown: true, barsHidden: false },
+              LoadChapters({ sourceId: reader.sourceId, kind }),
+            )
+          : set({ openMenu, barsHidden: false });
+      }
       case "ClosedReaderMenus":
-        return set(CLOSED_MENUS);
+        return set({ openMenu: null });
       case "StartedBookRename":
-        return set({ renamingBook: true, bookTitleDraft: message.title });
+        return set({ renamingBook: true, bookTitleDraft: message.title, openMenu: null });
       case "ChangedBookTitleDraft":
         return set({ bookTitleDraft: message.title });
       case "CancelledBookRename":
@@ -1636,36 +1923,9 @@ export const makeReaderSlice = () => {
         },
         [],
       );
-    const { readerOnlyControl } = context;
-
     return h.section(
+      [h.AriaLabel("Reader"), h.Class("reader")],
       [
-        h.AriaLabel("Reader"),
-        h.Class(reader.chromeLevel >= 2 ? "reader reader--chrome-hidden" : "reader"),
-      ],
-      [
-        // Chrome hides in two steps, and both are CSS collapses rather than
-        // removals, so the bars animate out.
-        h.div(
-          [h.Key("toolbar"), h.Class("reader-bar")],
-          [
-            bookMenu(reader, context, h),
-            pageCount(reader, h),
-            h.span([h.Class("spacer")], []),
-            ...readerZoom(reader, context, h),
-            bookmarkControls(reader, context, h),
-            readerOnlyControl === null
-              ? null
-              : buttonView(
-                  h,
-                  {
-                    ...named(readerOnlyControl.expanded ? "Show split view" : "Show reader only"),
-                    onClick: readerOnlyControl.onToggle,
-                  },
-                  [readerOnlyControl.expanded ? "←" : "→"],
-                ),
-          ],
-        ),
         reader.searchOpen ? searchRow(reader, h) : null,
         reader.searchOpen && reader.searchMatches.length > 0 ? searchResults(reader, h) : null,
         reader.error === null ? null : h.p([h.Key("error"), h.Role("alert")], [reader.error]),
@@ -1688,6 +1948,8 @@ export const makeReaderSlice = () => {
             reader.loading || reader.atEnd ? null : pageTurn("reader.next", "next", "Next page"),
           ],
         ),
+        handleView(reader, context, h),
+        context.progressShown && !reader.barsHidden ? progressView(reader, context, h) : null,
         reader.selection === null ? null : selectionActions(reader.selection, context, h),
       ],
     );

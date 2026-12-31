@@ -74,8 +74,9 @@ test("Reading position · a settled page opens in another browser, and reading t
 
   const returned = savedPage(page);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.keyboard.press("p");
   await eventually(
-    page.getByTitle("Jump to bookmark"),
+    page.getByTitle("Red bookmark"),
     "returning to the tab brings the other browser's bookmark",
   ).toBeVisible();
   expect(await returned, "the later place stays the account's").toBe(furtherPage);

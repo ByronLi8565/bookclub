@@ -4,11 +4,6 @@
   min-height: 0;
   flex-direction: column;
 
-  & > h2 {
-    margin: 18px 18px 12px;
-    font-size: var(--font-sm);
-  }
-
   & ul {
     gap: 14px;
   }
@@ -17,29 +12,6 @@
     margin: 0;
     color: var(--color-quiet);
     font-size: var(--font-sm);
-  }
-}
-
-.note-panel-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 18px 0;
-
-  & h2 {
-    margin: 0;
-    font-size: var(--font-sm);
-  }
-
-  & .icon-button {
-    width: 32px;
-    height: 32px;
-    border: 0;
-
-    & svg {
-      width: 18px;
-      height: 18px;
-    }
   }
 }
 
@@ -536,8 +508,7 @@
 @media (max-width: 720px) {
   .note-actions > button,
   .note-actions .note-more > button,
-  .note-composer-about > button,
-  .note-panel-toolbar .icon-button {
+  .note-composer-about > button {
     min-width: var(--control-min);
     height: var(--control-min);
   }

@@ -75,7 +75,7 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
 
   await selectEpubText(page);
   await eventually(page.locator(".selection-actions")).toBeVisible();
-  await page.locator(".reader-bar").click({ position: { x: 2, y: 2 } });
+  await page.locator(".topbar").click({ position: { x: 2, y: 2 } });
   await expect(page.locator(".selection-actions")).toBeHidden();
 
   await page.goto("/");
