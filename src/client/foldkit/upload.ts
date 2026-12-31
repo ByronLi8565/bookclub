@@ -398,8 +398,7 @@ const titlePageView = <Message>(
       h.OnInput((typed) => EditedBookField({ field: name, value: typed })),
     ]);
   };
-  const about = [file.name, formatBytes(file.size)];
-  if (book.checks.length === 0) about.push("highlights work");
+  const about = `${file.name} \u00B7 ${formatBytes(file.size)}`;
   return h.div(
     [h.Key("title-page"), h.Class(model.dragging ? "upload-book is-dragging" : "upload-book")],
     [
@@ -407,7 +406,7 @@ const titlePageView = <Message>(
         [h.Class("upload-book-page")],
         [
           h.div([h.Class("title-page")], [field("author", "Author"), field("title", "Title")]),
-          h.p([h.Class("upload-about")], [about.join(" \u00B7 ")]),
+          h.p([h.Class("upload-about")], [about]),
           book.checks.length === 0
             ? null
             : h.dl(

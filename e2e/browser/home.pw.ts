@@ -73,7 +73,7 @@ test("Home · opens at the page left, turns to another club, and shows the next 
   ).toHaveAccessibleName(`Continue Moby Dick, p. ${left}`);
 });
 
-test("Home · the first tap on a club turns to its page and the second opens it @mobile", async ({
+test("Home · a tap on a club opens it, and a long address stays on the page @mobile", async ({
   page,
 }) => {
   await authenticateContext(
@@ -90,11 +90,7 @@ test("Home · the first tap on a club turns to its page and the second opens it 
   ).toBe(0);
 
   const closed = page.locator(".home-contents li:not(.is-open)");
-  const name = await closed.locator(".home-contents-name").innerText();
   await closed.getByRole("link").tap();
-  await expect(page.locator(".home-place")).toHaveAccessibleName(`Open ${name}`);
-  await expect(page).toHaveURL("/");
-  await clubRow(page, name).getByRole("link").tap();
   await expect(page).toHaveURL(/\/clubs\//u);
 });
 

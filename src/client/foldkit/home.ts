@@ -179,16 +179,6 @@ const pageTurns = Stream.mergeAll(
       ({ target }, club) =>
         target instanceof Element && target.matches(":focus-visible") && !isOpen(club),
     ),
-    // Without a pointer that hovers, the first tap turns the page and the next follows the link.
-    turnOn<MouseEvent>("click", (event, club) => {
-      const turns =
-        globalThis.matchMedia("(hover: none)").matches &&
-        !isOpen(club) &&
-        event.target instanceof Element &&
-        event.target.closest("a") !== null;
-      if (turns) event.preventDefault();
-      return turns;
-    }),
   ],
   { concurrency: "unbounded" },
 );
