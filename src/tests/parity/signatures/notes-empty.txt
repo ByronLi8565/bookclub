@@ -1,17 +1,10 @@
-aside.note-panel
+aside.note-panel[aria-label=Notes]
   div.note-panel-toolbar
     h2.label
       "Notes"
-    div.note-filter-bar
-      div.note-scope[aria-label=Notes scope]
-        button.active[type=button]
-          "This book"
-        button[type=button]
-          "All books"
-      div.note-filter-terms
-        div.note-filter-entry
-          input[aria-label=Filter notes placeholder=Filter]
-        div.note-filter-status
-  p.empty
-    "Select text to add a note."
-  ul
+    button.icon-button[type=button aria-expanded=false title=Note filters]
+      svg[aria-hidden]
+        path
+  div.note-list
+    p.empty
+      "No notes"

@@ -1,8 +1,11 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
   beginNote,
+  chooseNoteAction,
+  composer,
   eventually,
   openClub,
+  openNoteFilter,
   openWorkspace,
   seedWorkspace,
   test,
@@ -13,7 +16,7 @@ function noteWithBody(page: Page, body: string): Locator {
     .locator(".note-body")
     .getByText(body, { exact: true })
     .locator(
-      "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' note-result ')][1]",
+      "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' note ')][1]",
     );
 }
 
@@ -45,7 +48,7 @@ async function setNotePreference(page: Page, name: string, checked: boolean): Pr
 }
 
 function tagLabels(container: Locator): Locator {
-  return container.locator(".note-tag > button:first-child");
+  return container.locator(".note-tag-name");
 }
 
 function activeFilter(page: Page, label: string): Locator {
@@ -105,21 +108,16 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
     "theme/identity",
   ]);
 
-  await persisted.getByRole("button", { name: "edit", exact: true }).click();
-  const editing = page.locator(".note.editing");
+  await chooseNoteAction(persisted, "Edit");
+  const editing = composer(page);
   await expect(
     editing.locator(".note-tag-remove"),
     "delete buttons appear only in edit mode",
   ).toHaveCount(2);
-  const labelBox = await tagLabels(editing).first().boundingBox();
-  const removeBox = await editing.locator(".note-tag-remove").first().boundingBox();
-  if (!labelBox || !removeBox) throw new Error("Editable tag controls have no layout box");
-  expect(removeBox.width, "the delete control is a compact square").toBe(20);
-  expect(removeBox.height, "the delete control matches the tag height").toBe(20);
-  expect(
-    Math.abs(labelBox.x + labelBox.width - removeBox.x),
-    "the delete square is attached to the tag instead of floating beside it",
-  ).toBeLessThanOrEqual(1);
+  await expect(
+    editing.getByTitle(/^Filter by/u),
+    "a tag being written does not offer to filter",
+  ).toHaveCount(0);
 
   await editing.getByLabel("Remove #question").click();
   const editBody = editing.locator(".note-editor-input");
@@ -134,9 +132,9 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
     "one save applies tag additions and removals together",
   ).toHaveText(["edited", "theme/identity"]);
 
-  await edited.getByRole("button", { name: "edit", exact: true }).click();
-  await page.locator(".note.editing").getByLabel("Remove #edited").click();
-  await page.locator(".note.editing").getByRole("button", { name: "Cancel" }).click();
+  await chooseNoteAction(edited, "Edit");
+  await composer(page).getByLabel("Remove #edited").click();
+  await composer(page).getByRole("button", { name: "Cancel" }).click();
   await expect(
     tagLabels(noteWithBody(page, "Before #ordinary after tail")),
     "cancelling an edit does not remove a tag",
@@ -174,6 +172,17 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await publishNote(page, "Beta only ##joke", "Beta only");
   await publishNote(page, "Combined ##question ##joke ", "Combined");
 
+  const input = page.getByLabel("Filter notes");
+  await expect(input, "the filters stay out of the way until wanted").toHaveCount(0);
+  await openNoteFilter(page);
+  await input.fill("#");
+  await expect(
+    page.locator(".note-filter-suggestions button"),
+    "a bare hash lists every tag",
+  ).toHaveText([/joke/u, /question/u]);
+  await input.press("Escape");
+  await expect(input).toHaveCount(0);
+
   await tagLabels(alpha).getByText("question", { exact: true }).click();
   const questionFilter = activeFilter(page, "question");
   await expect(
@@ -185,19 +194,8 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await expect(noteWithBody(page, "Combined")).toBeVisible();
   await expect(noteWithBody(page, "Beta only")).toHaveCount(0);
 
-  const headingBox = await page.getByRole("heading", { name: "Notes" }).boundingBox();
-  const scopeBox = await page.getByLabel("Notes scope").boundingBox();
-  const termsBox = await page.locator(".note-filter-terms").boundingBox();
-  if (!headingBox || !scopeBox || !termsBox) throw new Error("Filter toolbar has no layout box");
-  expect(
-    Math.abs(scopeBox.y - headingBox.y),
-    "book scope stays beside the Notes heading when filters are active",
-  ).toBeLessThanOrEqual(6);
-  expect(termsBox.y, "selected filters and their controls move to a dedicated row").toBeGreaterThan(
-    headingBox.y + headingBox.height,
-  );
-
-  const input = page.getByLabel("Filter notes");
+  await page.getByTitle("Note filters").click();
+  await expect(input, "the filters stay while one is active").toBeFocused();
   await input.fill("joke");
   const jokeSuggestion = page
     .locator(".note-filter-suggestions button")
@@ -239,8 +237,8 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await expect(noteWithBody(page, "Alpha only")).toBeVisible();
 
   const parent = await publishNote(page, "Thread parent ##question ", "Thread parent");
-  await parent.getByRole("button", { name: "reply" }).click();
-  const reply = page.locator(".reply-compose");
+  await parent.getByRole("button", { name: "Reply" }).click();
+  const reply = composer(page);
   await reply.locator(".note-editor-input").pressSequentially("Tagged child ##answer ");
   await reply.getByRole("button", { name: "Reply" }).click();
   const child = noteWithBody(page, "Tagged child");
@@ -248,7 +246,7 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await tagLabels(child).getByText("answer", { exact: true }).click();
   await expect(child, "the matching reply remains visible").toBeVisible();
   await expect(parent, "a matching reply retains its parent as thread context").toBeVisible();
-  await expect(parent).toHaveClass(/note-result--context/u);
+  await expect(parent).toHaveClass(/note--context/u);
   await page.getByRole("button", { name: "Clear" }).click();
 
   await input.fill("Reply");
@@ -261,7 +259,10 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
   await expect(parent, "property filters preserve the same thread context rules").toBeVisible();
 
   await page.getByRole("button", { name: "All books" }).click();
-  await expect(page.getByRole("button", { name: "All books" })).toHaveClass(/active/u);
+  await expect(page.getByRole("button", { name: "All books" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(
     activeFilter(page, "Type: Reply"),
     "scope controls do not join the filter row",
@@ -285,8 +286,8 @@ test("Note tags · additions and removals converge live while another member is 
   await expect(activeFilter(readerPage, "shared")).toBeVisible();
   await expect(readerNote).toBeVisible();
 
-  await ownerNote.getByRole("button", { name: "edit", exact: true }).click();
-  const editing = page.locator(".note.editing");
+  await chooseNoteAction(ownerNote, "Edit");
+  const editing = composer(page);
   await editing.getByLabel("Remove #shared").click();
   const editor = editing.locator(".note-editor-input");
   await editor.press("End");

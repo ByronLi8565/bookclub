@@ -82,12 +82,12 @@ export const modalTabsView = <Id extends string, Message>(
 
 /** A press listener on the document, since handlers cannot stop one inside the
  *  modal from bubbling to the backdrop. Gate it on a modal being open. */
-export const pressOutsideModalStream = <Message>(message: Message) =>
+export const pressOutsideModalStream = <Message>(message: Message, inside = ".modal-inner") =>
   Subscription.fromEventFilterMap<PointerEvent, Message>({
     target: globalThis.document,
     type: "pointerdown",
     toMessage: (event) =>
-      event.target instanceof Element && event.target.closest(".modal-inner") !== null
+      event.target instanceof Element && event.target.closest(inside) !== null
         ? Option.none()
         : Option.some(message),
   });

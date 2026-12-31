@@ -1,64 +1,56 @@
-aside.note-panel
+aside.note-panel[aria-label=Notes]
   div.note-panel-toolbar
     h2.label
       "Notes"
-    div.note-filter-bar
-      div.note-scope[aria-label=Notes scope]
-        button.active[type=button]
-          "This book"
-        button[type=button]
-          "All books"
-      div.note-filter-terms
-        div.note-filter-entry
-          input[aria-label=Filter notes placeholder=Filter]
-        div.note-filter-status
-  ul
-    li.note-thread
-      div.note-row
-        span.note-avatar[title=Reader One]
-          span[aria-hidden]
-            "R"
-        div.note-row-body
-          div.note-result
-            div.note
-              div.note-header
-                div.note-head
-                  span.note-seq
-                    "1"
-                  button.quote.truncate[type=button title=Jump to highlight]
-                    "Reader One posted Aug 14, 7:00 PM"
-                  button.reply[type=button aria-label=reply title=Reply]
-                    "↩"
-                  button.edit[type=button aria-label=edit title=Edit]
-                    svg[aria-hidden]
-                      path
-                  div.delete-wrap
-                    button.delete[type=button aria-label=delete aria-expanded=false title=Delete]
-                      "✕"
-              div.note-card-tags
-                div.note-tags
-                  span.note-tag
-                    button[type=button title=Filter by theme]
-                      "theme"
-              div.note-body
-                p
-                  "the first note"
-      div.replies
-        div.note-row
-          span.note-avatar[title=Reader Two]
+    button.icon-button[type=button aria-expanded=false title=Note filters]
+      svg[aria-hidden]
+        path
+  div.note-list
+    ul
+      li.note-thread
+        button.note-passage[type=button title=Jump to highlight]
+          span.note-passage-text
+            "a marked passage"
+        div.note
+          span.note-avatar[title=Reader One]
             span[aria-hidden]
               "R"
-          div.note-row-body
-            div.note-result
-              div.note
-                div.note-header
-                  div.note-head
-                    span.note-seq
-                      "2"
-                    button.quote.truncate[type=button title=Jump to highlight]
-                      "Reader Two replied Aug 14, 7:01 PM"
-                    button.reply[type=button aria-label=reply title=Reply]
-                      "↩"
-                div.note-body
-                  p
-                    "a reply"
+          div.note-head
+            div.note-byline
+              strong.truncate
+                "Reader One"
+              time
+                "Aug 14, 7:00 PM"
+            div.note-actions
+              button.note-reply[type=button]
+                "Reply"
+              div.note-more
+                button[type=button aria-label=More for note 1 aria-expanded=false]
+                  "⋯"
+          div.note-body
+            p
+              "the first note"
+          div.note-tags
+            span.note-tag
+              button.note-tag-name[type=button title=Filter by theme]
+                "theme"
+        div.replies
+          div.note
+            span.note-avatar[title=Reader Two]
+              span[aria-hidden]
+                "R"
+            div.note-head
+              div.note-byline
+                strong.truncate
+                  "Reader Two"
+                time
+                  "Aug 14, 7:01 PM"
+              div.note-actions
+                button.note-reply[type=button]
+                  "Reply"
+                div.note-more
+                  button[type=button aria-label=More for note 2 aria-expanded=false]
+                    "⋯"
+            div.note-body
+              p
+                "a reply"

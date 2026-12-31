@@ -36,11 +36,6 @@ export const settingsIconView = <Message>(h: HtmlBuilder<Message>): Html =>
     ),
   ]);
 
-export const editIconView = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(h, "3", [
-    h.path([h.D("M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z")], []),
-  ]);
-
 export const toolIconView = <Message>(h: HtmlBuilder<Message>): Html =>
   strokeIcon(h, "2.3", [
     h.path(
@@ -63,3 +58,6 @@ export const trashIconView = <Message>(h: HtmlBuilder<Message>): Html =>
     h.line([h.X1("10"), h.Y1("11"), h.X2("10"), h.Y2("17")], []),
     h.line([h.X1("14"), h.Y1("11"), h.X2("14"), h.Y2("17")], []),
   ]);
+
+export const filterIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  strokeIcon(h, "2.3", [h.path([h.D("M3 5h18M7 12h10M10 19h4")], [])]);

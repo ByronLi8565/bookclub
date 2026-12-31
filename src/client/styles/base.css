@@ -182,8 +182,7 @@ button:disabled:hover {
 /* The stacked text of a row, which takes the width its neighbours leave. */
 .group-book-info,
 .group-image-info,
-.invite-person-text,
-.note-row-body {
+.invite-person-text {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -195,7 +194,8 @@ button:disabled:hover {
 .book-menu-list,
 .bookmark-menu,
 .delete-confirm,
-.note-filter-suggestions {
+.note-filter-suggestions,
+.note-menu {
   position: absolute;
   border: var(--line);
   background: var(--color-background);

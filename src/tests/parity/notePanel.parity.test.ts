@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { afterAll, beforeAll, describe, it } from "vitest";
-import { blockquote } from "../../client/logic/notes/format.ts";
 import {
   FocusedNoteHighlight,
   NotesModel,
@@ -35,6 +34,7 @@ const foldkitPanel = (model: NotesModel) =>
           canWrite: true,
           showTags: true,
           extractTags: true,
+          narrow: false,
           jumpToHighlight: () => FocusedNoteHighlight({ highlightId: null }),
         },
         h,
@@ -65,16 +65,9 @@ describe("note panel parity", () => {
   });
 
   it("opens the composer on a quoted passage", async () => {
-    // The passage lands in the body as a blockquote and the highlight itself
-    // stays out of sight — no chip, and no separate control to attach it with.
     expectRecordedParity(
       "notes-composing",
-      await foldkitPanel({
-        ...ready,
-        composer: { kind: "new" },
-        draft: `${blockquote(highlight.quote.exact)}\n\n`,
-        draftHighlights: [highlight],
-      }),
+      await foldkitPanel({ ...ready, composer: { kind: "new" }, draftHighlights: [highlight] }),
     );
   });
 

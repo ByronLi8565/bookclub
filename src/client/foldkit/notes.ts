@@ -1,5 +1,5 @@
-import { Effect, Option, Schema } from "effect";
-import { Command } from "foldkit";
+import { Effect, Option, Schema, Stream } from "effect";
+import { Command, Subscription } from "foldkit";
 import * as FoldkitFile from "foldkit/file";
 import { createKeyedLazy, type Html, type HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
@@ -15,13 +15,18 @@ import {
   type HighlightAnchor,
   type NoteAuthor,
 } from "../../shared/types/notes.ts";
-import { effectiveHighlight } from "../logic/notes/conversation.ts";
+import {
+  buildConversation,
+  effectiveHighlight,
+  inBookOrder,
+  type Conversation,
+} from "../logic/notes/conversation.ts";
 import {
   blockquote,
+  formatNoteTimestamp,
   highlightMark,
   noteSnippet,
   noteText,
-  noteTitle,
 } from "../logic/notes/format.ts";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import {
@@ -37,9 +42,10 @@ import {
 import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
 import { buttonView } from "./button.ts";
 import { confirmRowView } from "./confirmRow.ts";
-import { editIconView } from "./icons.ts";
+import { filterIconView } from "./icons.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
+import { escapeKeyStream, pressOutsideModalStream } from "./modal.ts";
 import type { UserCommand } from "./userCommands.ts";
 import { noteBodyView } from "./noteBody.ts";
 import { sessionImageView } from "./sessionImage.ts";
@@ -47,9 +53,11 @@ import {
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
   NoteDraftEditor,
+  PressedNotePost,
   StartedNoteImageUpload,
   noteEditor,
 } from "./mounts/lexical.ts";
+import { KeepPassageInSight, MeasuredNotesDock } from "./mounts/notesDock.ts";
 import {
   ChangedNoteAgentPresence,
   ChangedNotes,
@@ -100,8 +108,14 @@ export const NotesModel = Schema.Struct({
   composerGeneration: Schema.Number,
   /** What the open composer writes, which is also where it renders. */
   composer: Schema.NullOr(ComposerTarget),
-  /** The note whose delete confirmation is showing; only ever one. */
-  confirmingDeleteNoteId: Schema.NullOr(Schema.String),
+  /** The one note whose menu is open, and whether it is asking about a delete. */
+  noteMenu: Schema.NullOr(
+    Schema.Struct({ noteId: Schema.String, showing: Schema.Literals(["actions", "delete"]) }),
+  ),
+  /** Whether a phone shows the focused note's conversation under the book. */
+  conversationOpen: Schema.Boolean,
+  dock: Schema.Struct({ bookLift: Schema.Number, keyboard: Schema.Number }),
+  filterOpen: Schema.Boolean,
   scope: NotesScope,
   filterTerms: Schema.Array(NoteFilterTerm),
   filterMode: NoteFilterMode,
@@ -126,11 +140,13 @@ export const UploadedNoteImage = m("UploadedNoteImage", {
 });
 export const FailedNoteImageUpload = m("FailedNoteImageUpload", { token: Schema.String });
 export const CompletedImageAction = m("CompletedImageAction");
-export const CompletedNoteScroll = m("CompletedNoteScroll");
+export const CompletedNoteAction = m("CompletedNoteAction");
 export const StartedNoteReply = m("StartedNoteReply", { noteId: Schema.String });
 export const RemovedNoteDraftTag = m("RemovedNoteDraftTag", { tag: Schema.String });
 export const AskedNoteDelete = m("AskedNoteDelete", { noteId: Schema.String });
-export const DismissedNoteDelete = m("DismissedNoteDelete");
+export const ToggledNoteMenu = m("ToggledNoteMenu", { noteId: Schema.String });
+export const ClosedNoteMenu = m("ClosedNoteMenu");
+export const ClosedConversation = m("ClosedConversation");
 export const ConfirmedNoteDelete = m("ConfirmedNoteDelete", { noteId: Schema.String });
 /** A `[[n]]` reference in a posted note, followed to the note it names. */
 export const FollowedNoteReference = m("FollowedNoteReference", { seq: Schema.Number });
@@ -139,6 +155,7 @@ export const ChangedNoteFilterInput = m("ChangedNoteFilterInput", { value: Schem
 export const AddedNoteFilterTerm = m("AddedNoteFilterTerm", { term: NoteFilterTerm });
 export const ToggledNoteFilterTerm = m("ToggledNoteFilterTerm", { key: Schema.String });
 export const RemovedNoteFilterTerm = m("RemovedNoteFilterTerm", { key: Schema.String });
+export const ToggledNoteFilter = m("ToggledNoteFilter");
 export const ToggledNoteFilterMode = m("ToggledNoteFilterMode");
 export const ClearedNoteFilters = m("ClearedNoteFilters");
 
@@ -152,11 +169,14 @@ export const NotesMessage = Schema.Union([
   UploadedNoteImage,
   FailedNoteImageUpload,
   CompletedImageAction,
-  CompletedNoteScroll,
+  CompletedNoteAction,
   StartedNoteReply,
   RemovedNoteDraftTag,
   AskedNoteDelete,
-  DismissedNoteDelete,
+  ToggledNoteMenu,
+  ClosedNoteMenu,
+  ClosedConversation,
+  MeasuredNotesDock,
   ConfirmedNoteDelete,
   FollowedNoteReference,
   ChangedNotesScope,
@@ -164,6 +184,7 @@ export const NotesMessage = Schema.Union([
   AddedNoteFilterTerm,
   ToggledNoteFilterTerm,
   RemovedNoteFilterTerm,
+  ToggledNoteFilter,
   ToggledNoteFilterMode,
   ClearedNoteFilters,
   ConnectedNoteAgent,
@@ -175,8 +196,16 @@ export const NotesMessage = Schema.Union([
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
   StartedNoteImageUpload,
+  PressedNotePost,
 ]);
 export type NotesMessage = typeof NotesMessage.Type;
+
+/** The filter row outlasts its icon while it is narrowing or widening the list. */
+const isFiltering = (model: NotesModel): boolean =>
+  model.filterTerms.length > 0 || model.scope === "all-books";
+
+export const isNoteFilterOpen = (model: NotesModel): boolean =>
+  model.filterOpen || isFiltering(model);
 
 export const notesUserCommands = (model: NotesModel): readonly UserCommand<NotesMessage>[] => [
   {
@@ -187,6 +216,12 @@ export const notesUserCommands = (model: NotesModel): readonly UserCommand<Notes
     message: ChangedNotesScope({
       scope: model.scope === "current-book" ? "all-books" : "current-book",
     }),
+  },
+  {
+    id: "notes.filter",
+    title: isNoteFilterOpen(model) ? "Hide note filters" : "Filter notes",
+    category: "Notes",
+    message: ToggledNoteFilter(),
   },
   ...(model.filterTerms.length === 0
     ? []
@@ -268,24 +303,65 @@ export const DiscardNoteImage = Command.define("DiscardNoteImage", {
  * Moves only the list. `scrollIntoView` would also scroll the clipped
  * containers around it, which drags a hidden notes pane over the book.
  */
-export const ScrollToNote = Command.define("ScrollToNote", {
-  args: { seq: Schema.Number },
-  messages: [CompletedNoteScroll],
-  execute: ({ seq }) =>
-    afterPaint.pipe(
-      Effect.andThen(
-        Effect.sync(() => {
-          const note = document.getElementById(`note-${seq}`);
-          const panel = note?.closest(".note-panel");
-          if (!note || !panel) return;
-          const noteBox = note.getBoundingClientRect();
-          const panelBox = panel.getBoundingClientRect();
-          const above = Math.max(0, (panelBox.height - noteBox.height) / 2);
-          panel.scrollBy({ top: noteBox.top - panelBox.top - above, behavior: "smooth" });
-        }),
-      ),
-      Effect.as(CompletedNoteScroll()),
+const scrollList = (selector: string, distance: (item: DOMRect, list: DOMRect) => number) =>
+  afterPaint.pipe(
+    Effect.andThen(
+      Effect.sync(() => {
+        for (const item of document.querySelectorAll(selector)) {
+          const list = item.closest(".note-list");
+          list?.scrollBy({
+            top: distance(item.getBoundingClientRect(), list.getBoundingClientRect()),
+            behavior: "smooth",
+          });
+        }
+      }),
     ),
+    Effect.as(CompletedNoteAction()),
+  );
+
+export const ScrollToNote = Command.define("ScrollToNote", {
+  args: { noteId: Schema.String },
+  messages: [CompletedNoteAction],
+  execute: ({ noteId }) =>
+    scrollList(
+      `[data-note="${CSS.escape(noteId)}"]`,
+      (note, list) => note.top - list.top - Math.max(0, (list.height - note.height) / 2),
+    ),
+});
+
+const RevealNoteMenu = Command.define("RevealNoteMenu", {
+  messages: [CompletedNoteAction],
+  execute: scrollList(".note-menu", (menu, list) => Math.max(0, menu.bottom + 12 - list.bottom)),
+});
+
+const FocusNoteFilter = Command.define("FocusNoteFilter", {
+  messages: [CompletedNoteAction],
+  execute: afterPaint.pipe(
+    Effect.andThen(
+      Effect.sync(() =>
+        document.querySelector<HTMLInputElement>(".note-filter-entry input")?.focus(),
+      ),
+    ),
+    Effect.as(CompletedNoteAction()),
+  ),
+});
+
+const FocusNoteEditor = Command.define("FocusNoteEditor", {
+  messages: [CompletedNoteAction],
+  execute: noteEditor.focus.pipe(Effect.as(CompletedNoteAction())),
+});
+
+/** Leaves whether the draft can be posted, and as what, to the button. */
+const PressPostButton = Command.define("PressPostButton", {
+  messages: [CompletedNoteAction],
+  execute: afterPaint.pipe(
+    Effect.andThen(
+      Effect.sync(() =>
+        document.querySelector<HTMLButtonElement>(".note-composer .primary-button")?.click(),
+      ),
+    ),
+    Effect.as(CompletedNoteAction()),
+  ),
 });
 
 const NEW_NOTE = { kind: "new" } as const;
@@ -311,7 +387,10 @@ export const initialNotesModel = (): NotesModel => ({
   ...emptyComposer,
   focusedNoteId: null,
   composerGeneration: 0,
-  confirmingDeleteNoteId: null,
+  noteMenu: null,
+  conversationOpen: false,
+  dock: { bookLift: 0, keyboard: 0 },
+  filterOpen: false,
   scope: "current-book",
   filterTerms: [],
   filterMode: "all",
@@ -364,7 +443,7 @@ const releaseLostTarget = (model: NotesModel, notes: readonly Note[]): NotesMode
   const isTarget = (note: Note) => note.id === composer.noteId && note.deletedAt === null;
   const target = model.notes.find(isTarget);
   if (target === undefined || notes.some(isTarget)) return model;
-  return model.draft === (composer.kind === "edit" ? target.body : "")
+  return model.draft === (composer.kind === "edit" ? noteText(target) : "")
     ? clearComposer(model)
     : { ...model, composer: NEW_NOTE, composerGeneration: model.composerGeneration + 1 };
 };
@@ -394,30 +473,24 @@ const anchorKey = (anchor: HighlightAnchor): string =>
     ? `epub:${anchor.value}`
     : `pdf:${anchor.page}:${JSON.stringify(anchor.rects)}`;
 
-const quoteOf = (highlight: Highlight): string => blockquote(highlight.quote.exact);
-
 const attachHighlight = (model: NotesModel, highlight: Highlight): NotesModel => {
-  const reseeded = { ...model, composerGeneration: model.composerGeneration + 1 };
   // Neither an edit nor a reply can carry a highlight, so there the passage
   // joins the text as a quote.
   if (model.composer !== null && model.composer.kind !== "new") {
     const text = model.draft.trimEnd();
-    return { ...reseeded, draft: `${text === "" ? "" : `${text}\n\n`}${quoteOf(highlight)}\n\n` };
+    return {
+      ...model,
+      composerGeneration: model.composerGeneration + 1,
+      draft: `${text === "" ? "" : `${text}\n\n`}${blockquote(highlight.quote.exact)}\n\n`,
+    };
   }
-  const composing = { ...model, composer: NEW_NOTE };
   const key = anchorKey(highlight.anchor);
-  if (model.draftHighlights.some(({ anchor }) => anchorKey(anchor) === key)) return composing;
-  // The composer holds one passage, so a second selection takes the place of
-  // the first and leaves what the reader wrote under it.
-  const replaced = model.draftHighlights
-    .map(quoteOf)
-    .find((quote) => model.draft.startsWith(quote));
-  const written = model.draft.slice(replaced?.length ?? 0).trimStart();
   return {
-    ...reseeded,
+    ...model,
     composer: NEW_NOTE,
-    draft: `${quoteOf(highlight)}\n\n${written}`,
-    draftHighlights: [highlight],
+    draftHighlights: model.draftHighlights.some(({ anchor }) => anchorKey(anchor) === key)
+      ? model.draftHighlights
+      : [highlight],
   };
 };
 
@@ -426,7 +499,11 @@ export type NotesCommand =
   | ReturnType<typeof UploadNoteImage>
   | ReturnType<typeof ResolveNoteImage>
   | ReturnType<typeof DiscardNoteImage>
-  | ReturnType<typeof ScrollToNote>;
+  | ReturnType<typeof ScrollToNote>
+  | ReturnType<typeof RevealNoteMenu>
+  | ReturnType<typeof FocusNoteFilter>
+  | ReturnType<typeof FocusNoteEditor>
+  | ReturnType<typeof PressPostButton>;
 
 type NotesUpdate = readonly [NotesModel, readonly NotesCommand[]];
 
@@ -435,23 +512,43 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "CancelledNoteComposer":
       return reopenComposer(model, {});
     case "StartedNoteReply":
-      return reopenComposer(model, { composer: { kind: "reply", noteId: message.noteId } });
+      return reopenComposer(model, {
+        composer: { kind: "reply", noteId: message.noteId },
+        focusedNoteId: message.noteId,
+      });
     case "RemovedNoteDraftTag":
       return [{ ...model, draftTags: model.draftTags.filter((tag) => tag !== message.tag) }, []];
+    case "ToggledNoteMenu":
+      return model.noteMenu?.noteId === message.noteId
+        ? [{ ...model, noteMenu: null }, []]
+        : [
+            { ...model, noteMenu: { noteId: message.noteId, showing: "actions" } },
+            [RevealNoteMenu()],
+          ];
     case "AskedNoteDelete":
-      return [{ ...model, confirmingDeleteNoteId: message.noteId }, []];
-    case "DismissedNoteDelete":
-      return [{ ...model, confirmingDeleteNoteId: null }, []];
+      return [{ ...model, noteMenu: { noteId: message.noteId, showing: "delete" } }, []];
+    case "ClosedNoteMenu":
+      return [{ ...model, noteMenu: null }, []];
     case "ConfirmedNoteDelete":
       return [
-        { ...model, confirmingDeleteNoteId: null },
+        { ...model, noteMenu: null },
         [EnqueueNoteOperation({ op: removeNoteOp(message.noteId) })],
       ];
     case "FollowedNoteReference": {
       const target = model.notes.find((note) => note.seq === message.seq);
       return target === undefined
         ? [model, []]
-        : [{ ...model, focusedNoteId: target.id }, [ScrollToNote({ seq: target.seq })]];
+        : [
+            { ...model, focusedNoteId: target.id, conversationOpen: true },
+            [ScrollToNote({ noteId: target.id })],
+          ];
+    }
+    case "ClosedConversation":
+      return [{ ...model, conversationOpen: false }, []];
+    case "MeasuredNotesDock": {
+      const { bookLift, keyboard } = message;
+      if (bookLift === model.dock.bookLift && keyboard === model.dock.keyboard) return [model, []];
+      return [{ ...model, dock: { bookLift, keyboard } }, []];
     }
     case "ChangedNotesScope":
       return [{ ...model, scope: message.scope }, []];
@@ -488,6 +585,10 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
         },
         [],
       ];
+    case "ToggledNoteFilter":
+      return isNoteFilterOpen(model) && !isFiltering(model)
+        ? [{ ...model, filterOpen: false, filterInput: "" }, []]
+        : [{ ...model, filterOpen: true }, [FocusNoteFilter()]];
     case "ToggledNoteFilterMode":
       return [{ ...model, filterMode: model.filterMode === "all" ? "any" : "all" }, []];
     case "ClearedNoteFilters":
@@ -496,13 +597,19 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       const note = model.notes.find(({ id }) => id === message.noteId);
       if (note === undefined) return [model, []];
       return reopenComposer(model, {
-        draft: note.body,
+        draft: noteText(note),
         draftTags: note.tags ?? [],
         composer: { kind: "edit", noteId: note.id },
+        focusedNoteId: note.id,
+        noteMenu: null,
       });
     }
     case "ChangedNoteDraft":
+      // The editor's last word can arrive after its draft was posted.
+      if (model.composer === null) return [model, []];
       return [{ ...model, draft: message.body, unresolvedImages: message.unresolvedImages }, []];
+    case "PressedNotePost":
+      return [model, [PressPostButton()]];
     case "ExtractedNoteDraftTags":
       return [{ ...model, draftTags: withTags(model.draftTags, message.tags) }, []];
     case "StartedNoteImageUpload": {
@@ -530,7 +637,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "FailedNoteImageUpload":
       return [{ ...model, uploadingImageTokens: withoutUpload(model, message.token) }, []];
     case "AttachedNoteHighlight":
-      return [attachHighlight(model, message.highlight), []];
+      return [attachHighlight(model, message.highlight), [FocusNoteEditor()]];
     case "FocusedNoteHighlight": {
       // The reader points at a highlight; the note that carries it is the one
       // the list should be showing.
@@ -541,8 +648,8 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
               note.highlights.some((highlight) => highlight.id === message.highlightId),
             );
       return [
-        { ...model, focusedNoteId: focused?.id ?? null },
-        focused ? [ScrollToNote({ seq: focused.seq })] : [],
+        { ...model, focusedNoteId: focused?.id ?? null, conversationOpen: focused !== undefined },
+        focused ? [ScrollToNote({ noteId: focused.id })] : [],
       ];
     }
     case "SubmittedNoteOperation":
@@ -551,7 +658,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       // The club's notes are still opening, with nowhere to keep this one yet.
       if (model.connectionKey === null) return [model, []];
       return [
-        clearComposer(model),
+        { ...clearComposer(model), focusedNoteId: message.op.noteId },
         [
           EnqueueNoteOperation({ op: message.op }),
           // Images the reader took back out before posting are not kept.
@@ -560,7 +667,9 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       ];
     case "ChangedNoteAgentPresence":
       return [{ ...model, peers: message.peers }, []];
-    case "ChangedNotes":
+    case "ChangedNotes": {
+      const { focusedNoteId } = model;
+      const holdsFocused = (notes: readonly Note[]) => notes.some(({ id }) => id === focusedNoteId);
       return [
         {
           ...releaseLostTarget(model, message.notes),
@@ -569,19 +678,40 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
           pendingNoteIds: message.pendingNoteIds,
           failedNoteIds: message.failedNoteIds,
         },
-        [],
+        // The reader's own new note lands wherever its passage puts it.
+        focusedNoteId !== null && !holdsFocused(model.notes) && holdsFocused(message.notes)
+          ? [ScrollToNote({ noteId: focusedNoteId })]
+          : [],
       ];
+    }
     case "ReleasedNoteAgent":
       return [{ ...model, connectionKey: null, peers: [] }, []];
     case "ConnectedNoteAgent":
       return [{ ...model, connectionKey: message.groupId }, []];
     case "CompletedImageAction":
-    case "CompletedNoteScroll":
+    case "CompletedNoteAction":
     case "CompletedNoteOperation":
     case "RejectedNoteOperations":
       return [model, []];
   }
 };
+
+export const makeNotesSubscriptions = <Model>(select: (model: Model) => NotesModel) =>
+  Subscription.make<Model, NotesMessage>()((entry) => ({
+    noteMenuDismissal: entry(
+      { open: Schema.Boolean },
+      {
+        modelToDependencies: (model) => ({ open: select(model).noteMenu !== null }),
+        dependenciesToStream: ({ open }) =>
+          open
+            ? Stream.merge(
+                escapeKeyStream<NotesMessage>(ClosedNoteMenu()),
+                pressOutsideModalStream<NotesMessage>(ClosedNoteMenu(), ".note-more"),
+              )
+            : Stream.empty,
+      },
+    ),
+  }));
 
 /** Every highlight the reader should be painting for a source: the committed
  *  ones carried by live notes, plus the ones on the note being composed. */
@@ -616,6 +746,8 @@ export interface NotesViewContext<Message> {
   readonly bookTitles: ReadonlyMap<string, string>;
   readonly showTags: boolean;
   readonly extractTags: boolean;
+  /** On a phone the composer lies under the book rather than in the panel. */
+  readonly narrow: boolean;
 }
 
 export const selectionHighlight = (
@@ -669,13 +801,13 @@ const noteTagsHtml = <Message>(
   const shown = tags.filter((tag) => !isReservedTag(tag)).toSorted();
   if (shown.length === 0) return null;
   return h.div(
-    [h.Class(editable ? "note-tags note-tags--editable" : "note-tags")],
+    [h.Class("note-tags")],
     shown.map((tag) =>
       h.span(
         [h.Key(tag), h.Class("note-tag")],
         editable
           ? [
-              h.button([h.Type("button"), h.Title(`Filter by ${tag}`)], [tag]),
+              h.span([h.Class("note-tag-name")], [tag]),
               buttonView(
                 h,
                 {
@@ -689,7 +821,11 @@ const noteTagsHtml = <Message>(
           : [
               buttonView(
                 h,
-                { title: `Filter by ${tag}`, onClick: AddedNoteFilterTerm({ term: tagTerm(tag) }) },
+                {
+                  className: "note-tag-name",
+                  title: `Filter by ${tag}`,
+                  onClick: AddedNoteFilterTerm({ term: tagTerm(tag) }),
+                },
                 [tag],
               ),
             ],
@@ -698,95 +834,62 @@ const noteTagsHtml = <Message>(
   );
 };
 
-/** Chat-style row: the author's picture floats to the left of the card and
- *  everything else shares one column, so an inline editor stays aligned to
- *  the avatar's gutter. */
-const withAvatarHtml = <Message>(
-  noteId: string,
-  avatar: AuthorAvatar | null,
-  content: Html,
+const avatarHtml = <Message>(
+  { url, initials, name }: AuthorAvatar,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
-  avatar === null
-    ? content
-    : h.div(
-        [h.Key(noteId), h.Class("note-row")],
-        [
-          h.span(
-            [h.Class("note-avatar"), h.Title(avatar.name)],
-            [
-              avatar.url === null
-                ? h.span([h.AriaHidden(true)], [avatar.initials])
-                : sessionImageView({ src: avatar.url, alt: "" }, h),
-            ],
-          ),
-          h.div([h.Class("note-row-body")], [content]),
-        ],
-      );
+  h.span(
+    [h.Class("note-avatar"), h.Title(name)],
+    [
+      url === null
+        ? h.span([h.AriaHidden(true)], [initials])
+        : sessionImageView({ src: url, alt: "" }, h),
+    ],
+  );
 
-const deleteControlHtml = <Message>(
-  noteId: string,
-  confirming: boolean,
+const noteMenuHtml = <Message>(
+  { id: noteId, seq }: Note,
+  canEdit: boolean,
+  canDelete: boolean,
   canWrite: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
   h.div(
-    [h.Class("delete-wrap")],
+    [h.Class("note-menu")],
     [
-      buttonView(
-        h,
-        {
-          className: "delete",
-          ariaLabel: "delete",
-          title: "Delete",
-          disabled: !canWrite,
-          onClick: AskedNoteDelete({ noteId }),
-          attributes: [h.AriaExpanded(confirming)],
-        },
-        ["✕"],
-      ),
-      confirming
-        ? confirmRowView<Message | NotesMessage>(h, {
-            className: "delete-confirm",
-            ariaLabel: "Confirm delete",
-            prompt: ["Really delete?"],
-            cancel: {
-              ariaLabel: "cancel delete",
-              title: "Keep note",
-              message: DismissedNoteDelete(),
-            },
-            confirm: {
-              ariaLabel: "confirm delete",
-              title: "Delete note",
-              message: ConfirmedNoteDelete({ noteId }),
+      h.span([h.Class("note-seq")], [`Cite as [[${seq}]]`]),
+      canEdit ? buttonView(h, { onClick: StartedNoteEdit({ noteId }) }, ["Edit"]) : null,
+      canDelete
+        ? buttonView(
+            h,
+            {
+              className: "note-menu-delete",
               disabled: !canWrite,
+              onClick: AskedNoteDelete({ noteId }),
             },
-          })
+            ["Delete note"],
+          )
         : null,
     ],
   );
 
-/** Whatever a row shows beside its card: the book it belongs to, in the
- *  all-books scope. */
-const bookPropertyHtml = <Message>(
-  note: Note,
-  bookTitle: string,
+const deleteConfirmHtml = <Message>(
+  noteId: string,
+  canWrite: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
-  h.div(
-    [h.Class("note-metadata")],
-    [
-      buttonView(
-        h,
-        {
-          className: "note-book-property",
-          title: "Filter by book",
-          onClick: AddedNoteFilterTerm({ term: bookTerm(note.sourceId) }),
-        },
-        [bookTitle],
-      ),
-    ],
-  );
+  confirmRowView<Message | NotesMessage>(h, {
+    className: "delete-confirm",
+    ariaLabel: "Confirm delete",
+    prompt: ["Really delete?"],
+    cancel: { ariaLabel: "cancel delete", title: "Keep note", message: ClosedNoteMenu() },
+    confirm: {
+      ariaLabel: "confirm delete",
+      title: "Delete note",
+      message: ConfirmedNoteDelete({ noteId }),
+      disabled: !canWrite,
+    },
+  });
 
 const SYNC_MARKS = {
   pending: { title: "Not yet synced — will send when you reconnect", label: "• syncing" },
@@ -799,456 +902,589 @@ type NoteSyncMark = keyof typeof SYNC_MARKS | null;
 // that arrives. Rows that changed nothing come back as the same VNode, which
 // skips both building and diffing them.
 const noteRowLazy = createKeyedLazy();
+const passageLazy = createKeyedLazy();
 
 /** Its markup follows from these arguments alone, which is what lets the row be
- *  memoized on them. An open reply box is built afresh each time, so only the
- *  row carrying it misses the memo. */
+ *  memoized on them. */
 const noteRowHtml = <Message>(
   note: Note,
-  highlight: Highlight | null,
-  jumpToHighlight: (highlight: Highlight) => Message,
   sync: NoteSyncMark,
   canEdit: boolean,
   canDelete: boolean,
-  confirmingDelete: boolean,
+  menu: "actions" | "delete" | null,
   canWrite: boolean,
   showTags: boolean,
   refs: ReadonlyMap<number, string>,
   imageUrlBase: string,
   inContext: boolean,
   focused: boolean,
-  bookTitle: string | null,
   avatarUrl: string | null,
   avatarInitials: string | null,
-  avatarName: string | null,
-  replyComposer: Html | null,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
+  const { id: noteId, author, createdAt, editedAt } = note;
   const deleted = note.deletedAt !== null;
-  const tags = showTags ? noteTagsHtml(note.tags ?? [], false, h) : null;
-  const head = h.div(
-    [h.Class("note-head")],
+  const text = noteText(note);
+  return h.div(
     [
-      h.span([h.Class("note-seq")], [String(note.seq)]),
-      h.button(
-        [
-          h.Type("button"),
-          h.Class("quote truncate"),
-          h.Disabled(highlight === null),
-          ...(highlight === null
-            ? []
-            : [h.Title("Jump to highlight"), h.OnClick(jumpToHighlight(highlight))]),
-        ],
-        [noteTitle(note)],
-      ),
-      sync === null
-        ? null
-        : h.span(
-            [h.Class(`note-sync note-sync--${sync}`), h.Title(SYNC_MARKS[sync].title)],
-            [SYNC_MARKS[sync].label],
-          ),
-      deleted
-        ? null
-        : buttonView(
-            h,
-            {
-              className: "reply",
-              ariaLabel: "reply",
-              title: "Reply",
-              onClick: StartedNoteReply({ noteId: note.id }),
-            },
-            ["↩"],
-          ),
-      !deleted && canEdit
-        ? buttonView(
-            h,
-            {
-              className: "edit",
-              ariaLabel: "edit",
-              title: "Edit",
-              onClick: StartedNoteEdit({ noteId: note.id }),
-            },
-            [editIconView(h)],
-          )
-        : null,
-      !deleted && canDelete ? deleteControlHtml(note.id, confirmingDelete, canWrite, h) : null,
+      h.Key(noteId),
+      h.Class(`note${deleted ? " note--deleted" : ""}${inContext ? " note--context" : ""}`),
+      h.DataAttribute("note", noteId),
+      ...(focused ? [h.AriaCurrent("true")] : []),
     ],
-  );
-  const card = h.div(
-    [h.Class(deleted ? "note note--deleted" : "note"), h.Id(`note-${note.seq}`)],
     [
-      h.div([h.Class("note-header")], [head]),
-      tags === null ? null : h.div([h.Class("note-card-tags")], [tags]),
-      note.body === ""
+      avatarInitials === null
+        ? null
+        : avatarHtml({ url: avatarUrl, initials: avatarInitials, name: author.name }, h),
+      h.div(
+        [h.Class("note-head")],
+        [
+          h.div(
+            [h.Class("note-byline")],
+            [
+              h.strong([h.Class("truncate")], [author.name]),
+              h.time([h.Datetime(createdAt)], [formatNoteTimestamp(createdAt)]),
+              editedAt === null || deleted
+                ? null
+                : h.span([h.Title(formatNoteTimestamp(editedAt))], ["edited"]),
+              sync === null
+                ? null
+                : h.span(
+                    [h.Class(`note-sync note-sync--${sync}`), h.Title(SYNC_MARKS[sync].title)],
+                    [SYNC_MARKS[sync].label],
+                  ),
+            ],
+          ),
+          deleted
+            ? null
+            : h.div(
+                [h.Class("note-actions")],
+                [
+                  buttonView(
+                    h,
+                    { className: "note-reply", onClick: StartedNoteReply({ noteId }) },
+                    ["Reply"],
+                  ),
+                  h.div(
+                    [h.Class("note-more")],
+                    [
+                      buttonView(
+                        h,
+                        {
+                          ariaLabel: `More for note ${note.seq}`,
+                          onClick: ToggledNoteMenu({ noteId }),
+                          attributes: [h.AriaExpanded(menu !== null)],
+                        },
+                        ["⋯"],
+                      ),
+                      menu === "actions"
+                        ? noteMenuHtml(note, canEdit, canDelete, canWrite, h)
+                        : null,
+                      menu === "delete" ? deleteConfirmHtml(noteId, canWrite, h) : null,
+                    ],
+                  ),
+                ],
+              ),
+        ],
+      ),
+      text === ""
         ? null
         : noteBodyView(
-            noteText(note),
+            text,
             { refs, onReference: (seq: number) => FollowedNoteReference({ seq }), imageUrlBase },
             h,
           ),
+      showTags ? noteTagsHtml(note.tags ?? [], false, h) : null,
     ],
-  );
-  return withAvatarHtml(
-    note.id,
-    avatarInitials === null || avatarName === null
-      ? null
-      : { url: avatarUrl, initials: avatarInitials, name: avatarName },
-    h.div(
-      [
-        h.Key(note.id),
-        h.Class(inContext ? "note-result note-result--context" : "note-result"),
-        ...(focused ? [h.AriaCurrent("true")] : []),
-      ],
-      [
-        card,
-        bookTitle === null ? null : bookPropertyHtml(note, bookTitle, h),
-        replyComposer === null ? null : h.div([h.Class("note reply-compose")], [replyComposer]),
-      ],
-    ),
-    h,
   );
 };
 
-export const notesView = <Message>(
+const passageHtml = <Message>(
+  highlight: Highlight,
+  jumpToHighlight: (highlight: Highlight) => Message,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html =>
+  buttonView<Message | NotesMessage>(
+    h,
+    { className: "note-passage", title: "Jump to highlight", onClick: jumpToHighlight(highlight) },
+    [
+      h.span([h.Class("note-passage-text")], [highlight.quote.exact]),
+      highlight.anchor.kind === "pdf-text"
+        ? h.span([h.Class("note-passage-page")], [`p. ${highlight.anchor.page}`])
+        : null,
+    ],
+  );
+
+/** One note and everything said under it. `place` tells apart the panel and the
+ *  sheet, which can show the same conversation at once. */
+const conversationRows = <Message>(
   model: NotesModel,
   context: NotesViewContext<Message>,
+  { childrenOf }: Conversation,
+  contextIds: ReadonlySet<string>,
+  place: "panel" | "sheet",
   h: HtmlBuilder<Message | NotesMessage>,
-): Html => {
-  const { sourceId, groupRef, jumpToHighlight, viewer, canWrite, bookTitles } = context;
-  const { avatarFor, showTags, extractTags } = context;
+): ((root: Note) => readonly Html[]) => {
+  const { groupRef, viewer, canWrite, avatarFor, showTags } = context;
   const imageUrlBase = `/groups/${groupRef}/images`;
-  const { conversation, contextIds } = filterConversation(
-    model.notes,
-    model.scope === "all-books" ? null : sourceId,
-    { terms: model.filterTerms, mode: model.filterMode },
-  );
-  // Authors are in the notes themselves; only book titles come from the host.
-  const queryContext = {
-    sources: bookTitles,
-    authors: new Map(model.notes.map(({ author }) => [author.id, author.name] as const)),
-  };
-  // Most bodies cite no other note; handing those the shared map would tie
-  // every row's memo to every edit anywhere in the club.
-  const refsFor = (note: Note): ReadonlyMap<number, string> =>
-    note.body.includes("[[") ? referenceSnippets(model.notes) : NO_REFERENCES;
   const pendingIds = new Set(model.pendingNoteIds);
   const failedIds = new Set(model.failedNoteIds);
-  const showBookTitles = model.scope === "all-books";
-  const loading = !model.ready;
-  const composing = model.composer?.kind === "new";
-  const isComposing = (kind: "edit" | "reply", noteId: string): boolean =>
-    model.composer?.kind === kind && model.composer.noteId === noteId;
 
-  const composerView = (
-    label: string,
-    operation: (body: string, tags: string[]) => NoteOp,
-    target: string,
-  ): Html => {
-    // The editor leaves a hashtag alone while the reader may still be typing
-    // it, so one that ends the note is only taken here.
-    const { body, tags } = extractTags
-      ? processNoteHashtags(model.draft)
-      : { body: model.draft, tags: [] };
-    const draftTags = showTags ? noteTagsHtml(model.draftTags, true, h) : null;
-    return h.div(
-      [h.Class("note-editor")],
-      [
-        draftTags === null ? null : h.div([h.Class("note-editor-header")], [draftTags]),
-        h.div([
-          h.Id("note-body"),
-          h.Key(`composer:${target}:${model.composerGeneration}`),
-          h.OnMount(
-            NoteDraftEditor({
-              initialBody: model.draft,
-              validSeqs: model.notes.map((note) => note.seq),
-              groupRef,
-              imageUrlBase,
-              extractHashtags: extractTags,
-            }),
-          ),
-        ]),
-        model.unresolvedImages === 0
-          ? null
-          : h.p(
-              [h.Class("note-editor-hint"), h.Role("status")],
-              ["Finish or remove image uploads before saving."],
-            ),
-        h.div(
-          [h.Class("note-editor-actions")],
-          [
-            model.uploadingImageTokens.length > 0
-              ? h.span([h.Class("note-editor-hint"), h.Role("status")], ["Uploading image"])
-              : null,
-            buttonView(
-              h,
-              {
-                className: "primary",
-                title: `${label} (⌘↵)`,
-                disabled: !canWrite || body.trim() === "" || model.unresolvedImages > 0,
-                onClick: SubmittedNoteDraft({
-                  op: operation(body, withTags(model.draftTags, tags)),
-                }),
-              },
-              [label],
-            ),
-            buttonView(h, { title: "Cancel", onClick: CancelledNoteComposer() }, ["Cancel"]),
-          ],
-        ),
-      ],
-    );
-  };
-
-  const syncOf = (note: Note): NoteSyncMark =>
-    failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null;
-
-  const noteRowView = (note: Note): Html => {
-    const deleted = note.deletedAt !== null;
+  const rowView = (note: Note): Html => {
     const avatar = avatarFor?.(note.author) ?? null;
-    if (!deleted && isComposing("edit", note.id)) {
-      return withAvatarHtml(
-        note.id,
-        avatar,
-        h.div(
-          [h.Key(note.id), h.Class("note editing"), h.Id(`note-${note.seq}`)],
-          [
-            h.div(
-              [h.Class("note-head")],
-              [
-                h.span([h.Class("note-seq")], [String(note.seq)]),
-                h.button(
-                  [h.Type("button"), h.Class("quote truncate"), h.Disabled(true)],
-                  [`${noteTitle(note)} (editing)`],
-                ),
-              ],
-            ),
-            composerView(
-              "Save",
-              (body, tags) => editOperation(note, body, tags),
-              `edit:${note.id}`,
-            ),
-          ],
-        ),
-        h,
-      );
-    }
     const isMine = note.author.id === viewer.userId;
-    return noteRowLazy(note.id, noteRowHtml<Message>, [
+    return noteRowLazy(`${place}:${note.id}`, noteRowHtml<Message>, [
       note,
-      effectiveHighlight(note, conversation.byId),
-      jumpToHighlight,
-      syncOf(note),
+      failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null,
       isMine,
       isMine || viewer.isOwner,
-      model.confirmingDeleteNoteId === note.id,
+      model.noteMenu?.noteId === note.id ? model.noteMenu.showing : null,
       canWrite,
       showTags,
-      refsFor(note),
+      // Most bodies cite no other note; handing those the shared map would tie
+      // every row's memo to every edit anywhere in the club.
+      note.body.includes("[[") ? referenceSnippets(model.notes) : NO_REFERENCES,
       imageUrlBase,
       contextIds.has(note.id),
       model.focusedNoteId === note.id,
-      showBookTitles ? (bookTitles.get(note.sourceId) ?? "Untitled book") : null,
       avatar?.url ?? null,
       avatar?.initials ?? null,
-      avatar?.name ?? null,
-      !deleted && isComposing("reply", note.id)
-        ? composerView(
-            "Reply",
-            (body, tags) => addReplyOp(note.sourceId, note.id, body, tags),
-            `reply:${note.id}`,
-          )
-        : null,
       h,
     ]);
   };
 
   const repliesView = (parent: Note, depth: number): readonly Html[] => {
-    const children = conversation.childrenOf(parent.id);
+    const children = childrenOf(parent.id);
     if (children.length === 0) return [];
-    const content = children.flatMap((child) => [
-      noteRowView(child),
-      ...repliesView(child, depth + 1),
-    ]);
+    const content = children.flatMap((child) => [rowView(child), ...repliesView(child, depth + 1)]);
     return depth <= MAX_INDENT
       ? [h.div([h.Key(`replies:${parent.id}`), h.Class("replies")], content)]
       : content;
   };
 
-  const activeKeys = new Set(model.filterTerms.map(filterTermKey));
-  const needle = model.filterInput.trim().toLocaleLowerCase("en-US").replace(/^#/u, "");
-  const suggestions = (needle === "" ? [] : noteFilterSuggestions(model.notes, queryContext))
-    .filter(
-      ({ term, label }) =>
-        !activeKeys.has(filterTermKey(term)) && label.toLocaleLowerCase("en-US").includes(needle),
-    )
-    .slice(0, 12);
-  const freeformTag = normalizeTag(model.filterInput);
+  return (root) => [rowView(root), ...repliesView(root, 1)];
+};
 
-  const enteredFilter = (key: string): Option.Option<NotesMessage> => {
+/** What the open composer writes, and what it is about. */
+const composition = (model: NotesModel, sourceId: string) => {
+  const { composer } = model;
+  if (composer === null) return null;
+  const target =
+    composer.kind === "new" ? undefined : model.notes.find(({ id }) => id === composer.noteId);
+  if (composer.kind === "new" || target === undefined) {
+    const [highlight] = model.draftHighlights;
+    return {
+      name: "New note",
+      about: null,
+      passage: highlight?.quote.exact ?? "",
+      action: "Publish",
+      untouched: model.draft === "",
+      operation: (body: string, tags: string[]) =>
+        // The reader may have moved to another book since choosing the passage.
+        addNoteOp(highlight?.sourceId ?? sourceId, body, [...model.draftHighlights], tags),
+    };
+  }
+  const editing = composer.kind === "edit";
+  return {
+    name: editing ? "Edit note" : `Reply to ${target.author.name}`,
+    about: editing ? "Edit" : `Reply to ${target.author.name}`,
+    passage: snippetOf(target),
+    action: editing ? "Save" : "Reply",
+    untouched: model.draft === (editing ? noteText(target) : ""),
+    operation: (body: string, tags: string[]) =>
+      editing
+        ? editOperation(target, body, tags)
+        : addReplyOp(target.sourceId, target.id, body, tags),
+  };
+};
+
+const composerView = <Message>(
+  model: NotesModel,
+  context: NotesViewContext<Message>,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  const { sourceId, groupRef, canWrite, showTags, extractTags } = context;
+  const composing = composition(model, sourceId);
+  if (composing === null) return null;
+  const { name, about, passage, action, untouched, operation } = composing;
+  // The editor leaves a hashtag alone while the reader may still be typing
+  // it, so one that ends the note is only taken here.
+  const { body, tags } = extractTags
+    ? processNoteHashtags(model.draft)
+    : { body: model.draft, tags: [] };
+  const canPost = canWrite && body.trim() !== "" && model.unresolvedImages === 0;
+  return h.section(
+    [
+      h.Key("composer"),
+      h.Class("note-composer"),
+      h.AriaLabel(name),
+      // Words already written are too easily lost to a stray key.
+      h.OnKeyDownPreventDefault((key) =>
+        key === "Escape" && untouched ? Option.some(CancelledNoteComposer()) : Option.none(),
+      ),
+    ],
+    [
+      h.div(
+        [h.Class("note-composer-about")],
+        [
+          about === null ? null : h.span([h.Class("note-composer-target")], [about]),
+          h.span([h.Class(about === null ? "note-passage-text truncate" : "truncate")], [passage]),
+          buttonView(
+            h,
+            { ariaLabel: "Cancel", title: "Cancel", onClick: CancelledNoteComposer() },
+            ["✕"],
+          ),
+        ],
+      ),
+      h.div([
+        h.Id("note-body"),
+        h.Key(`editor:${model.composerGeneration}`),
+        h.AriaLabel(name),
+        h.OnMount(
+          NoteDraftEditor({
+            initialBody: model.draft,
+            validSeqs: model.notes.map((note) => note.seq),
+            groupRef,
+            imageUrlBase: `/groups/${groupRef}/images`,
+            extractHashtags: extractTags,
+          }),
+        ),
+      ]),
+      h.div(
+        [h.Class("note-composer-foot")],
+        [
+          showTags ? noteTagsHtml(model.draftTags, true, h) : null,
+          model.unresolvedImages === 0
+            ? null
+            : h.span(
+                [h.Class("note-composer-status"), h.Role("status")],
+                [
+                  model.uploadingImageTokens.length > 0
+                    ? "Uploading image"
+                    : "Retry or remove the image",
+                ],
+              ),
+          buttonView(
+            h,
+            {
+              className: "primary-button",
+              title: `${action} (⌘↵)`,
+              disabled: !canPost,
+              onClick: SubmittedNoteDraft({ op: operation(body, withTags(model.draftTags, tags)) }),
+            },
+            [action],
+          ),
+        ],
+      ),
+    ],
+  );
+};
+
+const filterRowView = <Message>(
+  model: NotesModel,
+  sources: ReadonlyMap<string, string>,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  // Authors are in the notes themselves; only book titles come from the host.
+  const queryContext = {
+    sources,
+    authors: new Map(model.notes.map(({ author }) => [author.id, author.name] as const)),
+  };
+  const activeKeys = new Set(model.filterTerms.map(filterTermKey));
+  const typed = model.filterInput.trim().toLocaleLowerCase("en-US");
+  const needle = typed.replace(/^#/u, "");
+  const matching = (typed === "" ? [] : noteFilterSuggestions(model.notes, queryContext)).filter(
+    ({ term, label }) =>
+      !activeKeys.has(filterTermKey(term)) && label.toLocaleLowerCase("en-US").includes(needle),
+  );
+  const suggestions = typed.startsWith("#")
+    ? matching.filter(({ term }) => term.kind === "tag")
+    : matching.slice(0, 12);
+  const freeformTag = normalizeTag(model.filterInput);
+  const offersNewTag =
+    freeformTag !== null && !suggestions.some(({ label }) => label === freeformTag);
+
+  const pressedKey = (key: string): Option.Option<NotesMessage> => {
+    if (key === "Escape") return Option.some(ToggledNoteFilter());
     const term = suggestions[0]?.term ?? (freeformTag === null ? undefined : tagTerm(freeformTag));
     return key === "Enter" && term !== undefined
       ? Option.some(AddedNoteFilterTerm({ term }))
       : Option.none();
   };
 
-  const suggestionsView = (): Html =>
-    h.div(
-      [h.Class("note-filter-suggestions")],
+  const chipView = (term: NoteFilterTerm): Html => {
+    const key = filterTermKey(term);
+    const label = filterTermLabel(term, queryContext);
+    return h.span(
+      [h.Key(key), h.Class(term.negated ? "note-filter-chip excluded" : "note-filter-chip")],
       [
-        ...suggestions.map(({ group, term, label, count }) =>
+        buttonView(h, { title: "Include or exclude", onClick: ToggledNoteFilterTerm({ key }) }, [
+          `${term.negated ? "Not " : ""}${label}`,
+        ]),
+        buttonView(
+          h,
+          { ariaLabel: `Remove ${label} filter`, onClick: RemovedNoteFilterTerm({ key }) },
+          ["×"],
+        ),
+      ],
+    );
+  };
+
+  return h.div(
+    [h.Key("filter"), h.Class("note-filter")],
+    [
+      h.div(
+        [h.Class("note-scope"), h.Role("group"), h.AriaLabel("Notes scope")],
+        (
+          [
+            ["current-book", "This book"],
+            ["all-books", "All books"],
+          ] as const
+        ).map(([scope, label]) =>
           buttonView(
             h,
             {
-              onClick: AddedNoteFilterTerm({ term }),
-              attributes: [h.Key(`${group}:${filterTermKey(term)}`)],
+              onClick: ChangedNotesScope({ scope }),
+              attributes: [h.AriaPressed(String(model.scope === scope))],
             },
-            [h.span([], [group]), `${label} `, h.small([], [String(count)])],
+            [label],
           ),
         ),
-        freeformTag === null || suggestions.some(({ label }) => label === freeformTag)
-          ? null
-          : buttonView(
-              h,
-              {
-                onClick: AddedNoteFilterTerm({ term: tagTerm(freeformTag) }),
-                attributes: [h.Key("create")],
-              },
-              [h.span([], ["Tags"]), `Create ${freeformTag} filter`],
-            ),
-      ],
-    );
-
-  const filterBarView = (): Html =>
-    h.div(
-      [
-        h.Class(
-          model.filterTerms.length > 0
-            ? "note-filter-bar note-filter-bar--active"
-            : "note-filter-bar",
-        ),
-      ],
-      [
-        h.div(
-          [h.Class("note-scope"), h.AriaLabel("Notes scope")],
-          (
+      ),
+      h.div(
+        [h.Class("note-filter-entry")],
+        [
+          h.input([
+            h.Value(model.filterInput),
+            h.Placeholder("Filter"),
+            h.AriaLabel("Filter notes"),
+            h.OnInput((value) => ChangedNoteFilterInput({ value })),
+            h.OnKeyDownPreventDefault(pressedKey),
+          ]),
+          suggestions.length === 0 && !offersNewTag
+            ? null
+            : h.div(
+                [h.Class("note-filter-suggestions")],
+                [
+                  ...suggestions.map(({ group, term, label, count }) =>
+                    buttonView(
+                      h,
+                      {
+                        onClick: AddedNoteFilterTerm({ term }),
+                        attributes: [h.Key(`${group}:${filterTermKey(term)}`)],
+                      },
+                      [h.span([], [group]), `${label} `, h.small([], [String(count)])],
+                    ),
+                  ),
+                  freeformTag === null || !offersNewTag
+                    ? null
+                    : buttonView(
+                        h,
+                        {
+                          onClick: AddedNoteFilterTerm({ term: tagTerm(freeformTag) }),
+                          attributes: [h.Key("create")],
+                        },
+                        [h.span([], ["Tags"]), `Create ${freeformTag} filter`],
+                      ),
+                ],
+              ),
+        ],
+      ),
+      model.filterTerms.length === 0
+        ? null
+        : h.div(
+            [h.Class("note-filter-terms")],
             [
-              ["current-book", "This book"],
-              ["all-books", "All books"],
-            ] as const
-          ).map(([scope, label]) =>
-            buttonView(
+              ...model.filterTerms.map(chipView),
+              model.filterTerms.filter((term) => !term.negated).length > 1
+                ? buttonView(h, { onClick: ToggledNoteFilterMode() }, [`Match ${model.filterMode}`])
+                : null,
+              buttonView(h, { onClick: ClearedNoteFilters() }, ["Clear"]),
+            ],
+          ),
+    ],
+  );
+};
+
+/** Holds the filter icon until the club's header does. */
+const toolbarView = <Message>(model: NotesModel, h: HtmlBuilder<Message | NotesMessage>): Html =>
+  h.div(
+    [h.Key("toolbar"), h.Class("note-panel-toolbar")],
+    [
+      h.h2([h.Class("label")], ["Notes"]),
+      buttonView(
+        h,
+        {
+          className: "icon-button",
+          title: "Note filters",
+          onClick: ToggledNoteFilter(),
+          attributes: [h.AriaExpanded(isNoteFilterOpen(model))],
+        },
+        [filterIconView(h)],
+      ),
+    ],
+  );
+
+export const notesView = <Message>(
+  model: NotesModel,
+  context: NotesViewContext<Message>,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  const { sourceId, jumpToHighlight, bookTitles } = context;
+  const allBooks = model.scope === "all-books";
+  const { conversation, contextIds } = filterConversation(model.notes, allBooks ? null : sourceId, {
+    terms: model.filterTerms,
+    mode: model.filterMode,
+  });
+  const roots = allBooks ? conversation.roots : inBookOrder(conversation.roots);
+  const rowsOf = conversationRows(model, context, conversation, contextIds, "panel", h);
+
+  const threadView = (root: Note): Html => {
+    const [highlight] = root.highlights;
+    return h.li(
+      [h.Key(root.id), h.Class("note-thread")],
+      [
+        allBooks
+          ? buttonView(
               h,
               {
-                className: model.scope === scope ? "active" : "",
-                onClick: ChangedNotesScope({ scope }),
+                className: "note-book-property",
+                title: "Filter by book",
+                onClick: AddedNoteFilterTerm({ term: bookTerm(root.sourceId) }),
               },
-              [label],
-            ),
-          ),
-        ),
-        h.div(
-          [h.Class("note-filter-terms")],
-          [
-            ...model.filterTerms.map((term) => {
-              const key = filterTermKey(term);
-              const label = filterTermLabel(term, queryContext);
-              return h.span(
-                [
-                  h.Key(key),
-                  h.Class(term.negated ? "note-filter-chip excluded" : "note-filter-chip"),
-                ],
-                [
-                  buttonView(
-                    h,
-                    { title: "Include or exclude", onClick: ToggledNoteFilterTerm({ key }) },
-                    [`${term.negated ? "Not " : ""}${label}`],
-                  ),
-                  buttonView(
-                    h,
-                    {
-                      ariaLabel: `Remove ${label} filter`,
-                      onClick: RemovedNoteFilterTerm({ key }),
-                    },
-                    ["×"],
-                  ),
-                ],
-              );
-            }),
-            // The entry must stay put in the page while filters come and go: a moved
-            // or rebuilt input drops its focus, losing what the reader types next.
-            // Its key and the always-present status after it are what anchor it.
-            h.div(
-              [h.Key("entry"), h.Class("note-filter-entry")],
-              [
-                h.input([
-                  h.Value(model.filterInput),
-                  h.Placeholder("Filter"),
-                  h.AriaLabel("Filter notes"),
-                  h.OnInput((value) => ChangedNoteFilterInput({ value })),
-                  h.OnKeyDownPreventDefault(enteredFilter),
-                ]),
-                model.filterInput === "" ? null : suggestionsView(),
-              ],
-            ),
-            h.div(
-              [h.Key("status"), h.Class("note-filter-status")],
-              model.filterTerms.length === 0
-                ? []
-                : [
-                    model.filterTerms.filter((term) => !term.negated).length > 1
-                      ? buttonView(h, { onClick: ToggledNoteFilterMode() }, [
-                          `Match ${model.filterMode}`,
-                        ])
-                      : null,
-                    buttonView(h, { onClick: ClearedNoteFilters() }, ["Clear"]),
-                  ],
-            ),
-          ],
-        ),
+              [bookTitles.get(root.sourceId) ?? "Untitled book"],
+            )
+          : null,
+        highlight === undefined
+          ? null
+          : passageLazy(root.id, passageHtml<Message>, [highlight, jumpToHighlight, h]),
+        ...rowsOf(root),
       ],
     );
+  };
 
-  const roots = conversation.roots;
   return h.aside(
-    [h.Class("note-panel")],
+    [h.Class("note-panel"), h.AriaLabel("Notes")],
+    [
+      toolbarView(model, h),
+      isNoteFilterOpen(model) ? filterRowView(model, bookTitles, h) : null,
+      h.div(
+        [h.Key("list"), h.Class("note-list")],
+        [
+          model.ready
+            ? roots.length === 0
+              ? h.p(
+                  [h.Class("empty")],
+                  [model.filterTerms.length > 0 ? "No notes match these filters." : "No notes"],
+                )
+              : h.ul([], roots.map(threadView))
+            : loadingView(h, "loading--note-panel"),
+        ],
+      ),
+      context.narrow ? null : composerView(model, context, h),
+    ],
+  );
+};
+
+/** The conversation around the focused note, and those before and after it. */
+const openConversation = (model: NotesModel, sourceId: string) => {
+  const conversation = buildConversation(model.notes.filter((note) => note.sourceId === sourceId));
+  const places = inBookOrder(conversation.roots).filter(({ highlights }) => highlights.length > 0);
+  let root = model.focusedNoteId === null ? undefined : conversation.byId.get(model.focusedNoteId);
+  while (root?.parent && conversation.byId.has(root.parent))
+    root = conversation.byId.get(root.parent);
+  if (root === undefined) return null;
+  const at = places.indexOf(root);
+  return {
+    conversation,
+    root,
+    previous: places[at - 1],
+    next: at === -1 ? undefined : places[at + 1],
+  };
+};
+
+const conversationSheetView = <Message>(
+  model: NotesModel,
+  context: NotesViewContext<Message>,
+  open: NonNullable<ReturnType<typeof openConversation>>,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  const { conversation, root, previous, next } = open;
+  const step = (label: string, glyph: string, target: Note | undefined): Html =>
+    buttonView(
+      h,
+      {
+        ariaLabel: label,
+        disabled: target === undefined,
+        onClick: FollowedNoteReference({ seq: target?.seq ?? root.seq }),
+      },
+      [glyph],
+    );
+  const rows = conversationRows(model, context, conversation, new Set(), "sheet", h)(root);
+  const count = conversationSize(root, conversation);
+  return h.section(
+    [h.Key("conversation"), h.Class("note-sheet"), h.AriaLabel("Conversation")],
     [
       h.div(
-        [h.Class("note-panel-toolbar")],
-        [h.h2([h.Class("label")], ["Notes"]), filterBarView()],
-      ),
-      loading && !composing ? loadingView(h, "loading--note-panel") : null,
-      !loading && roots.length === 0 && !composing
-        ? h.p(
-            [h.Class("empty")],
-            [
-              model.filterTerms.length > 0
-                ? "No notes match these filters."
-                : "Select text to add a note.",
-            ],
-          )
-        : null,
-      h.ul(
-        [],
+        [h.Class("note-sheet-head")],
         [
-          ...(loading
-            ? []
-            : roots.map((root) =>
-                h.li(
-                  [h.Key(root.id), h.Class("note-thread")],
-                  [noteRowView(root), ...repliesView(root, 1)],
-                ),
-              )),
-          composing
-            ? h.li(
-                [h.Key("compose"), h.Class("note compose")],
-                [
-                  composerView(
-                    "Publish",
-                    (body, tags) => addNoteOp(sourceId, body, [...model.draftHighlights], tags),
-                    "compose",
-                  ),
-                ],
-              )
-            : null,
+          h.strong([], [count === 1 ? "1 note" : `${count} notes`]),
+          step("Previous passage", "‹", previous),
+          step("Next passage", "›", next),
+          buttonView(h, { ariaLabel: "Close conversation", onClick: ClosedConversation() }, ["✕"]),
+        ],
+      ),
+      h.div([h.Key(root.id), h.Class("note-list")], rows),
+    ],
+  );
+};
+
+const conversationSize = (note: Note, conversation: Conversation): number =>
+  conversation
+    .childrenOf(note.id)
+    .reduce((size, reply) => size + conversationSize(reply, conversation), 1);
+
+/** What lies over the bottom of the book on a phone: the composer, or else the
+ *  conversation of the highlight the reader tapped. */
+export const notesDockView = <Message>(
+  model: NotesModel,
+  context: NotesViewContext<Message>,
+  bookShown: boolean,
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html => {
+  const { composer } = model;
+  const open =
+    composer === null && bookShown && model.conversationOpen
+      ? openConversation(model, context.sourceId)
+      : null;
+  if (composer === null && open === null) return null;
+  const about =
+    composer === null || composer.kind === "new"
+      ? undefined
+      : model.notes.find(({ id }) => id === composer.noteId);
+  const highlight =
+    open?.root.highlights[0] ??
+    (about === undefined
+      ? model.draftHighlights[0]
+      : effectiveHighlight(about, new Map(model.notes.map((note) => [note.id, note])))) ??
+    null;
+  return h.div(
+    [h.Key("dock"), h.Class("notes-dock")],
+    [
+      h.div(
+        [h.Class("notes-dock-body"), h.Style({ bottom: `${model.dock.keyboard}px` })],
+        [
+          // Its own element, so a new passage is followed without the editor being rebuilt.
+          h.span(
+            [
+              h.Key(`passage:${highlight?.id ?? ""}`),
+              h.OnMount(KeepPassageInSight({ anchor: highlight?.anchor ?? null })),
+            ],
+            [],
+          ),
+          open === null
+            ? composerView(model, context, h)
+            : conversationSheetView(model, context, open, h),
         ],
       ),
     ],

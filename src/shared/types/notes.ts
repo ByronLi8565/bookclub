@@ -6,10 +6,6 @@ export interface NoteAuthor extends Schema.Schema.Type<typeof NoteAuthor> {}
 // A highlight is a note whose body is just the quoted passage.
 export const HIGHLIGHT_TAG = "highlight";
 
-export function isHighlight(note: Note): boolean {
-  return note.tags?.includes(HIGHLIGHT_TAG) ?? false;
-}
-
 export const PdfRect = Schema.Struct({
   x: Schema.Number,
   y: Schema.Number,

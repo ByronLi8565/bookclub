@@ -1082,7 +1082,9 @@ export const makeReaderSubscriptions = <Model>(
           selecting: (modelToReader(model)?.selection ?? null) !== null,
         }),
         dependenciesToStream: ({ selecting }) =>
-          selecting ? pressOutside(".selection-actions", DismissedReaderSelection) : Stream.empty,
+          selecting
+            ? pressOutside(".selection-actions, .pager-tabs", DismissedReaderSelection)
+            : Stream.empty,
       },
     ),
     readerPositionSettled: entry(
@@ -1508,7 +1510,7 @@ export const makeReaderSlice = () => {
       case "CommittedReaderSelection":
         return reader.selection === null
           ? unchanged
-          : set({ selection: null, pane: "notes" }, DismissReaderSelection({ kind }));
+          : set({ selection: null }, DismissReaderSelection({ kind }));
       case "DismissedReaderSelection":
         return set({ selection: null }, DismissReaderSelection({ kind }));
       case "JumpedToHighlight":
