@@ -21,6 +21,12 @@
   box-shadow: var(--shadow-md);
   animation: toast-fade var(--toast-duration) linear forwards;
   pointer-events: auto;
+
+  /* Leaving starts it over, so there is time to finish reading. */
+  &:hover,
+  &:focus-within {
+    animation: none;
+  }
 }
 
 .toast-body {
@@ -35,12 +41,19 @@
 }
 
 .toast-head {
+  display: flex;
+  align-items: stretch;
+  border-bottom: var(--line);
+
   & strong {
+    flex: 1;
     padding: 6px 10px;
     font-size: var(--font-xs);
   }
 
   & button {
+    border: 0;
+    border-left: var(--line);
     padding: 0 8px;
     text-transform: uppercase;
   }

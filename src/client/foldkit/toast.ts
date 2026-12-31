@@ -29,13 +29,6 @@ export const infoToast = (title: string, message: string) =>
 export const errorToast = (title: string, message: string) =>
   RaiseToast({ type: "error", title, message });
 
-const DismissToastLater = Command.define("DismissToastLater", {
-  args: { id: Schema.String, dwellMs: Schema.Number },
-  messages: [DismissedToast],
-  execute: ({ id, dwellMs }) =>
-    Effect.sleep(`${dwellMs} millis`).pipe(Effect.as(DismissedToast({ id }))),
-});
-
 export const updateToasts = (
   toasts: readonly Toast[],
   message: ToastMessage,
@@ -43,10 +36,7 @@ export const updateToasts = (
   if (message._tag === "DismissedToast") return [toasts.filter(({ id }) => id !== message.id), []];
   const { type, title, message: body } = message;
   const id = crypto.randomUUID();
-  return [
-    [{ id, type, title, message: body }, ...toasts],
-    [DismissToastLater({ id, dwellMs: DWELL_MS[type] })],
-  ];
+  return [[{ id, type, title, message: body }, ...toasts], []];
 };
 
 export const toastViewportView = <Message>(
@@ -60,7 +50,9 @@ export const toastViewportView = <Message>(
         [
           h.Key(id),
           h.Class(`toast toast--${type}`),
+          // The fade is the only clock, so whatever pauses it keeps the message up.
           h.Style({ "--toast-duration": `${DWELL_MS[type]}ms` }),
+          h.OnAnimationEnd(DismissedToast({ id })),
         ],
         [
           h.div(
@@ -74,7 +66,7 @@ export const toastViewportView = <Message>(
               ),
             ],
           ),
-          h.div([h.Class("toast-body")], [h.p([], [message])]),
+          message === "" ? null : h.div([h.Class("toast-body")], [h.p([], [message])]),
         ],
       ),
     ),
