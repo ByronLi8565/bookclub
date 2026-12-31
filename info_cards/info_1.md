@@ -5,23 +5,29 @@ PAGE: info
 
 ==select text== add highlight/note
 
+[[key:⌘ K]] commands
+
 [[key:S]] switch book
-
-[[key:Shift]] + [[key:←]] notes view only
-
-[[key:Shift]] + [[key:→]] reader view only
-
-[[key:Shift]] + [[key:↓]] split reader/notes
 
 [[key:←]] previous page
 
 [[key:→]] next page
 
+[[key:P]] hide/show progress bar
+
+[[key:Z]] hide/show bars
+
+[[key:Shift]] + [[key:↑]] hide the next bar
+
+[[key:Shift]] + [[key:↓]] show the last bar hidden
+
+[[key:Shift]] + [[key:←]] more room for notes
+
+[[key:Shift]] + [[key:→]] more room for the book
+
 [[key:F]] fit PDF text to screen
 
 [[key:D]] toggle single/two-page layout
-
-[[key:Z]] hide/show top bar
 
 [[key:⌘ F]] search
 
