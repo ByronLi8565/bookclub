@@ -1,5 +1,6 @@
 import { Contents, type Book, type Layout, type Rendition } from "epubjs";
 import { makeEpubFontSize } from "./epubFontSize.ts";
+import { measureOnlyShownText } from "./epubTextWidth.ts";
 
 /** The book measured as arrow-key presses to the end. `offsetByIndex` maps a
  *  spine index to the number of presses that precede that section. */
@@ -253,6 +254,7 @@ export async function measureEpubPagination(
     // Its queue otherwise waits a frame between tasks.
     internalsOf(rendition).q.tick = queueMicrotask;
     const fontSize = makeEpubFontSize(rendition, points);
+    rendition.hooks.content.register(measureOnlyShownText);
     try {
       const count = await counterFor(host, rendition);
       const offsetByIndex = new Map<number, number>();

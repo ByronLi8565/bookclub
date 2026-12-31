@@ -21,6 +21,7 @@ import {
   type EpubPagination,
 } from "../../logic/reader/epubPagination.ts";
 import { makeEpubFontSize } from "../../logic/reader/epubFontSize.ts";
+import { measureOnlyShownText } from "../../logic/reader/epubTextWidth.ts";
 import {
   getCachedEpubPagination,
   putCachedEpubPagination,
@@ -373,6 +374,7 @@ export function openEpub(
   let pagination: EpubPagination | null = null;
   applyEpubTheme(rendition, colors);
   const fontSize = makeEpubFontSize(rendition, fontSizePoints);
+  rendition.hooks.content.register(measureOnlyShownText);
 
   // SAFETY: bound because epub.js reads `this.displaying` inside `display`, and
   // its public declaration accepts the same optional string target.

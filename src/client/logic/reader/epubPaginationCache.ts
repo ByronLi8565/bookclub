@@ -3,7 +3,7 @@ import { decode } from "../../../shared/schema.ts";
 import { readLocal, writeLocal } from "../storage.ts";
 import type { EpubPagination } from "./epubPagination.ts";
 
-const STORAGE_KEY = "bookclub.epubPagination:v1";
+const STORAGE_KEY = "bookclub.epubPagination:v2";
 const MAX_CACHED_PAGINATIONS = 12;
 
 /** Counted books, the latest used first. */

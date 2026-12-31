@@ -603,6 +603,11 @@ test("Reader · an EPUB highlight and page count follow the text through text-si
   page,
 }) => {
   await openBook(page, books.epub);
+  await eventually
+    .poll(async () => (await currentPage(page)) ?? Infinity, {
+      message: "titles hidden far off the page before the first chapter are not pages",
+    })
+    .toBeLessThan(15);
   await selectEpubText(page, 2);
   const passage = await (
     await epubFrame(page)

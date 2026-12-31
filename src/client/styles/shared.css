@@ -393,7 +393,7 @@
     border: 0;
     padding: 4px;
 
-    & + button {
+    * + & {
       border-left: var(--line-thin);
     }
 
