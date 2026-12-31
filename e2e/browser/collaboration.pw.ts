@@ -3,6 +3,7 @@ import {
   beginNote,
   books,
   eventually,
+  openClubDialog,
   openWorkspace,
   seedWorkspace,
   switchBook,
@@ -21,28 +22,28 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
   await page.reload();
   await switchBook(page, books.epub);
 
-  await page.getByTitle("Show group").click();
-  const groupDialog = page.getByRole("dialog", { name: "group" });
-  const inviteInput = groupDialog.getByLabel("invite link");
-  await expect(inviteInput).not.toHaveValue("");
-  const previousLink = await inviteInput.inputValue();
-  await groupDialog.getByLabel("regenerate link").click();
-  await expect.poll(() => inviteInput.inputValue()).not.toBe(previousLink);
-  const inviteLink = new URL(`http://${await inviteInput.inputValue()}`);
+  const clubDialog = await openClubDialog(page, "People");
   // Recorded rather than read back, to leave this computer's clipboard alone.
   await page.evaluate(() => {
     navigator.clipboard.writeText = async (text) => void (document.body.dataset.copied = text);
   });
-  await groupDialog.getByRole("button", { name: "copy link" }).click();
-  await expect(page.locator("body")).toHaveAttribute(
-    "data-copied",
-    new RegExp(`${inviteLink.host}${inviteLink.pathname}.*invite=`, "u"),
-  );
+  const copiedLink = async () => {
+    await clubDialog.getByRole("button", { name: /^Cop(y link|ied)$/u }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-copied", /invite=/u);
+    return page.locator("body").getAttribute("data-copied");
+  };
+  const previousLink = await copiedLink();
+  await clubDialog.getByRole("button", { name: "Replace link" }).click();
+  const confirmation = clubDialog.getByRole("dialog", { name: "Confirm replacing the link" });
+  expect(await copiedLink(), "asking to replace the link leaves it working").toBe(previousLink);
+  await confirmation.getByRole("button", { name: "Replace link" }).click();
+  await expect.poll(copiedLink).not.toBe(previousLink);
+  const inviteLink = new URL((await copiedLink()) ?? "");
   expect(
     inviteLink.searchParams.get("book"),
     "the invite points at the owner's open book",
   ).not.toBe(null);
-  await groupDialog.getByLabel("close").click();
+  await clubDialog.getByLabel("close").click();
 
   await switchBook(page, books.pdf);
   await page.goto(`${inviteLink.pathname}${inviteLink.search}`);
@@ -59,7 +60,7 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
   ).toBeVisible();
   await eventually(readerPage.getByRole("heading", { name: "Notes" })).toBeVisible();
   await eventually(
-    page.getByLabel("2 people online — show group"),
+    page.getByLabel(/^Club, 2 online/u),
     "both members join the live group room",
   ).toBeVisible();
 
@@ -110,7 +111,7 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
 
   const editedRoot = page.locator(".note").filter({ hasText: "Edited owner note" }).first();
   await editedRoot.getByRole("button", { name: "delete" }).click();
-  await editedRoot.getByRole("button", { name: "confirm delete" }).click();
+  await editedRoot.getByRole("button", { name: "Delete note" }).click();
   await eventually(
     readerPage.getByText(/This note was deleted on/u),
     "the deleted parent becomes a tombstone in the other browser",

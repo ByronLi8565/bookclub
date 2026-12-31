@@ -56,7 +56,12 @@ import {
   loginView,
   updateLogin,
 } from "./login.ts";
-import { escapeKeyStream, pressOutsideModalStream } from "./modal.ts";
+import {
+  dialogKeyStream,
+  enterDialogStream,
+  pressOutsideModalStream,
+  returnFocusStream,
+} from "./modal.ts";
 import { settingsIconView } from "./icons.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { books, sourceById } from "../../shared/sources.ts";
@@ -143,18 +148,14 @@ import {
 import { ThemeTokens, resolveThemeTokens } from "../../shared/types/theme.ts";
 import { makeCommandShortcutSubscriptions } from "./commandShortcuts.ts";
 import { SourceKind } from "../../shared/types/sources.ts";
-import {
-  InvokedUserCommand,
-  rankCommands,
-  rememberCommand,
-  type UserCommand,
-} from "./userCommands.ts";
+import { InvokedUserCommand, rememberCommand, type UserCommand } from "./userCommands.ts";
 import {
   PaletteModel,
   initialPaletteModel,
   PersistCommandHistory,
   ScrollCommandSelection,
   makePaletteSubscriptions,
+  commandSections,
   paletteView,
   type PaletteMessage,
 } from "./commandPalette.ts";
@@ -516,29 +517,29 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
     {
       id: "app.settings",
       title: "Settings",
-      category: "Application",
+      category: "App",
       keywords: ["preferences"],
       message: OpenedSettings({ category: null }),
     },
     {
       id: "app.info",
-      title: "About & release log",
-      category: "Application",
+      title: "About and release log",
+      category: "App",
       message: OpenedOverlay({ overlay: "info" }),
     },
     {
       id: "app.home",
       title: "Go to home",
-      category: "Navigation",
+      category: "App",
       keywords: ["home", "your clubs"],
       message: RequestedUrl({ href: hrefFor(Home()) }),
     },
     signedIn
-      ? { id: "app.sign-out", title: "Sign out", category: "Account", message: RequestedSignOut() }
+      ? { id: "app.sign-out", title: "Sign out", category: "App", message: RequestedSignOut() }
       : {
           id: "app.sign-in",
           title: "Sign in",
-          category: "Account",
+          category: "App",
           message: OpenedOverlay({ overlay: "login" }),
         },
   ];
@@ -551,35 +552,37 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
         keywords: ["new group"],
         message: StartedCreatingClub(),
       },
-      ...model.groups.map((group) => ({
-        id: `club.${group.groupId}`,
-        title: `Switch to club: ${group.displayName}`,
-        category: "Clubs",
-        keywords: ["group", group.displayName],
-        message: RequestedUrl({ href: clubHref(group) }),
-      })),
+      ...model.groups
+        .filter(({ groupId }) => groupId !== model.currentGroup?.groupId)
+        .map((group) => ({
+          id: `club.${group.groupId}`,
+          title: group.displayName,
+          category: "Clubs",
+          keywords: ["switch to club", "group"],
+          message: RequestedUrl({ href: clubHref(group) }),
+        })),
     );
   const group = model.currentGroup;
   if (group === null || model.membership?.isMember !== true) return commands;
   commands.push(
     {
-      id: "club.settings",
-      title: "Group settings",
-      category: "Club",
-      keywords: ["club settings", "general preferences"],
-      message: OpenedSettings({ category: "general" }),
+      id: "settings.notes",
+      title: "Note settings",
+      category: "Settings",
+      keywords: ["preferences"],
+      message: OpenedSettings({ category: "notes" }),
     },
     {
       id: "club.profile",
-      title: "Your club profile",
-      category: "Club",
-      keywords: ["display name", "avatar", "user settings"],
-      message: OpenedSettings({ category: "user" }),
+      title: "Your name and picture",
+      category: "This club",
+      keywords: ["club profile", "avatar", "user settings"],
+      message: OpenedSettings({ category: "you" }),
     },
     {
       id: "club.people",
-      title: "People & books",
-      category: "Club",
+      title: "People and books",
+      category: "This club",
       keywords: ["members", "manage books", "roster"],
       message: OpenedPresence({ groupRef: groupUrlName(group) }),
     },
@@ -587,16 +590,16 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
   if (signedIn && can(model, GroupAction.UploadBook))
     commands.push({
       id: "club.upload",
-      title: "Upload book",
-      category: "Club",
-      keywords: ["add book", "pdf", "epub"],
+      title: "Add a book",
+      category: "This club",
+      keywords: ["upload book", "pdf", "epub"],
       message: OpenedOverlay({ overlay: "upload" }),
     });
   if (signedIn && can(model, GroupAction.InviteMember))
     commands.push({
       id: "club.invite",
       title: "Invite people",
-      category: "Club",
+      category: "This club",
       keywords: ["invite link", "share"],
       message: OpenedInvite(bookInvite(groupUrlName(group), model.reader)),
     });
@@ -604,7 +607,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
     commands.push({
       id: "club.rename",
       title: "Rename club",
-      category: "Club",
+      category: "This club",
       message: ChangedRenameDraft({ draft: group.displayName }),
     });
   if (model.reader !== null) {
@@ -612,9 +615,10 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
     commands.push(
       {
         id: "reader.settings",
-        title: "Reader settings",
-        category: "Reader",
-        message: OpenedSettings({ category: "reader" }),
+        title: "Reading settings",
+        category: "Settings",
+        keywords: ["reader"],
+        message: OpenedSettings({ category: "reading" }),
       },
       {
         id: "reader.layout",
@@ -632,28 +636,28 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
         {
           id: "workspace.step-left",
           title: "Expand notes pane",
-          category: "Workspace",
+          category: "Reader",
           binding: { key: "ArrowLeft", modifier: "shift", whileTyping: true },
           message: ChoseExpandedPane({ pane: stepExpandedPane(model.expandedPane, "left") }),
         },
         {
           id: "workspace.step-right",
           title: "Expand reader pane",
-          category: "Workspace",
+          category: "Reader",
           binding: { key: "ArrowRight", modifier: "shift", whileTyping: true },
           message: ChoseExpandedPane({ pane: stepExpandedPane(model.expandedPane, "right") }),
         },
         {
           id: "workspace.notes",
           title: model.expandedPane === "left" ? "Show notes" : "Hide notes",
-          category: "Workspace",
+          category: "Reader",
           keywords: ["reader only"],
           message: ChoseExpandedPane({ pane: model.expandedPane === "left" ? null : "left" }),
         },
         {
           id: "workspace.reader",
           title: model.expandedPane === "right" ? "Show reader" : "Hide reader",
-          category: "Workspace",
+          category: "Reader",
           keywords: ["notes only"],
           message: ChoseExpandedPane({ pane: model.expandedPane === "right" ? null : "right" }),
         },
@@ -663,7 +667,7 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
               {
                 id: "workspace.split",
                 title: "Show split view",
-                category: "Workspace",
+                category: "Reader",
                 message: ChoseExpandedPane({ pane: null }),
               },
             ]),
@@ -673,14 +677,14 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
         {
           id: "workspace.notes",
           title: "Show notes",
-          category: "Workspace",
+          category: "Reader",
           keywords: ["hide reader"],
           message: SwitchedReaderPane({ pane: "notes" }),
         },
         {
           id: "workspace.reader",
           title: "Show reader",
-          category: "Workspace",
+          category: "Reader",
           keywords: ["hide notes"],
           message: SwitchedReaderPane({ pane: "reader" }),
         },
@@ -697,9 +701,10 @@ const bookUserCommands = (model: Model): readonly UserCommand<Message>[] => {
       ? []
       : books(group).map((book) => ({
           id: `book.${group.groupId}.${book.id}`,
-          title: `Switch to book: ${book.title ?? "Untitled book"}`,
-          category: `Books · ${group.displayName}`,
-          keywords: [book.title ?? "", book.kind, group.displayName],
+          title: book.title ?? "Untitled book",
+          category: "Books",
+          detail: group.displayName,
+          keywords: ["switch to book", book.kind],
           message:
             current?.groupId === group.groupId
               ? SelectedBook({ sourceId: book.id })
@@ -720,8 +725,15 @@ const discoverUserCommands = (model: Model): readonly UserCommand<Message>[] => 
     : notesUserCommands(model.notes)),
 ];
 
+const paletteSections = (model: Model) =>
+  commandSections(discoverUserCommands(model), model.palette);
+
 const paletteCommands = (model: Model): readonly UserCommand<Message>[] =>
-  rankCommands(discoverUserCommands(model), model.palette.query, model.palette.history);
+  paletteSections(model).flatMap(({ commands }) => commands);
+
+/** Settings fill the notes pane when there is one, so the book shows what each changes. */
+const settingsDocked = ({ overlay, viewport, reader: open }: Model): boolean =>
+  overlay === "settings" && viewport === "wide" && open !== null;
 
 export const initFromUrl = (url: Url.Url): Next => {
   const [routed, commands] = navigateTo(init(), routeOf(url));
@@ -784,9 +796,23 @@ const tellReader = (model: Model, message: ReaderMessage): Next => {
   return [{ ...model, reader: told }, commands];
 };
 
-const updateNotesSlice = (model: Model, message: NotesMessage): Next => {
+/** A role changed by someone else arrives with the presence, ahead of any reload. */
+const withLiveRole = (model: Model, peers: Model["notes"]["peers"]): Model => {
+  const role = peers.find(({ id }) => id === viewerOf(model)?.id)?.role;
+  return role === undefined || model.membership?.isMember !== true
+    ? model
+    : { ...model, membership: { ...model.membership, role } };
+};
+
+const updateNotesSlice = (previous: Model, message: NotesMessage): Next => {
+  const model =
+    message._tag === "ChangedNoteAgentPresence" ? withLiveRole(previous, message.peers) : previous;
   const [notes, commands] = updateNotes(model.notes, message);
-  return combine({ ...model, notes }, [
+  // These ask for the notes, which docked settings would be covering.
+  const uncovers =
+    (message._tag === "AttachedNoteHighlight" || message._tag === "FocusedNoteHighlight") &&
+    settingsDocked(model);
+  return combine({ ...model, notes, overlay: uncovers ? null : model.overlay }, [
     run(...commands),
     run(
       ...(message._tag === "RejectedNoteOperations"
@@ -1171,6 +1197,8 @@ const updateSlices = (model: Model, message: Message): Next => {
         [ScrollCommandSelection()],
       ];
     }
+    case "PointedAtCommand":
+      return [{ ...model, palette: { ...model.palette, selected: message.index } }, []];
     case "SelectedPaletteCommand": {
       const commands = paletteCommands(model);
       const selected = commands[Math.min(model.palette.selected, commands.length - 1)];
@@ -1182,14 +1210,12 @@ const updateSlices = (model: Model, message: Message): Next => {
       const { palette } = model;
       const command = discoverUserCommands(model).find(({ id }) => id === message.id);
       if (command === undefined) return [model, []];
+      // A shortcut or a button is no search, and a page turn would outrank them all.
+      if (!palette.open) return updateSlices(model, command.message);
       const history = rememberCommand(palette.history, command.id);
       return combine(
-        {
-          ...model,
-          // The palette takes the overlay it covered away with it.
-          overlay: palette.open ? null : model.overlay,
-          palette: { ...palette, open: false, history },
-        },
+        // The palette takes the overlay it covered away with it.
+        { ...model, overlay: null, palette: { ...palette, open: false, history } },
         [
           (current) => updateSlices(current, command.message),
           run(PersistCommandHistory({ history })),
@@ -1521,7 +1547,11 @@ const updateSlices = (model: Model, message: Message): Next => {
     case "SelectedBook":
       return model.currentGroup === null
         ? [model, []]
-        : openBook(model, model.currentGroup, message.sourceId);
+        : openBook(
+            { ...model, overlay: model.overlay === "presence" ? null : model.overlay },
+            model.currentGroup,
+            message.sourceId,
+          );
     case "RequestedBookRename": {
       if (model.currentGroup === null) return [model, []];
       const title =
@@ -1603,7 +1633,16 @@ const noteAgentSubscriptions = makeNoteAgentSubscriptions<Model>(
   (model) => model.notes.connectionKey,
 );
 
-const isCovered = (model: Model): boolean => model.overlay !== null || model.palette.open;
+const isCovered = (model: Model): boolean =>
+  model.palette.open || (model.overlay !== null && !settingsDocked(model));
+
+/** Named so that one dialog taking another's place is a change. */
+const openDialog = ({ palette, overlay, presence }: Model): string | null =>
+  palette.open
+    ? "palette"
+    : overlay === "presence" && presence.bookDelete !== null
+      ? "book-delete"
+      : overlay;
 
 const readerSubscriptions = makeReaderSubscriptions<Model>(
   (model) => model.reader,
@@ -1647,18 +1686,29 @@ const shellSubscriptions = Subscription.make<Model, Message>()((entry) => ({
       toMessage: (event) => ResizedViewport({ viewport: event.matches ? "narrow" : "wide" }),
     }),
   ),
-  overlayDismissal: entry(
+  dialogKeys: entry(
     { open: Schema.Boolean },
     {
-      modelToDependencies: (model) => ({ open: isCovered(model) }),
+      modelToDependencies: (model) => ({ open: openDialog(model) !== null }),
       dependenciesToStream: ({ open }) =>
-        Stream.when(
-          Stream.merge(
-            escapeKeyStream<Message>(ClosedOverlay()),
-            pressOutsideModalStream<Message>(ClosedOverlay()),
-          ),
-          Effect.sync(() => open),
-        ),
+        open
+          ? Stream.merge(dialogKeyStream<Message>(ClosedOverlay()), returnFocusStream)
+          : Stream.empty,
+    },
+  ),
+  dialogFocus: entry(
+    { dialog: Schema.NullOr(Schema.String) },
+    {
+      modelToDependencies: (model) => ({ dialog: openDialog(model) }),
+      dependenciesToStream: ({ dialog }) => (dialog === null ? Stream.empty : enterDialogStream),
+    },
+  ),
+  overlayDismissal: entry(
+    { covered: Schema.Boolean },
+    {
+      modelToDependencies: (model) => ({ covered: isCovered(model) }),
+      dependenciesToStream: ({ covered }) =>
+        covered ? pressOutsideModalStream<Message>(ClosedOverlay()) : Stream.empty,
     },
   ),
   splitDrag: entry(
@@ -1837,7 +1887,7 @@ const workspaceLayoutView = (
           h.Class(narrow ? "pager-page" : paneClass("split-pane split-pane--notes", hideNotes)),
           ...(narrow ? [] : [h.Style({ width: `${100 - share}%` }), h.AriaHidden(hideNotes)]),
         ],
-        [notes],
+        [notes, settingsDocked(model) ? settingsOverlayView(model, h) : null],
       ),
     ],
   );
@@ -1899,6 +1949,19 @@ const workspaceLayoutView = (
   );
 };
 
+const settingsOverlayView = (model: Model, h: HtmlBuilder<Message>): Html =>
+  settingsView(
+    model.settings,
+    {
+      club: model.currentGroup === null ? null : settingsClub(model, model.currentGroup),
+      signedIn: viewerOf(model) !== null,
+      docked: settingsDocked(model),
+      onClose: ClosedOverlay(),
+      accountSection: accountView(model.account, h),
+    },
+    h,
+  );
+
 const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
   const group = model.currentGroup;
   switch (model.overlay) {
@@ -1907,16 +1970,7 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
     case "info":
       return infoView(model.infoPage, ClosedOverlay(), h);
     case "settings":
-      return settingsView(
-        model.settings,
-        {
-          book: group === null ? null : settingsBook(model, group),
-          signedIn: viewerOf(model) !== null,
-          onClose: ClosedOverlay(),
-          accountSection: accountView(model.account, h),
-        },
-        h,
-      );
+      return settingsDocked(model) ? null : settingsOverlayView(model, h);
     case "upload":
       return group === null
         ? null
@@ -1932,8 +1986,11 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
               peers: model.notes.peers,
               viewerRole: model.membership?.role ?? "visitor",
               viewerId: viewerOf(model)?.id ?? "",
+              openSourceId: model.reader?.sourceId ?? null,
               invite: model.invite,
               settings: model.settings,
+              onOpenBook: (sourceId) => SelectedBook({ sourceId }),
+              onAddBook: InvokedUserCommand({ id: "club.upload" }),
               onClose: ClosedOverlay(),
             },
             h,
@@ -1955,7 +2012,7 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
 const commandPaletteView = (model: Model, h: HtmlBuilder<Message>): Html =>
   paletteView(
     model.palette,
-    paletteCommands(model),
+    paletteSections(model),
     ClosedOverlay(),
     model.groupsStatus === "loading"
       ? "Updating clubs and books…"
@@ -1965,14 +2022,14 @@ const commandPaletteView = (model: Model, h: HtmlBuilder<Message>): Html =>
     h,
   );
 
-const settingsBook = (model: Model, group: GroupSummary) => {
+const settingsClub = (model: Model, group: GroupSummary) => {
   const viewerId = viewerOf(model)?.id ?? "";
   const me = model.members.find((member) => member.id === viewerId);
   const profile =
     me?.avatarImageId === undefined
       ? { id: viewerId, displayName: me?.name ?? "You" }
       : { id: viewerId, displayName: me.name, avatarImageId: me.avatarImageId };
-  return { groupId: group.groupId, slug: group.slug, publicId: group.publicId, profile };
+  return { groupId: group.groupId, name: group.displayName, profile };
 };
 
 const renamableTitle = (model: Model, value: string, h: HtmlBuilder<Message>): Html => {
@@ -2028,7 +2085,12 @@ const workspaceHeaderView = (model: Model, displayName: string, h: HtmlBuilder<M
     [
       backToClubs("topbar-home", h),
       renamableTitle(model, displayName, h),
-      presenceIndicatorView(model.notes.peers.length, InvokedUserCommand({ id: "club.people" }), h),
+      presenceIndicatorView(
+        model.members,
+        model.notes.peers,
+        InvokedUserCommand({ id: "club.people" }),
+        h,
+      ),
       settingsButton("settings-button", h),
       infoButton("workspace-info-button", h),
     ],
@@ -2044,7 +2106,13 @@ const workspaceView = (
     [h.Class(activeReader.chromeLevel >= 1 ? "app app--chrome-hidden" : "app")],
     [
       workspaceHeaderView(model, model.currentGroup?.displayName ?? "Bookclub", h),
-      workspaceLayoutView(model, activeReader, groupRef, h),
+      workspaceLayoutView(
+        // Both panes show while settings have one of them.
+        settingsDocked(model) ? { ...model, expandedPane: null } : model,
+        activeReader,
+        groupRef,
+        h,
+      ),
     ],
   );
 

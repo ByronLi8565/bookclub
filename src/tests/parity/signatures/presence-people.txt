@@ -1,64 +1,58 @@
 div.modal-backdrop[role=presentation]
-  dialog.modal.modal--invite[aria-labelledby=modal-title open]
+  dialog.modal.modal--panel[aria-labelledby=modal-title aria-modal open]
     div.modal-inner[role=presentation]
       div.modal-head
-        strong
-          "group"
-        button[type=button aria-label=close title=Close]
+        h2.modal-title.truncate
+          "Club Alpha"
+        button.modal-close[type=button aria-label=close title=Close]
           "✕"
-      div.group-modal-body.modal-body
-        form
-          input[type=email aria-label=Invitee email placeholder=invite by email]
-          button.primary[type=submit title=Send invite disabled]
-            "send invite"
-        div.invite-people
-          p.invite-people-head.label
-            "1 of 2 online"
-          ul.invite-people-list
-            li
-              span.invite-avatar
-                "R"
-                span.presence-pip.presence-pip--on
-              span.invite-person-text
-                span.invite-person-name.truncate
-                  "Reader Two"
-                span.invite-person-email.truncate
-                  "two@example.com"
-              div.invite-person-role-control
-                div.book-menu.invite-person-role-dropdown.settings-dropdown
-                  button.invite-person-role.label.settings-action.settings-dropdown-trigger[type=button aria-label=Change role for Reader Two aria-expanded=false aria-haspopup=menu title=Change role for Reader Two]
-                    span
-                      "member"
-                    span.book-menu-arrow[aria-hidden]
-                      "▾"
-            li.person--offline
-              span.invite-avatar
-                "R"
-                span.presence-pip.presence-pip--off
-              span.invite-person-text
-                span.invite-person-name.truncate
-                  "Reader One"
-                span.invite-person-email.truncate
-                  "one@example.com"
-              span.invite-person-role.label
-                "owner"
+        div.modal-tabs[role=tablist]
+          button[type=button role=tab aria-selected]
+            "People"
+          button[type=button role=tab aria-selected=false]
+            "Books"
+          button[type=button role=tab aria-selected=false]
+            "Images"
+      div.modal-body[role=tabpanel aria-labelledby=modal-tab-people]
+        ul.club-rows
+          li.person-row
+            span.invite-avatar[aria-hidden]
+              "R"
+              span.presence-pip
+            div.invite-person-text
+              span.club-row-name.truncate
+                "Reader Two"
+              span.club-row-detail.truncate
+                "two@example.com"
+            span.visually-hidden
+              "Online"
+            div.invite-person-role-control
+              div.book-menu
+                button.invite-person-role[type=button aria-label=Change role for Reader Two aria-expanded=false aria-haspopup=menu title=Change role for Reader Two]
+                  span
+                    "Member"
+                  span.book-menu-arrow[aria-hidden]
+                    "▾"
+          li.person-row
+            span.invite-avatar[aria-hidden]
+              "R"
+            div.invite-person-text
+              span.club-row-name.truncate
+                "Reader One (you)"
+              span.club-row-detail.truncate
+                "one@example.com"
+            span.invite-person-role
+              "Owner"
+      div.modal-foot.modal-foot--people
+        form.invite-form
+          label[for=invite-email]
+            "Invite by email"
+          div.joined-field
+            input[type=email]
+            button.primary-button[type=submit disabled]
+              "Send invite"
         div.invite-share
-          p.modal-note
-            "Invite with link:"
-          div.invite-link
-            input[type=text aria-label=invite link readonly]
-            button.icon-button.invite-icon[type=button aria-label=copy link title=Copy link disabled]
-              svg[aria-hidden]
-                rect
-                path
-            button.icon-button.invite-icon[type=button aria-label=regenerate link title=Regenerate link]
-              svg[aria-hidden]
-                path
-                path
-      div.pager-tabs.settings-tabs
-        button[type=button aria-pressed title=People and invitations]
-          "People"
-        button[type=button aria-pressed=false title=Book club library]
-          "Books"
-        button[type=button aria-pressed=false title=Book club images]
-          "Images"
+          button[type=button disabled]
+            "Copy link"
+          button.text-button[type=button aria-expanded=false]
+            "Replace link"

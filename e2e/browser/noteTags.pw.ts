@@ -3,6 +3,7 @@ import {
   beginNote,
   eventually,
   openClub,
+  openSettings,
   openWorkspace,
   seedWorkspace,
   test,
@@ -27,18 +28,9 @@ async function publishNote(page: Page, text: string, expectedBody: string): Prom
   return note;
 }
 
-async function openGeneralSettings(page: Page): Promise<Locator> {
-  const dialog = page.getByRole("dialog", { name: "settings" });
-  if (!(await dialog.isVisible())) {
-    await page.getByTitle("Settings", { exact: true }).click();
-  }
-  await dialog.getByTitle("General settings").click();
-  return dialog;
-}
-
 async function setNotePreference(page: Page, name: string, checked: boolean): Promise<void> {
-  const dialog = await openGeneralSettings(page);
-  const checkbox = dialog.getByRole("checkbox", { name });
+  const dialog = await openSettings(page, "Notes");
+  const checkbox = dialog.getByRole("switch", { name });
   if ((await checkbox.isChecked()) !== checked) await checkbox.click();
   await dialog.getByLabel("close").click();
   await expect(dialog).toBeHidden();
@@ -57,13 +49,13 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
 }) => {
   const { ref } = await openClub(page);
 
-  const settings = await openGeneralSettings(page);
+  const settings = await openSettings(page, "Notes");
   await expect(
-    settings.getByRole("checkbox", { name: "Hashtags add tags" }),
+    settings.getByRole("switch", { name: "Turn #words into tags" }),
     "new users get opt-in tag capture by default",
   ).toBeChecked();
   await expect(
-    settings.getByRole("checkbox", { name: "Show hashtags" }),
+    settings.getByRole("switch", { name: "Show tags" }),
     "captured tags are visible independently",
   ).toBeChecked();
   await settings.getByLabel("close").click();
@@ -142,18 +134,18 @@ test("Note tags · capture, cursor placement, settings, editing, and persistence
     "cancelling an edit does not remove a tag",
   ).toHaveText(["edited", "theme/identity"]);
 
-  await setNotePreference(page, "Show hashtags", false);
+  await setNotePreference(page, "Show tags", false);
   await expect(
     noteWithBody(page, "Before #ordinary after tail").locator(".note-tag"),
     "tag visibility can be disabled without changing the note",
   ).toHaveCount(0);
-  await setNotePreference(page, "Show hashtags", true);
+  await setNotePreference(page, "Show tags", true);
   await expect(tagLabels(noteWithBody(page, "Before #ordinary after tail"))).toHaveText([
     "edited",
     "theme/identity",
   ]);
 
-  await setNotePreference(page, "Hashtags add tags", false);
+  await setNotePreference(page, "Turn #words into tags", false);
   const literal = await publishNote(
     page,
     "Literal ##not-a-tag stays in the note",

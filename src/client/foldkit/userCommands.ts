@@ -14,6 +14,8 @@ export interface UserCommand<Message> {
   readonly id: string;
   readonly title: string;
   readonly category: string;
+  /** What tells it from another with the same title. */
+  readonly detail?: string;
   readonly keywords?: readonly string[];
   readonly binding?: CommandBinding;
   readonly message: Message;
@@ -40,6 +42,7 @@ export const matchesCommandBinding = (event: KeyboardEvent, binding: CommandBind
     !binding.whileTyping &&
     event.target instanceof HTMLElement &&
     (event.target.isContentEditable ||
+      event.target.closest(".modal") !== null ||
       ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName))
   )
     return false;
@@ -53,7 +56,7 @@ const CommandUsage = Schema.Struct({
 export const CommandHistory = Schema.Record(Schema.String, CommandUsage);
 export type CommandHistory = typeof CommandHistory.Type;
 
-const HISTORY_KEY = "bookclub:command-history:v1";
+const HISTORY_KEY = "bookclub:command-history:v2";
 const HISTORY_LIMIT = 200;
 
 export const readCommandHistory = (): CommandHistory =>
@@ -80,7 +83,7 @@ const searchScore = <Message>(command: UserCommand<Message>, query: string): num
   if (query === "") return 0;
   const title = normalize(command.title);
   const searchable = normalize(
-    [command.title, command.category, ...(command.keywords ?? [])].join(" "),
+    [command.title, command.category, command.detail ?? "", ...(command.keywords ?? [])].join(" "),
   );
   if (!query.split(/\s+/u).every((word) => searchable.includes(word))) return -1;
   if (title === query) return 4;

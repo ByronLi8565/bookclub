@@ -10,6 +10,7 @@ import {
   eventually,
   finishUpload,
   openClub,
+  openClubDialog,
   openWorkspace,
   pickUpload,
   seedWorkspace,
@@ -111,24 +112,28 @@ test("Group roles · an owner demotes a member and the live roster reflects it",
   } = await newReader("member", { joins: ref });
   await Promise.all([openWorkspace(page, ref), openWorkspace(memberPage, ref)]);
 
-  await page.getByTitle("Show group").click();
-  const ownerDialog = page.getByRole("dialog", { name: "group" });
+  const ownerDialog = await openClubDialog(page, "People");
   const memberRow = ownerDialog.locator("li").filter({ hasText: member.email });
   await memberRow.getByLabel(`Change role for ${member.name}`).click();
-  await memberRow.getByTitle("Change role to visitor").click();
-  await memberRow.getByRole("button", { name: "confirm role change" }).click();
+  await memberRow.getByRole("menuitemradio", { name: "Visitor" }).click();
+  await memberRow.getByRole("button", { name: "Make visitor" }).click();
   await expect(
     memberRow.locator(".invite-person-role"),
     "the owner's roster shows the new role",
-  ).toContainText("visitor");
+  ).toContainText("Visitor");
 
-  await memberPage.getByTitle("Show group").click();
-  const memberDialog = memberPage.getByRole("dialog", { name: "group" });
+  const memberDialog = await openClubDialog(memberPage, "People");
   const ownRow = memberDialog.locator("li").filter({ hasText: member.email });
   await eventually(
     ownRow.locator(".invite-person-role"),
     "the connected member sees their demotion without refreshing",
-  ).toContainText("visitor");
+  ).toContainText("Visitor");
+
+  await expect(
+    memberDialog.getByLabel("Invite by email"),
+    "who cannot invite is not asked to",
+  ).toHaveCount(0);
+  await expect(memberDialog.getByRole("button", { name: "Copy link" })).toHaveCount(0);
 
   const forbiddenUpload = await memberContext.request.post(`/groups/${ref}/images`, {
     multipart: uploadPart(Buffer.from([1, 2, 3]), "image/png", "pixel.png"),
@@ -186,26 +191,20 @@ test("Library · deleting the open book requires its title and opens the remaini
   await uploadBook(page.context(), ref, books.epub);
   await openWorkspace(page, ref);
 
-  await page.getByTitle("Show group").click();
-  const groupDialog = page.getByRole("dialog", { name: "group" });
-  await groupDialog.getByTitle("Book club library").click();
-  const bookRow = groupDialog.locator(".group-books-list li").filter({ hasText: books.pdf.title });
-  await bookRow.getByLabel(`Delete ${books.pdf.title}`).click();
-  await bookRow.getByRole("button", { name: "confirm delete" }).click();
+  const clubDialog = await openClubDialog(page, "Books");
+  await clubDialog.getByRole("button", { name: `Edit ${books.pdf.title}` }).click();
+  await clubDialog.getByRole("button", { name: "Delete book" }).click();
 
   const deleteDialog = page.getByRole("dialog", { name: "delete book" });
-  const titleConfirmation = deleteDialog.getByLabel(/Type the full book name/u);
-  const finalDelete = deleteDialog.getByRole("button", { name: "delete book and notes" });
+  const titleConfirmation = deleteDialog.getByLabel("Type the title to confirm");
+  const finalDelete = deleteDialog.getByRole("button", { name: "Delete book and notes" });
   await titleConfirmation.fill("Moby");
   await expect(finalDelete, "a partial title cannot delete the shared book").toBeDisabled();
   await titleConfirmation.fill(books.pdf.title);
   await expect(finalDelete, "the exact title unlocks the destructive action").toBeEnabled();
   await finalDelete.click();
 
-  await expect(
-    page.getByRole("dialog", { name: "group" }),
-    "finishing deletion returns to the reader",
-  ).toHaveCount(0);
+  await expect(page.getByRole("dialog"), "finishing deletion returns to the reader").toHaveCount(0);
   await eventually(
     page.locator(books.epub.ready),
     "the reader falls forward to the remaining EPUB",
@@ -217,6 +216,30 @@ test("Library · deleting the open book requires its title and opens the remaini
     .request.get(`/groups/${ref}/book?sourceId=${encodeURIComponent(sourceId)}`);
   expect(deletedSource.status(), "the removed book is no longer downloadable").toBe(404);
 });
+
+for (const mobile of [false, true]) {
+  test(`Library · the club's books open from its dialog and take a new title and author together${mobile ? " @mobile" : ""}`, async ({
+    page,
+  }) => {
+    const { ref } = await seedWorkspace(page.context());
+    await uploadBook(page.context(), ref, books.epub);
+    await openWorkspace(page, ref);
+
+    const dialog = await openClubDialog(page, "Books");
+    const row = (title: string) => dialog.getByRole("button", { name: `Open ${title}` });
+    await expect(row(books.pdf.title)).toHaveAttribute("aria-current", "true");
+    await dialog.getByRole("button", { name: `Edit ${books.epub.title}` }).click();
+    await dialog.getByLabel("Title").fill("Dorian");
+    await dialog.getByLabel("Author").fill("O. Wilde");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(row("Dorian")).toContainText("O. Wilde");
+
+    await row("Dorian").click();
+    await expect(dialog).toHaveCount(0);
+    await eventually(page.locator(books.epub.ready)).toBeVisible();
+    await expect(page.locator(".reader-title")).toHaveText("Dorian");
+  });
+}
 
 test("Library · choosing a PDF shows how much of it has been checked, then its editable details", async ({
   page,

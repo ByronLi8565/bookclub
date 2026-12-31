@@ -27,8 +27,9 @@ export const ThemeTokens = Schema.Struct({
   warning: Schema.String,
 });
 export interface ThemeTokens extends Schema.Schema.Type<typeof ThemeTokens> {}
-export type ThemeTokenKey = keyof ThemeTokens;
 export const THEME_TOKEN_KEYS = Struct.keys(ThemeTokens.fields);
+export const ThemeTokenKey = Schema.Literals(THEME_TOKEN_KEYS);
+export type ThemeTokenKey = typeof ThemeTokenKey.Type;
 
 type BuiltinThemeId = Exclude<ThemeId, "custom">;
 
@@ -36,7 +37,7 @@ export const THEME_PRESETS = {
   default: {
     background: "#ffffff",
     text: "#000000",
-    muted: "#777777",
+    muted: "#6b6b6b",
     border: "#000000",
     shadow: "#000000",
     link: "#0000ee",
@@ -60,7 +61,7 @@ export const THEME_PRESETS = {
   sepia: {
     background: "#f4ecd8",
     text: "#3a3226",
-    muted: "#8a7a5c",
+    muted: "#746548",
     border: "#3a3226",
     shadow: "#3a3226",
     link: "#5b4636",
@@ -72,7 +73,7 @@ export const THEME_PRESETS = {
   paper: {
     background: "#faf7f0",
     text: "#2b2b2b",
-    muted: "#8a8880",
+    muted: "#6b6962",
     border: "#2b2b2b",
     shadow: "#2b2b2b",
     link: "#1c5fa8",
@@ -84,7 +85,7 @@ export const THEME_PRESETS = {
   "low-contrast": {
     background: "#e8e8e8",
     text: "#3d3d3d",
-    muted: "#8f8f8f",
+    muted: "#636363",
     border: "#8f8f8f",
     shadow: "#8f8f8f",
     link: "#4361a8",
@@ -119,47 +120,5 @@ export const resolveThemeTokens = (appearance: Appearance): ThemeTokens =>
     ? (appearance.customColors ?? THEME_PRESETS.default)
     : THEME_PRESETS[appearance.themeId];
 
-const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u;
-
-const isThemeTokenKey = (key: string): key is ThemeTokenKey =>
-  THEME_TOKEN_KEYS.some((tokenKey) => tokenKey === key);
-
-export const serializeThemeConfig = (tokens: ThemeTokens): string =>
-  THEME_TOKEN_KEYS.map((key) => `${key}: ${tokens[key]}`).join("\n");
-
-export interface ThemeConfigParseResult {
-  readonly tokens: ThemeTokens;
-  readonly errors: readonly string[];
-}
-
-/**
- * Reads a `key: #hexvalue` line per token. Unknown keys and bad values are
- * reported but don't block the rest of the config — a reader mid-edit sees
- * everything else they typed take effect, with the previous value held for
- * whatever line is still wrong.
- */
-export const parseThemeConfig = (text: string, fallback: ThemeTokens): ThemeConfigParseResult => {
-  const overrides: Partial<Record<ThemeTokenKey, string>> = {};
-  const errors: string[] = [];
-  for (const rawLine of text.split("\n")) {
-    const line = rawLine.trim();
-    if (line === "") continue;
-    const separatorIndex = line.indexOf(":");
-    if (separatorIndex === -1) {
-      errors.push(`Ignored line, missing ":" — "${line}"`);
-      continue;
-    }
-    const key = line.slice(0, separatorIndex).trim();
-    const value = line.slice(separatorIndex + 1).trim();
-    if (!isThemeTokenKey(key)) {
-      errors.push(`Unknown color name "${key}"`);
-      continue;
-    }
-    if (!HEX_COLOR.test(value)) {
-      errors.push(`"${key}" needs a hex color like #a1b2c3, got "${value}"`);
-      continue;
-    }
-    overrides[key] = value;
-  }
-  return { tokens: { ...fallback, ...overrides }, errors };
-};
+export const isHexColor = (value: string): boolean =>
+  /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u.test(value);

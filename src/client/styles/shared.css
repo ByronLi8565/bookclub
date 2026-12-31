@@ -155,7 +155,6 @@
   inset: 0;
 }
 
-.loading--invite-link,
 .loading--settings-detail {
   min-height: 34px;
 }
@@ -229,48 +228,123 @@
 
 .modal {
   position: static;
+  display: flex;
+  flex-direction: column;
   width: min(var(--modal-width), calc(100vw - 40px));
   max-width: none;
+  max-height: calc(100dvh - 40px);
   margin: 0;
   padding: 0;
   background: var(--color-background);
   border: var(--line);
   box-shadow: var(--shadow-lg);
+
+  &:focus {
+    outline: none;
+  }
+
+  & :focus-visible {
+    outline: 3px solid var(--color-link);
+    outline-offset: 2px;
+  }
+}
+
+/* Keeps its size as its tabs change. */
+.modal--panel {
+  width: min(580px, calc(100vw - 40px));
+  height: min(580px, calc(100dvh - 40px));
+}
+
+/* Covers the pane it is in; whatever is under it leaves the Tab order. */
+.modal--docked {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  width: auto;
+  height: auto;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.split-pane:has(> .modal--docked) {
+  position: relative;
+
+  & > :not(.modal--docked) {
+    visibility: hidden;
+  }
 }
 
 .modal-inner {
   display: contents;
 }
 
-.modal-head,
-.toast-head {
-  display: flex;
-  align-items: stretch;
+.modal-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  flex: none;
+  align-items: center;
   border-bottom: var(--line);
+  background: color-mix(in srgb, var(--color-text) 7%, var(--color-background));
+}
 
-  & strong {
-    flex: 1;
-  }
+.modal-title {
+  margin: 0;
+  padding: 10px 20px;
+  font-size: 18px;
+  line-height: 1.3;
 
-  & button {
-    border: none;
-    border-left: var(--line);
+  &::first-letter {
+    text-transform: uppercase;
   }
 }
 
-.modal-head {
-  & strong {
-    padding: 8px 12px;
-    font-size: 13px;
-  }
+.modal-close {
+  align-self: stretch;
+  min-width: var(--control-min);
+  min-height: var(--control-min);
+  border: 0;
+  background: none;
+}
+
+/* The chosen tab opens onto the page below it, through the head's own line. */
+.modal-tabs {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 4px;
+  margin-bottom: -3px;
+  padding: 0 12px;
 
   & button {
-    padding: 0 12px;
+    min-height: 40px;
+    border: 3px solid transparent;
+    border-bottom: 0;
+    padding: 6px 14px 9px;
+    background: none;
+    color: var(--color-quiet);
+    font-size: var(--font-sm);
+
+    &:hover {
+      color: var(--color-text);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    &[aria-selected="true"] {
+      border-color: var(--color-border);
+      background: var(--color-background);
+      color: var(--color-text);
+      font-weight: 700;
+      text-decoration: none;
+    }
   }
 }
 
 .modal-body {
-  padding: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
 
   & form {
     display: flex;
@@ -279,13 +353,116 @@
     margin-bottom: 20px;
   }
 
-  & input {
+  & input:where(:not([type="checkbox"], [type="color"])) {
     padding: 8px 10px;
     width: 100%;
   }
 
   & .primary {
     font-weight: 700;
+  }
+}
+
+.modal-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 20px 16px;
+  font-size: var(--font-sm);
+}
+
+.modal-body + .modal-foot {
+  border-top: var(--line-thin);
+}
+
+.modal-foot,
+.delete-confirm-actions,
+.book-form,
+.settings-body {
+  & button:where(:not(.text-button, .plain-button, .theme-choice)) {
+    min-height: 36px;
+    border: var(--line-thin);
+    padding: 4px 14px;
+    font-size: var(--font-sm);
+  }
+}
+
+/* A field and the button that sends it. */
+.joined-field {
+  display: flex;
+
+  & input {
+    flex: 1;
+    min-width: 0;
+    border: var(--line-thin);
+    border-right: 0;
+    padding: 6px 12px;
+  }
+}
+
+.delete-confirm {
+  inset: calc(100% + 6px) 0 auto auto;
+  z-index: 4;
+  width: max-content;
+  max-width: 300px;
+  padding: 12px;
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-sm);
+
+  & p {
+    margin: 0 0 12px;
+    font-weight: 700;
+  }
+}
+
+.delete-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.segments {
+  display: flex;
+  border: var(--line-thin);
+
+  & button {
+    flex: 1;
+    border: 0;
+    padding: 4px;
+
+    & + button {
+      border-left: var(--line-thin);
+    }
+
+    &[aria-checked="true"] {
+      background: var(--color-text);
+      color: var(--color-background);
+      font-weight: 700;
+    }
+  }
+}
+
+@media (max-width: 720px) {
+  .modal-backdrop:has(.modal--panel) {
+    place-items: end stretch;
+    padding: 0;
+  }
+
+  .modal.modal--panel {
+    width: 100vw;
+    height: min(640px, calc(100dvh - 60px));
+    border-width: 3px 0 0;
+    box-shadow: none;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .modal .text-button,
+  .modal button:where(:not(.theme-choice)),
+  .modal .joined-field input {
+    min-height: var(--control-min);
   }
 }
 
@@ -301,17 +478,10 @@
   text-align: center;
 }
 
-.modal--upload {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - 40px);
-}
-
 .upload-body {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  overflow-y: auto;
 }
 
 .upload-drop {

@@ -4,8 +4,7 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
-import { strokeIcon } from "./icons.ts";
-import { loadingView } from "./loading.ts";
+import { confirmRowView } from "./confirmRow.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
 import { RaisedToast, errorToast, infoToast } from "./toast.ts";
@@ -15,22 +14,22 @@ const InvitedTo = { groupRef: Schema.String, sourceId: Schema.optionalKey(Schema
 export const InviteModel = Schema.Struct({
   to: Schema.Struct(InvitedTo),
   link: Schema.NullOr(Schema.String),
-  linkLoading: Schema.Boolean,
   email: Schema.String,
   busy: Schema.Boolean,
   rotating: Schema.Boolean,
   copied: Schema.Boolean,
+  confirmingRotation: Schema.Boolean,
 });
 export type InviteModel = typeof InviteModel.Type;
 
 export const initialInviteModel = (to: InviteModel["to"]): InviteModel => ({
   to,
   link: null,
-  linkLoading: true,
   email: "",
   busy: false,
   rotating: false,
   copied: false,
+  confirmingRotation: false,
 });
 
 export const OpenedInvite = m("OpenedInvite", InvitedTo);
@@ -48,6 +47,7 @@ export const SettledInvite = m("SettledInvite", {
 });
 const RequestedLinkCopy = m("RequestedLinkCopy");
 const ShowedLinkCopied = m("ShowedLinkCopied", { copied: Schema.Boolean });
+const AskedLinkRotation = m("AskedLinkRotation", { asking: Schema.Boolean });
 const RotatedInviteLink = m("RotatedInviteLink");
 
 const InviteMessage = Schema.Union([
@@ -59,6 +59,7 @@ const InviteMessage = Schema.Union([
   SettledInvite,
   RequestedLinkCopy,
   ShowedLinkCopied,
+  AskedLinkRotation,
   RotatedInviteLink,
 ]);
 export type InviteMessage = typeof InviteMessage.Type;
@@ -109,7 +110,7 @@ const CopyInviteLink = Command.define("CopyInviteLink", {
     Effect.tryPromise(() => navigator.clipboard.writeText(link)).pipe(
       Effect.as(ShowedLinkCopied({ copied: true })),
       Effect.orElseSucceed(() =>
-        RaisedToast({ type: "error", title: "Copy failed", message: "Couldn't copy the link." }),
+        RaisedToast({ type: "error", title: "Copy failed", message: link }),
       ),
     ),
 });
@@ -130,12 +131,15 @@ export const updateInvite = (
     }
     case "LoadedInviteLink":
       return message.groupRef === model.to.groupRef
-        ? [{ ...model, link: message.link, linkLoading: false, rotating: false }, []]
+        ? [
+            { ...model, link: message.link, rotating: false },
+            message.link === null ? [errorToast("Failed", "Couldn't load the invite link.")] : [],
+          ]
         : [model, []];
     case "FailedInviteLinkRotation":
       return [
         message.groupRef === model.to.groupRef ? { ...model, rotating: false } : model,
-        [errorToast("Failed", "Couldn't regenerate the link.")],
+        [errorToast("Failed", "Couldn't replace the link.")],
       ];
     case "ChangedInviteEmail":
       return [{ ...model, email: message.email }, []];
@@ -160,114 +164,79 @@ export const updateInvite = (
       return [model, model.link === null ? [] : [CopyInviteLink({ link: model.link })]];
     case "ShowedLinkCopied":
       return [{ ...model, copied: message.copied }, message.copied ? [ForgetLinkCopied()] : []];
+    case "AskedLinkRotation":
+      return [{ ...model, confirmingRotation: message.asking }, []];
     case "RotatedInviteLink":
-      return [{ ...model, rotating: true }, [LoadInviteLink({ ...model.to, rotate: true })]];
+      return [
+        { ...model, rotating: true, confirmingRotation: false },
+        [LoadInviteLink({ ...model.to, rotate: true })],
+      ];
   }
 };
 
-const copyIcon = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(
-    h,
-    "2",
-    [
-      h.rect([h.X("9"), h.Y("9"), h.Width("11"), h.Height("11"), h.Rx("1")], []),
-      h.path([h.D("M5 15V5a1 1 0 0 1 1-1h10")], []),
-    ],
-    "16",
-  );
-
-const rotateIcon = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(
-    h,
-    "2",
-    [h.path([h.D("M21 12a9 9 0 1 1-3-6.7")], []), h.path([h.D("M21 3v5h-5")], [])],
-    "16",
-  );
-
-const checkIcon = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(h, "2", [h.path([h.D("M20 6 9 17l-5-5")], [])], "16");
-
 export const inviteControlsView = <Message>(
   model: InviteModel,
-  children: readonly Html[],
   h: HtmlBuilder<Message | InviteMessage>,
-): readonly Html[] => {
-  const shownLink = model.link?.replace(/^https?:\/\//u, "") ?? "";
-
-  return [
-    h.form(
-      [h.OnSubmit(SubmittedInvite())],
-      [
-        h.input([
-          h.Type("email"),
-          h.AriaLabel("Invitee email"),
-          h.Placeholder("invite by email"),
-          h.Value(model.email),
-          h.OnInput((email) => ChangedInviteEmail({ email })),
-        ]),
-        h.button(
-          [
-            h.Type("submit"),
-            h.Class("primary"),
-            h.Disabled(!canSendInvite(model)),
-            h.Title("Send invite"),
-          ],
-          ["send invite"],
-        ),
-      ],
-    ),
-    ...children,
-    h.div(
-      [h.Class("invite-share")],
-      [
-        h.p([h.Class("modal-note")], ["Invite with link:"]),
-        model.linkLoading
-          ? loadingView(h, "loading--invite-link")
-          : h.div(
-              [h.Class("invite-link")],
-              [
-                h.input([
-                  h.Type("text"),
-                  h.Readonly(true),
-                  h.Value(shownLink),
-                  h.AriaLabel("invite link"),
-                ]),
-                buttonView(
-                  h,
-                  {
-                    className: "invite-icon icon-button",
-                    title: model.copied ? "Copied" : "Copy link",
-                    ariaLabel: "copy link",
-                    disabled: model.link === null,
-                    onClick: RequestedLinkCopy(),
-                  },
-                  [model.copied ? checkIcon(h) : copyIcon(h)],
-                ),
-                buttonView(
-                  h,
-                  {
-                    className: "invite-icon icon-button",
-                    title: "Regenerate link",
-                    ariaLabel: "regenerate link",
-                    disabled: model.busy || model.rotating,
-                    onClick: RotatedInviteLink(),
-                  },
-                  [rotateIcon(h)],
-                ),
-              ],
-            ),
-      ],
-    ),
-  ];
-};
+): readonly Html[] => [
+  h.form(
+    [h.Class("invite-form"), h.OnSubmit(SubmittedInvite())],
+    [
+      h.label([h.For("invite-email")], ["Invite by email"]),
+      h.div(
+        [h.Class("joined-field")],
+        [
+          h.input([
+            h.Id("invite-email"),
+            h.Type("email"),
+            h.Value(model.email),
+            h.OnInput((email) => ChangedInviteEmail({ email })),
+          ]),
+          h.button(
+            [h.Type("submit"), h.Class("primary-button"), h.Disabled(!canSendInvite(model))],
+            ["Send invite"],
+          ),
+        ],
+      ),
+    ],
+  ),
+  h.div(
+    [h.Class("invite-share")],
+    [
+      buttonView(h, { disabled: model.link === null, onClick: RequestedLinkCopy() }, [
+        model.copied ? "Copied" : "Copy link",
+      ]),
+      buttonView(
+        h,
+        {
+          className: "text-button",
+          disabled: model.busy || model.rotating,
+          onClick: AskedLinkRotation({ asking: !model.confirmingRotation }),
+          attributes: [h.AriaExpanded(model.confirmingRotation)],
+        },
+        ["Replace link"],
+      ),
+      model.confirmingRotation
+        ? confirmRowView<Message | InviteMessage>(h, {
+            className: "delete-confirm invite-confirm",
+            ariaLabel: "Confirm replacing the link",
+            prompt: ["The current link will stop working."],
+            cancel: { title: "Cancel", message: AskedLinkRotation({ asking: false }) },
+            confirm: {
+              title: "Replace link",
+              message: RotatedInviteLink(),
+              disabled: model.busy || model.rotating,
+            },
+          })
+        : null,
+    ],
+  ),
+];
 
 export const inviteView = <Message>(
   model: InviteModel,
   { clubName, onClose }: { readonly clubName: string; readonly onClose: Message },
   h: HtmlBuilder<Message | InviteMessage>,
 ): Html =>
-  modalView<Message | InviteMessage>(
-    { title: `invite to ${clubName}`, className: "modal--invite", onClose },
-    h,
-    [h.div([h.Class("modal-body")], inviteControlsView(model, [], h))],
-  );
+  modalView<Message | InviteMessage>({ title: `Invite to ${clubName}`, onClose }, h, [
+    h.div([h.Class("modal-foot")], inviteControlsView(model, h)),
+  ]);

@@ -1,5 +1,13 @@
 import { expect, type Page } from "@playwright/test";
-import { books, currentPage, eventually, openClub, turnForward, test } from "./browserSupport.ts";
+import {
+  books,
+  currentPage,
+  eventually,
+  openClub,
+  openSettings,
+  turnForward,
+  test,
+} from "./browserSupport.ts";
 
 /** The page the account holds once this browser's next save has been answered. */
 async function savedPage(page: Page): Promise<number> {
@@ -82,11 +90,8 @@ test("Reading position · Local policy opens immediately without waiting for the
   await expect.poll(() => currentPage(page)).toBeGreaterThan(1);
   const localPage = await currentPage(page);
 
-  await page.getByTitle("Settings").click();
-  const settings = page.getByRole("dialog", { name: "settings" });
-  await settings.getByTitle("General settings").click();
-  await settings.getByLabel("Opening reading position").click();
-  await settings.getByTitle("Local").click();
+  const settings = await openSettings(page, "Reading");
+  await settings.getByRole("radio", { name: "On this device" }).click();
   await settings.getByLabel("close").click();
 
   const requested = Promise.withResolvers<void>();

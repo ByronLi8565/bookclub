@@ -28,9 +28,10 @@ import {
   THEME_PRESETS,
   THEME_TOKEN_KEYS,
   ThemeId,
-  parseThemeConfig,
+  ThemeTokenKey,
+  type ThemeTokens,
+  isHexColor,
   resolveThemeTokens,
-  serializeThemeConfig,
 } from "../../shared/types/theme.ts";
 import { previewGroupBackup, saveGroupBackup } from "../logic/groups/backupAccess.ts";
 import { applyTheme } from "../logic/theme.ts";
@@ -39,18 +40,17 @@ import { readLocal, readLocalText, removeLocal, writeLocal } from "../logic/stor
 import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
 import { tagGuard } from "./messageGuard.ts";
-import { modalTabsView, modalView } from "./modal.ts";
+import { type ModalTab, modalTabsView, modalView, tabPanelAttributes } from "./modal.ts";
 import { cachedSessionUser } from "./offlineCache.ts";
-import { radioMenuView, type RadioMenuOption } from "./radioMenu.ts";
+import { radioAttributes, segmentsView } from "./segments.ts";
 import { sessionImageView } from "./sessionImage.ts";
-import { textSubmitView } from "./textSubmit.ts";
 import { RaisedToast, errorToast, infoToast } from "./toast.ts";
 import type { UserCommand } from "./userCommands.ts";
 
 const AVATAR_INPUT_ID = "settings-avatar-input";
 const BACKUP_INPUT_ID = "settings-backup-input";
 
-const SettingsCategory = Schema.Literals(["account", "user", "general", "reader"]);
+const SettingsCategory = Schema.Literals(["account", "you", "notes", "reading", "theme"]);
 type SettingsCategory = typeof SettingsCategory.Type;
 
 const Failure = { title: Schema.String, body: Schema.String };
@@ -69,9 +69,8 @@ export const SettingsModel = Schema.Struct({
   /** Null until the reader picks a page: which pages exist depends on whether a book is open. */
   category: Schema.NullOr(SettingsCategory),
   prefs: UserPrefs,
-  customThemeDraft: Schema.String,
-  customThemeErrors: Schema.Array(Schema.String),
-  openDropdown: Schema.NullOr(Schema.String),
+  /** The hex value being typed, which may not be a colour yet. */
+  colorDraft: Schema.NullOr(Schema.Struct({ token: ThemeTokenKey, value: Schema.String })),
   /** Null while the nickname field is untouched, so it follows the club profile. */
   displayName: Schema.NullOr(Schema.String),
   savingProfile: Schema.NullOr(Schema.Literals(["name", "avatar"])),
@@ -91,15 +90,10 @@ export const cachedUserPrefs = (): UserPrefs =>
  *  in on this device must not have it saved to their account. */
 const unsentPrefsKey = (userId: string): string => `bookclub.userPrefs.unsent.${userId}`;
 
-const themeConfig = (prefs: UserPrefs): string =>
-  serializeThemeConfig(resolveThemeTokens(prefs.appearance));
-
 export const initialSettingsModel = (prefs = cachedUserPrefs()): SettingsModel => ({
   category: null,
   prefs,
-  customThemeDraft: themeConfig(prefs),
-  customThemeErrors: [],
-  openDropdown: null,
+  colorDraft: null,
   displayName: null,
   savingProfile: null,
   backupBusy: null,
@@ -109,11 +103,13 @@ export const initialSettingsModel = (prefs = cachedUserPrefs()): SettingsModel =
 
 export const OpenedSettings = m("OpenedSettings", { category: Schema.NullOr(SettingsCategory) });
 const ChoseSettingsCategory = m("ChoseSettingsCategory", { category: SettingsCategory });
-const ToggledSettingsDropdown = m("ToggledSettingsDropdown", { dropdown: Schema.String });
 const LoadedUserPrefs = m("LoadedUserPrefs", { prefs: UserPrefs });
 export const ChangedPrefs = m("ChangedPrefs", { patch: UserPrefsPatch });
-export const ChangedCustomThemeConfig = m("ChangedCustomThemeConfig", { value: Schema.String });
-export const SubmittedCustomThemeConfig = m("SubmittedCustomThemeConfig");
+export const ChangedCustomColor = m("ChangedCustomColor", {
+  token: ThemeTokenKey,
+  value: Schema.String,
+});
+const LeftCustomColor = m("LeftCustomColor");
 const ChangedDisplayName = m("ChangedDisplayName", { value: Schema.String });
 const SubmittedDisplayName = m("SubmittedDisplayName", {
   groupId: Schema.String,
@@ -143,11 +139,10 @@ const CompletedSettingsAction = m("CompletedSettingsAction");
 const SettingsMessage = Schema.Union([
   OpenedSettings,
   ChoseSettingsCategory,
-  ToggledSettingsDropdown,
   LoadedUserPrefs,
   ChangedPrefs,
-  ChangedCustomThemeConfig,
-  SubmittedCustomThemeConfig,
+  ChangedCustomColor,
+  LeftCustomColor,
   ChangedDisplayName,
   SubmittedDisplayName,
   SavedClubProfile,
@@ -199,29 +194,29 @@ export const settingsUserCommands = ({
       .map((themeId) => ({
         id: `theme.${themeId}`,
         title: `Use ${THEME_LABELS[themeId]} theme`,
-        category: "Appearance",
+        category: "Settings",
         message: choseTheme(appearance, themeId),
       })),
     setting("avatars", notes.showAvatars ? "Hide profile pictures" : "Show profile pictures", {
       notes: { showAvatars: !notes.showAvatars },
     }),
-    setting("hashtags", notes.showHashtags ? "Hide hashtags" : "Show hashtags", {
+    setting("hashtags", notes.showHashtags ? "Hide tags" : "Show tags", {
       notes: { showHashtags: !notes.showHashtags },
     }),
     setting(
       "hashtag-tags",
-      notes.hashtagsAddTags ? "Stop adding tags from hashtags" : "Add tags from hashtags",
+      notes.hashtagsAddTags ? "Stop turning #words into tags" : "Turn #words into tags",
       { notes: { hashtagsAddTags: !notes.hashtagsAddTags } },
     ),
     setting(
       "opening-position",
-      opensLocally ? "Sync position when opening a book" : "Use local position when opening a book",
+      `Open books where I left off on ${opensLocally ? "any" : "this"} device`,
       { reader: { readingPositionOpenPolicy: opensLocally ? "prefer-sync" : "prefer-local" } },
     ),
     ...SmartArrows.literals
       .filter((value) => value !== reader.smartArrows)
       .map((value) =>
-        setting(`smart-arrows.${value}`, `Smart arrow keys: ${value}`, {
+        setting(`smart-arrows.${value}`, `Arrow keys scroll before turning: ${value}`, {
           reader: { smartArrows: value },
         }),
       ),
@@ -402,11 +397,6 @@ type Fold = Update.Return<SettingsModel, SettingsMessage | typeof RaisedToast.Ty
 
 const samePrefs = Schema.toEquivalence(UserPrefs);
 
-const withPrefs = (model: SettingsModel, prefs: UserPrefs): SettingsModel =>
-  prefs.appearance === model.prefs.appearance
-    ? { ...model, prefs }
-    : { ...model, prefs, customThemeDraft: themeConfig(prefs), customThemeErrors: [] };
-
 export const counted = (count: number, noun: string): string =>
   `${count} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -424,17 +414,12 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
         [],
       ];
     case "ChoseSettingsCategory":
-      return [{ ...model, category: message.category, openDropdown: null }, []];
-    case "ToggledSettingsDropdown":
+      return [{ ...model, category: message.category }, []];
+    case "LoadedUserPrefs":
       return [
-        {
-          ...model,
-          openDropdown: model.openDropdown === message.dropdown ? null : message.dropdown,
-        },
+        samePrefs(message.prefs, model.prefs) ? model : { ...model, prefs: message.prefs },
         [],
       ];
-    case "LoadedUserPrefs":
-      return [samePrefs(message.prefs, model.prefs) ? model : withPrefs(model, message.prefs), []];
     case "ChangedPrefs": {
       const { reader, notes, appearance } = message.patch;
       const prefs = {
@@ -445,19 +430,27 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
             ? model.prefs.appearance
             : { ...model.prefs.appearance, ...appearance },
       };
-      return [{ ...withPrefs(model, prefs), openDropdown: null }, [SaveUserPrefs({ prefs })]];
+      return [{ ...model, prefs }, [SaveUserPrefs({ prefs })]];
     }
-    case "ChangedCustomThemeConfig":
-      return [{ ...model, customThemeDraft: message.value }, []];
-    case "SubmittedCustomThemeConfig": {
-      const { tokens, errors } = parseThemeConfig(
-        model.customThemeDraft,
-        resolveThemeTokens(model.prefs.appearance),
-      );
-      const appearance = { themeId: "custom" as const, customColors: tokens };
-      const prefs = { ...model.prefs, appearance };
-      return [{ ...model, prefs, customThemeErrors: errors }, [SaveUserPrefs({ prefs })]];
+    case "ChangedCustomColor": {
+      const { token, value } = message;
+      const typed = { ...model, colorDraft: { token, value } };
+      return isHexColor(value)
+        ? updateSettings(
+            typed,
+            ChangedPrefs({
+              patch: {
+                appearance: {
+                  themeId: "custom",
+                  customColors: { ...resolveThemeTokens(model.prefs.appearance), [token]: value },
+                },
+              },
+            }),
+          )
+        : [typed, []];
     }
+    case "LeftCustomColor":
+      return [{ ...model, colorDraft: null }, []];
     case "ChangedDisplayName":
       return [{ ...model, displayName: message.value }, []];
     case "SubmittedDisplayName":
@@ -474,16 +467,13 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
           // Back to following the profile, unless another name was typed since.
           displayName: model.displayName?.trim() === displayName ? null : model.displayName,
         },
-        [infoToast("Name updated", `You'll appear as ${displayName} in this club.`)],
+        [infoToast("Name updated", displayName)],
       ];
     }
     case "SelectedAvatarImage":
       return [{ ...model, savingProfile: "avatar" }, [UploadAvatarImage({ file: message.file })]];
     case "UploadedAvatar":
-      return [
-        { ...model, savingProfile: null },
-        [infoToast("Photo updated", "Your profile picture is now visible in your clubs.")],
-      ];
+      return [{ ...model, savingProfile: null }, [infoToast("Photo updated", "")]];
     case "FailedProfileSave":
       return [{ ...model, savingProfile: null }, [errorToast(message.title, message.body)]];
     case "RequestedBackupDownload":
@@ -554,26 +544,32 @@ export interface SettingsGroupRef {
   readonly publicId: string;
 }
 
-interface SettingsBook extends SettingsGroupRef {
+interface SettingsClub {
+  readonly groupId: string;
+  readonly name: string;
   readonly profile: ClubProfile;
 }
 
 interface SettingsViewContext<Message> {
-  readonly book: SettingsBook | null;
+  readonly club: SettingsClub | null;
   readonly signedIn: boolean;
+  readonly docked: boolean;
   readonly onClose: Message;
   readonly accountSection: readonly Html[];
 }
 
 const categoriesFor = (
-  book: SettingsBook | null,
+  inClub: boolean,
   signedIn: boolean,
-): readonly { id: SettingsCategory; label: string }[] => {
-  const reader = { id: "reader" as const, label: "Reader" };
-  if (book !== null) {
-    return [{ id: "user", label: "User" }, { id: "general", label: "General" }, reader];
-  }
-  return signedIn ? [{ id: "account", label: "Account" }, reader] : [reader];
+): readonly [ModalTab<SettingsCategory>, ...ModalTab<SettingsCategory>[]] => {
+  const shared = [
+    { id: "reading", label: "Reading" },
+    { id: "theme", label: "Theme" },
+  ] as const;
+  if (inClub) return [{ id: "you", label: "You" }, { id: "notes", label: "Notes" }, ...shared];
+  return signedIn
+    ? [{ id: "account", label: "Account" }, { id: "notes", label: "Notes" }, ...shared]
+    : [{ id: "notes", label: "Notes" }, ...shared];
 };
 
 const filePickerView = <Message>(
@@ -590,272 +586,297 @@ const filePickerView = <Message>(
     h.OnFileChange(([file]) => (file === undefined ? CompletedSettingsAction() : onPick(file))),
   ]);
 
-export const settingsView = <Message>(
+const headingView = <Message>(h: HtmlBuilder<Message>, text: string): Html =>
+  h.h3([h.Class("settings-item-head")], [text]);
+
+const profileView = <Message>(
   model: SettingsModel,
-  { book, signedIn, onClose, accountSection }: SettingsViewContext<Message>,
+  { groupId, name, profile }: SettingsClub,
   h: HtmlBuilder<Message | SettingsMessage>,
-): Html => {
-  const categories = categoriesFor(book, signedIn);
-  const category =
-    model.category !== null && categories.some(({ id }) => id === model.category)
-      ? model.category
-      : (categories[0]?.id ?? "account");
-
-  const settingText = (head: string, desc: string | null = null): Html =>
-    h.div(
-      [h.Class("settings-item-text")],
-      [
-        h.h2([h.Class("settings-item-head")], [head]),
-        desc === null ? null : h.p([h.Class("settings-item-desc")], [desc]),
-      ],
-    );
-
-  const stackedSetting = (text: Html, ...content: readonly Html[]): Html =>
-    h.section([h.Class("settings-item settings-item--stacked")], [text, ...content]);
-
-  const settingDropdown = <T extends string>(
-    text: Html,
-    dropdown: string,
-    label: string,
-    value: T,
-    options: readonly RadioMenuOption<T>[],
-    onSelect: (value: T) => SettingsMessage,
-  ): Html =>
+): readonly Html[] => {
+  const displayName = model.displayName ?? profile.displayName;
+  return [
     h.section(
-      [h.Class("settings-item")],
+      [h.Class("settings-item settings-user-profile")],
       [
-        text,
         h.div(
-          [h.Class("settings-item-control")],
+          [h.Class("settings-user-avatar"), h.AriaHidden(true)],
           [
-            radioMenuView(h, {
-              value,
-              options,
-              open: model.openDropdown === dropdown,
-              label,
-              onToggle: ToggledSettingsDropdown({ dropdown }),
-              onSelect,
-            }),
+            profile.avatarImageId === undefined
+              ? profile.displayName.slice(0, 1).toUpperCase()
+              : sessionImageView(
+                  { src: avatarImagePath(profile.id, profile.avatarImageId), alt: "" },
+                  h,
+                ),
           ],
         ),
-      ],
-    );
-
-  const settingCheckbox = (
-    label: string,
-    checked: boolean,
-    toMessage: (value: boolean) => SettingsMessage,
-  ): Html =>
-    h.label(
-      [h.Class("settings-item settings-item--checkbox")],
-      [
-        settingText(label),
-        h.input([
-          h.Type("checkbox"),
-          h.Class("settings-checkbox"),
-          h.Checked(checked),
-          h.OnClick(toMessage(!checked)),
-        ]),
-      ],
-    );
-
-  const userSection = (open: SettingsBook): readonly Html[] => {
-    const profile = open.profile;
-    const displayName = model.displayName ?? profile.displayName;
-    const avatarUrl =
-      profile.avatarImageId === undefined
-        ? null
-        : avatarImagePath(profile.id, profile.avatarImageId);
-    return [
-      h.section(
-        [h.Class("settings-item settings-user-profile")],
-        [
-          h.div(
-            [h.Class("settings-user-avatar"), h.AriaLabel("Profile picture")],
-            avatarUrl === null
-              ? [h.span([], [profile.displayName.slice(0, 1).toUpperCase()])]
-              : [sessionImageView({ src: avatarUrl, alt: "" }, h)],
-          ),
-          settingText("Profile picture"),
-          h.div(
-            [h.Class("settings-item-control")],
-            [
-              filePickerView(h, AVATAR_INPUT_ID, IMAGE_CONTENT_TYPES.join(","), (file) =>
-                SelectedAvatarImage({ file }),
-              ),
-              buttonView(
-                h,
-                {
-                  className: "settings-action",
-                  disabled: model.savingProfile !== null,
-                  onClick: RequestedFilePicker({ inputId: AVATAR_INPUT_ID }),
-                },
-                [model.savingProfile === "avatar" ? "Uploading…" : "Choose photo"],
-              ),
-            ],
-          ),
-        ],
-      ),
-      stackedSetting(
-        settingText("Nickname", "Per-club name"),
-        textSubmitView(h, {
-          input: [
-            h.Value(displayName),
-            h.Maxlength(MAX_DISPLAY_NAME_LENGTH),
-            h.AriaLabel("Display name"),
-            h.OnInput((value) => ChangedDisplayName({ value })),
-          ],
-          action: "Save display name",
-          disabled:
-            model.savingProfile !== null ||
-            displayName.trim() === "" ||
-            displayName.trim() === profile.displayName,
-          onSubmit: SubmittedDisplayName({ groupId: open.groupId, displayName }),
-        }),
-      ),
-    ];
-  };
-
-  const generalSection = (): readonly Html[] => [
-    settingDropdown(
-      settingText("Opening position", "Whether to sync reading position across browsers"),
-      "readingPositionOpenPolicy",
-      "Opening reading position",
-      model.prefs.reader.readingPositionOpenPolicy,
-      [
-        { value: "prefer-sync", label: "Sync" },
-        { value: "prefer-local", label: "Local" },
-      ],
-      (value) => ChangedPrefs({ patch: { reader: { readingPositionOpenPolicy: value } } }),
-    ),
-    settingCheckbox("Show profile pics", model.prefs.notes.showAvatars, (value) =>
-      ChangedPrefs({ patch: { notes: { showAvatars: value } } }),
-    ),
-    settingCheckbox("Hashtags add tags", model.prefs.notes.hashtagsAddTags, (value) =>
-      ChangedPrefs({ patch: { notes: { hashtagsAddTags: value } } }),
-    ),
-    settingCheckbox("Show hashtags", model.prefs.notes.showHashtags, (value) =>
-      ChangedPrefs({ patch: { notes: { showHashtags: value } } }),
-    ),
-  ];
-
-  const pdfSection = (): readonly Html[] => [
-    settingDropdown(
-      settingText("Page layout"),
-      "pdfPageLayout",
-      "Reader page layout",
-      model.prefs.reader.pdfPageLayout,
-      [
-        { value: "single", label: "Single page" },
-        { value: "auto", label: "Two pages" },
-      ],
-      (value) => ChangedPrefs({ patch: { reader: { pdfPageLayout: value } } }),
-    ),
-    settingCheckbox("Show progress bar", model.prefs.reader.showProgress, (value) =>
-      ChangedPrefs({ patch: { reader: { showProgress: value } } }),
-    ),
-    settingDropdown(
-      settingText("Smart arrow keys", "Arrow keys try to scroll before turning page."),
-      "smartArrows",
-      "Reader smart arrow keys",
-      model.prefs.reader.smartArrows,
-      [
-        { value: "off", label: "Off" },
-        { value: "smooth", label: "Smooth" },
-        { value: "instant", label: "Instant" },
-      ],
-      (value) => ChangedPrefs({ patch: { reader: { smartArrows: value } } }),
-    ),
-  ];
-
-  const appearanceSection = (): readonly Html[] => {
-    const { appearance } = model.prefs;
-    return [
-      stackedSetting(
-        settingText("Theme"),
         h.div(
-          [h.Class("theme-swatch-grid"), h.Role("radiogroup"), h.AriaLabel("Theme")],
-          ThemeId.literals.map((themeId) => {
-            const tokens =
-              themeId === "custom"
-                ? (appearance.customColors ?? resolveThemeTokens(appearance))
-                : THEME_PRESETS[themeId];
-            const active = themeId === appearance.themeId;
-            return buttonView(
+          [],
+          [
+            headingView(h, "Picture"),
+            filePickerView(h, AVATAR_INPUT_ID, IMAGE_CONTENT_TYPES.join(","), (file) =>
+              SelectedAvatarImage({ file }),
+            ),
+            buttonView(
               h,
               {
-                className: active ? "theme-swatch is-active" : "theme-swatch",
-                title: THEME_LABELS[themeId],
-                onClick: choseTheme(appearance, themeId),
-                attributes: [h.Key(themeId), h.Role("radio"), h.AriaChecked(active)],
+                disabled: model.savingProfile !== null,
+                onClick: RequestedFilePicker({ inputId: AVATAR_INPUT_ID }),
               },
-              [
-                h.span(
-                  [h.Class("theme-swatch-preview"), h.AriaHidden(true)],
-                  [tokens.background, tokens.text, tokens.link, tokens.highlight].map(
-                    (background) => h.span([h.Class("theme-swatch-chip"), h.Style({ background })]),
-                  ),
-                ),
-                h.span([h.Class("theme-swatch-label")], [THEME_LABELS[themeId]]),
-              ],
-            );
-          }),
+              [model.savingProfile === "avatar" ? "Uploading…" : "Choose photo"],
+            ),
+          ],
         ),
-      ),
-      appearance.themeId === "custom"
-        ? stackedSetting(
-            settingText("Custom colors", 'One color per line, as "name: #hexvalue".'),
-            h.textarea(
+      ],
+    ),
+    h.form(
+      [h.Class("settings-item"), h.OnSubmit(SubmittedDisplayName({ groupId, displayName }))],
+      [
+        h.label(
+          [h.Class("settings-item-head"), h.For("settings-display-name")],
+          [`Name in ${name}`],
+        ),
+        h.div(
+          [h.Class("joined-field")],
+          [
+            h.input([
+              h.Id("settings-display-name"),
+              h.Value(displayName),
+              h.Maxlength(MAX_DISPLAY_NAME_LENGTH),
+              h.OnInput((value) => ChangedDisplayName({ value })),
+            ]),
+            h.button(
               [
-                h.Class("theme-config-input"),
-                h.Rows(THEME_TOKEN_KEYS.length),
-                h.Spellcheck(false),
-                h.AriaLabel("Custom theme configuration"),
-                h.Value(model.customThemeDraft),
-                h.OnInput((value) => ChangedCustomThemeConfig({ value })),
-                h.OnBlur(SubmittedCustomThemeConfig()),
-              ],
-              [],
-            ),
-            model.customThemeErrors.length === 0
-              ? null
-              : h.ul(
-                  [h.Class("theme-config-errors"), h.Role("alert")],
-                  model.customThemeErrors.map((error, index) =>
-                    h.li([h.Key(String(index))], [error]),
-                  ),
+                h.Type("submit"),
+                h.Class("primary-button"),
+                h.Disabled(
+                  model.savingProfile !== null ||
+                    displayName.trim() === "" ||
+                    displayName.trim() === profile.displayName,
                 ),
-          )
-        : null,
-    ];
-  };
-
-  const body = (): readonly Html[] => {
-    if (category === "account") return accountSection;
-    if (category === "user") return book === null ? [] : userSection(book);
-    if (category === "general") return book === null ? [] : generalSection();
-    return [...pdfSection(), ...appearanceSection()];
-  };
-
-  return modalView<Message | SettingsMessage>(
-    { title: book === null ? "account settings" : "settings", onClose },
-    h,
-    [
-      h.div([h.Class("modal-body settings-body")], body()),
-      ...(categories.length > 1
-        ? [
-            modalTabsView<SettingsCategory, Message | SettingsMessage>(
-              categories.map(({ id, label }) => ({ id, label, title: `${label} settings` })),
-              category,
-              (id) => ChoseSettingsCategory({ category: id }),
-              h,
+              ],
+              ["Save"],
             ),
-          ]
-        : []),
+          ],
+        ),
+      ],
+    ),
+  ];
+};
+
+/** A page of the book beside two notes, in the theme's own colours. */
+const themePreviewView = <Message>(h: HtmlBuilder<Message>, tokens: ThemeTokens): Html => {
+  const note = h.span([h.Class("theme-preview-note")], [h.span([], []), h.span([], [])]);
+  return h.span(
+    [
+      h.Class("theme-preview"),
+      h.AriaHidden(true),
+      h.Style(
+        Object.fromEntries(THEME_TOKEN_KEYS.map((token) => [`--color-${token}`, tokens[token]])),
+      ),
+    ],
+    [
+      h.span(
+        [h.Class("theme-preview-page")],
+        ["I stuffed a shirt or two into my ", h.mark([], ["old carpet-bag"]), ", tucked it"],
+      ),
+      h.span([h.Class("theme-preview-notes")], [note, note]),
     ],
   );
 };
 
+/** The colour picker reads only the six-digit form. */
+const sixDigitHex = (value: string): string =>
+  value.length === 4 ? value.replaceAll(/[0-9a-f]/giu, "$&$&") : value;
+
+const customColorView = <Message>(
+  model: SettingsModel,
+  token: ThemeTokenKey,
+  h: HtmlBuilder<Message | SettingsMessage>,
+): Html => {
+  const saved = resolveThemeTokens(model.prefs.appearance)[token];
+  const typed = model.colorDraft?.token === token ? model.colorDraft.value : saved;
+  const onInput = h.OnInput((value) => ChangedCustomColor({ token, value }));
+  return h.div(
+    [h.Key(token), h.Class("custom-color")],
+    [
+      h.label([h.For(`custom-color-${token}`)], [token]),
+      h.input([
+        h.Id(`custom-color-${token}`),
+        h.Class("custom-color-hex"),
+        h.Type("text"),
+        h.Maxlength(7),
+        h.Spellcheck(false),
+        h.Value(typed),
+        h.AriaInvalid(!isHexColor(typed)),
+        onInput,
+        h.OnBlur(LeftCustomColor()),
+      ]),
+      h.input([
+        h.Class("custom-color-well"),
+        h.Type("color"),
+        h.AriaLabel(`Pick ${token}`),
+        h.Value(sixDigitHex(saved)),
+        onInput,
+      ]),
+    ],
+  );
+};
+
+const themeSection = <Message>(
+  model: SettingsModel,
+  h: HtmlBuilder<Message | SettingsMessage>,
+): readonly (Html | null)[] => {
+  const { appearance } = model.prefs;
+  return [
+    h.div(
+      [h.Class("theme-grid"), h.Role("radiogroup"), h.AriaLabel("Theme")],
+      ThemeId.literals.map((themeId) =>
+        buttonView(
+          h,
+          {
+            className: "theme-choice",
+            onClick: choseTheme(appearance, themeId),
+            attributes: radioAttributes(h, themeId, themeId === appearance.themeId),
+          },
+          [
+            themePreviewView(
+              h,
+              themeId === "custom"
+                ? (appearance.customColors ?? resolveThemeTokens(appearance))
+                : THEME_PRESETS[themeId],
+            ),
+            h.span([h.Class("theme-choice-label")], [THEME_LABELS[themeId]]),
+          ],
+        ),
+      ),
+    ),
+    appearance.themeId === "custom"
+      ? h.div(
+          [h.Class("custom-colors")],
+          THEME_TOKEN_KEYS.map((token) => customColorView(model, token, h)),
+        )
+      : null,
+  ];
+};
+
+export const settingsView = <Message>(
+  model: SettingsModel,
+  { club, signedIn, docked, onClose, accountSection }: SettingsViewContext<Message>,
+  h: HtmlBuilder<Message | SettingsMessage>,
+): Html => {
+  const categories = categoriesFor(club !== null, signedIn);
+  const category = (categories.find(({ id }) => id === model.category) ?? categories[0]).id;
+  const { notes, reader } = model.prefs;
+
+  const choice = <Value extends string>(
+    label: string,
+    value: Value,
+    options: readonly { value: Value; label: string }[],
+    onSelect: (value: Value) => UserPrefsPatch,
+  ): Html =>
+    h.section(
+      [h.Class("settings-item")],
+      [
+        headingView(h, label),
+        segmentsView<Value, Message | SettingsMessage>(h, {
+          label,
+          value,
+          options,
+          onSelect: (chosen) => ChangedPrefs({ patch: onSelect(chosen) }),
+        }),
+      ],
+    );
+
+  const toggle = (label: string, checked: boolean, patch: UserPrefsPatch): Html =>
+    h.label(
+      [h.Class("settings-item settings-item--switch")],
+      [
+        h.span([h.Class("settings-item-head")], [label]),
+        h.input([
+          h.Type("checkbox"),
+          h.Role("switch"),
+          h.Class("settings-switch"),
+          h.Checked(checked),
+          h.OnClick(ChangedPrefs({ patch })),
+        ]),
+      ],
+    );
+
+  const body = (): readonly (Html | null)[] => {
+    switch (category) {
+      case "account":
+        return accountSection;
+      case "you":
+        return club === null ? [] : profileView(model, club, h);
+      case "notes":
+        return [
+          toggle("Show profile pictures", notes.showAvatars, {
+            notes: { showAvatars: !notes.showAvatars },
+          }),
+          toggle("Turn #words into tags", notes.hashtagsAddTags, {
+            notes: { hashtagsAddTags: !notes.hashtagsAddTags },
+          }),
+          toggle("Show tags", notes.showHashtags, { notes: { showHashtags: !notes.showHashtags } }),
+        ];
+      case "reading":
+        return [
+          choice(
+            "Page layout",
+            reader.pdfPageLayout,
+            [
+              { value: "single", label: "Single page" },
+              { value: "auto", label: "Two pages" },
+            ],
+            (pdfPageLayout) => ({ reader: { pdfPageLayout } }),
+          ),
+          toggle("Show progress bar", reader.showProgress, {
+            reader: { showProgress: !reader.showProgress },
+          }),
+          choice(
+            "Arrow keys scroll before turning",
+            reader.smartArrows,
+            [
+              { value: "off", label: "Off" },
+              { value: "smooth", label: "Smooth" },
+              { value: "instant", label: "Instant" },
+            ],
+            (smartArrows) => ({ reader: { smartArrows } }),
+          ),
+          choice(
+            "Open books where I left off",
+            reader.readingPositionOpenPolicy,
+            [
+              { value: "prefer-sync", label: "On any device" },
+              { value: "prefer-local", label: "On this device" },
+            ],
+            (readingPositionOpenPolicy) => ({ reader: { readingPositionOpenPolicy } }),
+          ),
+        ];
+      case "theme":
+        return themeSection(model, h);
+    }
+  };
+
+  return modalView<Message | SettingsMessage>(
+    {
+      title: "Settings",
+      className: "modal--panel",
+      docked,
+      tabs: modalTabsView<SettingsCategory, Message | SettingsMessage>(
+        categories,
+        category,
+        (id) => ChoseSettingsCategory({ category: id }),
+        h,
+      ),
+      onClose,
+    },
+    h,
+    [h.div([h.Class("modal-body settings-body"), ...tabPanelAttributes(category, h)], body())],
+  );
+};
+
+/** Asks in place of its buttons once there is something to confirm. */
 export const backupControlsView = <Message>(
   model: SettingsModel,
   group: SettingsGroupRef,
@@ -867,88 +888,66 @@ export const backupControlsView = <Message>(
   const preview = model.restorePreview?.groupId === groupId ? model.restorePreview : null;
   const busy = model.backupBusy !== null;
 
-  const actionButton = (
-    label: string,
-    disabled: boolean,
-    message: SettingsMessage,
-    className = "settings-action",
-  ): Html => buttonView(h, { className, disabled, onClick: message }, [label]);
+  const action = (className: string | undefined, label: string, onClick: SettingsMessage): Html =>
+    buttonView(h, { className, disabled: busy, onClick }, [label]);
 
-  const actionRow = (children: readonly Html[]): Html =>
-    h.div([h.Class("settings-backup-actions")], children);
+  const question = (label: string, text: readonly Html[], actions: readonly Html[]): Html =>
+    h.div(
+      [h.Class("backup-question"), h.Role("group"), h.AriaLabel(label)],
+      [...text, h.div([h.Class("delete-confirm-actions")], actions)],
+    );
 
+  if (preview !== null)
+    return question(
+      "Confirm restoring notes",
+      [
+        h.strong([], ["Replace all current notes? This cannot be undone."]),
+        h.span(
+          [],
+          [
+            `${preview.clubName} · ${counted(preview.notes, "note")} · ${counted(preview.images, "image")} · ${new Date(
+              preview.createdAt,
+            ).toLocaleString()}`,
+          ],
+        ),
+      ],
+      [
+        action(undefined, "Cancel", CancelledBackupRestore()),
+        action(
+          "primary-button",
+          model.backupBusy === "restore" ? "Restoring…" : "Replace notes",
+          ConfirmedBackupRestore({ groupRef }),
+        ),
+      ],
+    );
+  if (prepared !== null)
+    return question(
+      "Confirm notes backup",
+      [h.strong([], [`Notes backup, ${formatBytes(prepared.size)}`])],
+      [
+        action(undefined, "Cancel", CancelledBackupDownload()),
+        action(
+          "primary-button",
+          model.backupBusy === "download" ? "Downloading…" : "Download",
+          ConfirmedBackupDownload(),
+        ),
+      ],
+    );
   return h.div(
-    [h.Class("group-backup-controls")],
+    [h.Class("backup-actions")],
     [
-      actionRow([
-        actionButton(
-          model.backupBusy === "download" ? "creating…" : "Backup notes",
-          busy || prepared !== null,
-          RequestedBackupDownload({ groupId, groupRef }),
-        ),
-        filePickerView(
-          h,
-          BACKUP_INPUT_ID,
-          `${BOOKCLUB_ARCHIVE_EXTENSION},${BOOKCLUB_ARCHIVE_CONTENT_TYPE}`,
-          (file) => SelectedBackupFile({ groupId, file }),
-        ),
-        actionButton(
-          "Restore notes",
-          busy || prepared !== null,
-          RequestedFilePicker({ inputId: BACKUP_INPUT_ID }),
-        ),
-      ]),
-      prepared === null
-        ? null
-        : h.dialog(
-            [h.Class("backup-download-confirm"), h.Open(true), h.AriaLabel("Confirm notes backup")],
-            [
-              h.p(
-                [],
-                [`This will download note data into a zip file of ${formatBytes(prepared.size)}.`],
-              ),
-              actionRow([
-                actionButton("Cancel", busy, CancelledBackupDownload()),
-                actionButton(
-                  model.backupBusy === "download" ? "downloading…" : "Download",
-                  busy,
-                  ConfirmedBackupDownload(),
-                  "settings-action settings-backup-restore",
-                ),
-              ]),
-            ],
-          ),
-      preview === null
-        ? null
-        : h.div(
-            [h.Class("settings-backup-preview"), h.Role("status")],
-            [
-              h.strong([], ["Replace all current notes?"]),
-              h.span(
-                [],
-                [
-                  `${preview.clubName} · ${counted(preview.notes, "note")} · ${counted(preview.images, "image")} · ${new Date(
-                    preview.createdAt,
-                  ).toLocaleString()}`,
-                ],
-              ),
-              h.p(
-                [],
-                [
-                  "The restore process will replace ALL current notes and cannot be undone. Download a current backup first if needed.",
-                ],
-              ),
-              actionRow([
-                actionButton("Cancel", busy, CancelledBackupRestore()),
-                actionButton(
-                  model.backupBusy === "restore" ? "restoring…" : "Restore exactly",
-                  busy,
-                  ConfirmedBackupRestore({ groupRef }),
-                  "settings-action settings-backup-restore",
-                ),
-              ]),
-            ],
-          ),
+      action(
+        "text-button",
+        model.backupBusy === "download" ? "Creating…" : "Back up notes",
+        RequestedBackupDownload({ groupId, groupRef }),
+      ),
+      filePickerView(
+        h,
+        BACKUP_INPUT_ID,
+        `${BOOKCLUB_ARCHIVE_EXTENSION},${BOOKCLUB_ARCHIVE_CONTENT_TYPE}`,
+        (file) => SelectedBackupFile({ groupId, file }),
+      ),
+      action("text-button", "Restore", RequestedFilePicker({ inputId: BACKUP_INPUT_ID })),
     ],
   );
 };

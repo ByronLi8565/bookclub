@@ -51,7 +51,8 @@ const inClub: Model = {
     { id: "reader-2", name: "Reader Two", email: "two@example.com", role: "member" },
   ],
   notes: { ...initial.notes, peers: [{ id: "reader-2", name: "Reader Two", role: "member" }] },
-  invite: { ...initial.invite, linkLoading: false },
+  presence: { ...initial.presence, groupRef: "club-alpha-public-1" },
+  invite: { ...initial.invite, to: { groupRef: "club-alpha-public-1" } },
 };
 const login = { ...initial, overlay: "login" } as const;
 
@@ -106,7 +107,11 @@ describe("shell parity", () => {
       { ...inClub, overlay: "presence", presence: { ...inClub.presence, page: "books" } },
     ],
     ["settings-user", MODAL, { ...inClub, overlay: "settings" }],
-    ["settings-reader", MODAL, { ...initial, overlay: "settings" }],
+    [
+      "settings-reader",
+      MODAL,
+      { ...initial, settings: { ...initial.settings, category: "reading" }, overlay: "settings" },
+    ],
     [
       "settings-account",
       MODAL,

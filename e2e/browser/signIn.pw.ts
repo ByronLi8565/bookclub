@@ -1,6 +1,13 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 import { ulid } from "ulidx";
-import { books, createClub, eventually, uploadBook, test } from "./browserSupport.ts";
+import {
+  books,
+  createClub,
+  eventually,
+  openClubDialog,
+  uploadBook,
+  test,
+} from "./browserSupport.ts";
 
 // Tagged @chromium because WebKit drops the Secure session cookie over local http.
 const PASSWORD = "devdevdev";
@@ -93,7 +100,7 @@ test("Sign in · a reader signs in, picks a club, and opens its book @chromium",
   await page.getByRole("button", { name: "close" }).click();
   await expect(page.locator("dialog.modal")).toHaveCount(0);
 
-  await page.getByRole("button", { name: /people online/u }).click();
+  await page.getByRole("button", { name: /^Club, 1 online/u }).click();
   await expect(page.locator("dialog.modal[open]")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("dialog.modal")).toHaveCount(0);
@@ -134,8 +141,7 @@ test("Sign in · an invite link opened signed out lands the reader in the club @
     new RegExp(`/clubs/${ref}$`, "u"),
   );
 
-  await page.getByRole("button", { name: /show group/iu }).click();
-  const roles = page.getByRole("dialog", { name: "group" }).locator(".invite-person-role");
+  const roles = (await openClubDialog(page, "People")).locator(".invite-person-role");
   await expect(roles, "the reader joined the owner as a member").toHaveCount(2);
-  await expect(roles.filter({ hasText: "member" })).toHaveCount(1);
+  await expect(roles.filter({ hasText: "Member" })).toHaveCount(1);
 });

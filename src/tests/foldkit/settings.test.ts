@@ -2,7 +2,7 @@
 
 import { Effect, Schema } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { THEME_PRESETS, type ThemeId, serializeThemeConfig } from "../../shared/types/theme.ts";
+import { THEME_PRESETS, type ThemeId } from "../../shared/types/theme.ts";
 import {
   DEFAULT_USER_PREFS,
   SetUserPrefsRequest,
@@ -10,7 +10,7 @@ import {
 } from "../../shared/types/userPrefs.ts";
 import {
   cachedUserPrefs,
-  ChangedCustomThemeConfig,
+  ChangedCustomColor,
   ChangedPrefs,
   LoadUserPrefs,
   PreviewedBackup,
@@ -18,7 +18,6 @@ import {
   SaveUserPrefs,
   SelectedBackupFile,
   SettingsModel,
-  SubmittedCustomThemeConfig,
   backupControlsView,
   choseTheme,
   initialSettingsModel,
@@ -209,14 +208,14 @@ describe("preferences shared through the account", () => {
   });
 
   it("keeps the reader's own colors while a preset is showing", async () => {
-    const mine = { ...THEME_PRESETS.dark, background: "#123456" };
+    const mine = { ...THEME_PRESETS.default, background: "#123456" };
     const choose = (model: SettingsModel, themeId: ThemeId) =>
       settle(model, choseTheme(model.prefs.appearance, themeId));
 
     const custom = await settle(
       await choose(initialSettingsModel(), "custom"),
-      ChangedCustomThemeConfig({ value: serializeThemeConfig(mine) }),
-      SubmittedCustomThemeConfig(),
+      ChangedCustomColor({ token: "background", value: "#123456" }),
+      ChangedCustomColor({ token: "text", value: "#12" }),
     );
     const preset = await choose(custom, "sepia");
     expect(document.documentElement.style.getPropertyValue("--color-background")).toBe(
@@ -224,7 +223,6 @@ describe("preferences shared through the account", () => {
     );
     const back = await choose(preset, "custom");
     expect(back.prefs.appearance).toEqual({ themeId: "custom", customColors: mine });
-    expect(back.customThemeDraft).toBe(serializeThemeConfig(mine));
   });
 });
 
@@ -272,7 +270,7 @@ it("offers a prepared backup and a previewed restore only in their own club", as
       createdAt: "2026-08-15T00:00:00.000Z",
     }),
   );
-  expect(await controls(previewed, here)).toContain("Restore exactly");
+  expect(await controls(previewed, here)).toContain("Replace notes");
   expect(await controls(previewed, elsewhere)).toBe(nothing);
 });
 

@@ -1,7 +1,7 @@
 :root {
   --color-background: #fff;
   --color-text: #000;
-  --color-muted: #777;
+  --color-muted: #6b6b6b;
   --color-border: #000;
   --color-shadow: #000;
   --color-link: #0000ee;
@@ -12,7 +12,7 @@
   /* Black in every theme: mixed from the text, it would light up a dark page. */
   --color-overlay: rgb(0 0 0 / 35%);
   /* Secondary text. Mixed from the theme, so it stays readable on any background. */
-  --color-quiet: color-mix(in srgb, var(--color-text) 72%, var(--color-background));
+  --color-quiet: color-mix(in srgb, var(--color-text) 80%, var(--color-background));
 
   --line: 3px solid var(--color-border);
   --line-thin: 2px solid var(--color-border);
@@ -136,8 +136,39 @@ button:disabled:hover {
   color: var(--color-text);
 }
 
-.icon-button,
-.group-book-icon {
+/* An action that is not the one a screen is for. */
+.text-button {
+  border: 0;
+  background: none;
+  padding: 4px;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-button:disabled:hover {
+  background: none;
+}
+
+.text-button--danger {
+  color: var(--color-danger);
+}
+
+.text-button--danger:hover {
+  background: var(--color-danger);
+  color: var(--color-background);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon-button {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
@@ -156,10 +187,6 @@ button:disabled:hover {
 .truncate,
 .book-menu .reader-title,
 .book-menu-item,
-.group-book-name,
-.group-book-author,
-.group-book-stats,
-.group-image-info span,
 .toast-head strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -169,9 +196,7 @@ button:disabled:hover {
 /* Lists shown as plain columns; each sets its own gap. */
 .account-passkey-list,
 .home-club-list,
-.invite-people-list,
-.note-panel ul,
-.theme-config-errors {
+.note-panel ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -191,7 +216,6 @@ button:disabled:hover {
 }
 
 /* Small menus and confirmations that hang off the control that opened them. */
-.backup-download-confirm,
 .book-menu-list,
 .bookmark-menu,
 .delete-confirm,
@@ -201,10 +225,8 @@ button:disabled:hover {
   background: var(--color-background);
 }
 
-.group-book-metadata label,
 .label,
 .loading,
-.modal-head strong,
 .pager-tabs button,
 .toast-head strong {
   text-transform: uppercase;

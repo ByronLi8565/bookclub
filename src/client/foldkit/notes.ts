@@ -749,14 +749,9 @@ const deleteControlHtml = <Message>(
         ? confirmRowView<Message | NotesMessage>(h, {
             className: "delete-confirm",
             ariaLabel: "Confirm delete",
-            prompt: ["Really delete?"],
-            cancel: {
-              ariaLabel: "cancel delete",
-              title: "Keep note",
-              message: DismissedNoteDelete(),
-            },
+            prompt: ["Delete this note?"],
+            cancel: { title: "Cancel", message: DismissedNoteDelete() },
             confirm: {
-              ariaLabel: "confirm delete",
               title: "Delete note",
               message: ConfirmedNoteDelete({ noteId }),
               disabled: !canWrite,

@@ -179,6 +179,27 @@ export async function openClub(page: Page, book: Book = books.pdf) {
   return club;
 }
 
+/** The club's own dialog, on one of its pages. */
+export async function openClubDialog(
+  page: Page,
+  tab: "People" | "Books" | "Images",
+): Promise<Locator> {
+  await page.getByTitle("Club", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: tab }).click();
+  return dialog;
+}
+
+export async function openSettings(
+  page: Page,
+  tab: "Account" | "You" | "Notes" | "Reading" | "Theme",
+): Promise<Locator> {
+  await page.getByTitle("Settings", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("tab", { name: tab }).click();
+  return dialog;
+}
+
 export async function switchBook(page: Page, book: Book): Promise<void> {
   await page.getByTitle("Switch book").click();
   await page.getByTitle(new RegExp(`Open ${book.title}`, "u")).click();

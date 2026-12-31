@@ -1,6 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Locator } from "@playwright/test";
-import { beginNote, eventually, openClub, openWorkspace, test } from "./browserSupport.ts";
+import {
+  beginNote,
+  eventually,
+  openClub,
+  openClubDialog,
+  openWorkspace,
+  test,
+} from "./browserSupport.ts";
 
 const PICTURE = new URL("../../public/icon-192.png", import.meta.url);
 
@@ -89,12 +96,10 @@ test("Notes · a pasted image uploads on a second try, resizes, and publishes at
     "a published image has no editing chrome",
   ).toBeHidden();
 
-  await page.getByTitle("Show group").click();
-  const group = page.getByRole("dialog", { name: "group" });
-  await group.getByRole("button", { name: "images" }).click();
+  const club = await openClubDialog(page, "Images");
   page.once("dialog", (asked) => asked.accept());
-  await group.getByRole("button", { name: "Delete image 1" }).click();
-  await expect(group.locator(".group-images-list li")).toHaveCount(0);
+  await club.getByRole("button", { name: "Delete image 1" }).click();
+  await expect(club.locator("li")).toHaveCount(0);
   await eventually(published, "deleting an image takes it out of its note").toHaveCount(0);
 });
 

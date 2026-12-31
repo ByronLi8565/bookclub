@@ -191,17 +191,6 @@
   padding: 4px 10px;
 }
 
-.home-info-panel {
-  max-height: 64vh;
-  display: flex;
-  flex-direction: column;
-}
-
 .home-info-cards.note-panel {
   padding: 16px;
-}
-
-.home-info-empty {
-  margin: 0;
-  opacity: var(--muted-opacity);
 }

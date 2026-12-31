@@ -1,12 +1,21 @@
 div.modal-backdrop[role=presentation]
-  dialog.modal[aria-labelledby=modal-title open]
+  dialog.modal.modal--panel[aria-labelledby=modal-title aria-modal open]
     div.modal-inner[role=presentation]
       div.modal-head
-        strong
-          "account settings"
-        button[type=button aria-label=close title=Close]
+        h2.modal-title.truncate
+          "Settings"
+        button.modal-close[type=button aria-label=close title=Close]
           "✕"
-      div.modal-body.settings-body
+        div.modal-tabs[role=tablist]
+          button[type=button role=tab aria-selected]
+            "Account"
+          button[type=button role=tab aria-selected=false]
+            "Notes"
+          button[type=button role=tab aria-selected=false]
+            "Reading"
+          button[type=button role=tab aria-selected=false]
+            "Theme"
+      div.modal-body.settings-body[role=tabpanel aria-labelledby=modal-tab-account]
         section.settings-item.settings-item--stacked
           div.settings-item-text
             h2.settings-item-head
@@ -25,8 +34,3 @@ div.modal-backdrop[role=presentation]
             input[type=password aria-label=New password placeholder=password]
             button.settings-action[type=submit title=Set password disabled]
               "set password"
-      div.pager-tabs.settings-tabs
-        button[type=button aria-pressed title=Account settings]
-          "Account"
-        button[type=button aria-pressed=false title=Reader settings]
-          "Reader"

@@ -1,47 +1,42 @@
 div.modal-backdrop[role=presentation]
-  dialog.modal.modal--invite[aria-labelledby=modal-title open]
+  dialog.modal.modal--panel[aria-labelledby=modal-title aria-modal open]
     div.modal-inner[role=presentation]
       div.modal-head
-        strong
-          "group"
-        button[type=button aria-label=close title=Close]
+        h2.modal-title.truncate
+          "Club Alpha"
+        button.modal-close[type=button aria-label=close title=Close]
           "✕"
-      div.group-modal-body.modal-body
-        div.group-books
-          div.group-backup-controls
-            div.settings-backup-actions
-              button.settings-action[type=button]
-                "Backup notes"
-              input[type=file accept=.bookclub,application/vnd.bookclub.backup+zip]
-              button.settings-action[type=button]
-                "Restore notes"
-          p.group-books-summary.label
-            "1 book · 1.0 KB total"
-          ul.group-books-list
-            li
-              div.group-book-row
-                div.group-book-info
-                  strong.group-book-name
+        div.modal-tabs[role=tablist]
+          button[type=button role=tab aria-selected=false]
+            "People"
+          button[type=button role=tab aria-selected]
+            "Books"
+          button[type=button role=tab aria-selected=false]
+            "Images"
+      div.modal-body[role=tabpanel aria-labelledby=modal-tab-books]
+        ul.club-rows
+          li
+            div.book-row
+              button.book-open.plain-button[type=button aria-label=Open The Book]
+                span.book-cover[aria-hidden]
+                  "T"
+                span.group-book-info
+                  span.club-row-name.truncate
                     "The Book"
-                  span.group-book-author
+                  span.club-row-detail.truncate
                     "An Author"
-                  span.group-book-stats
-                    "1,000 words · 1.0 KB"
-                div.group-book-actions
-                  button.group-book-icon[type=button aria-label=Edit book metadata aria-expanded=false title=Book tools]
-                    svg[aria-hidden]
-                      path
-                  div.group-book-delete
-                    button.group-book-icon[type=button aria-label=Delete The Book aria-expanded=false title=Delete book]
-                      svg[aria-hidden]
-                        polyline
-                        path
-                        line
-                        line
-      div.pager-tabs.settings-tabs
-        button[type=button aria-pressed=false title=People and invitations]
-          "People"
-        button[type=button aria-pressed title=Book club library]
-          "Books"
-        button[type=button aria-pressed=false title=Book club images]
-          "Images"
+                  span.club-row-detail.truncate
+                    "1.0 KB · 1,000 words · added by Reader One"
+                span.book-open-label[aria-hidden]
+                  "Open"
+              button.text-button[type=button aria-label=Edit The Book aria-expanded=false]
+                "Edit"
+      div.modal-foot.modal-foot--books
+        button.primary-button[type=button]
+          "Add a book"
+        div.backup-actions
+          button.text-button[type=button]
+            "Back up notes"
+          input[type=file accept=.bookclub,application/vnd.bookclub.backup+zip]
+          button.text-button[type=button]
+            "Restore"

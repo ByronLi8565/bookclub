@@ -6,7 +6,6 @@
 }
 
 .home-info-button,
-.presence-indicator,
 .workspace-info-button {
   height: 32px;
   display: inline-flex;
@@ -14,7 +13,6 @@
   justify-content: center;
 }
 
-.group-book-icon,
 .home-settings-button,
 .settings-button {
   width: 32px;
@@ -35,114 +33,6 @@
   font-size: 18px;
   font-weight: 700;
   line-height: 1;
-}
-
-.settings-body {
-  min-height: 220px;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-}
-
-.settings-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 32px;
-}
-
-.settings-item-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.settings-item--stacked {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-}
-
-/* Clicking anywhere on the row toggles the box, so the whole item is the label. */
-.settings-item--checkbox {
-  align-items: center;
-  cursor: pointer;
-}
-
-/* Extra class in the selector to outrank `.modal-body input { width: 100% }`.
-   Filled black = on, empty = off — no glyph. */
-.settings-item--checkbox .settings-checkbox {
-  appearance: none;
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  margin: 0;
-  padding: 0;
-  border: var(--line);
-  background: var(--color-background);
-  cursor: pointer;
-}
-
-.settings-item--checkbox .settings-checkbox:checked {
-  background: var(--color-text);
-}
-
-.settings-user-profile {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) auto;
-  align-items: center;
-
-  & .settings-item-control {
-    max-width: none;
-  }
-}
-
-.settings-user-avatar {
-  width: 72px;
-  height: 72px;
-  overflow: hidden;
-  font-size: 28px;
-}
-
-.modal-body .settings-text-submit-form {
-  display: flex;
-  flex-direction: row;
-  gap: 0;
-  margin-bottom: 0;
-
-  & input {
-    flex: 1;
-    min-width: 0;
-  }
-
-  & .settings-action {
-    width: 38px;
-    flex: 0 0 38px;
-  }
-}
-
-.modal-body .settings-text-submit-form .settings-text-submit-button {
-  display: grid;
-  place-items: center;
-  border-left: 0;
-  background: var(--color-text);
-  color: var(--color-background);
-  font-size: 22px;
-}
-
-@media (max-width: 600px) {
-  .settings-user-profile {
-    grid-template-columns: 56px minmax(0, 1fr);
-    gap: 12px;
-
-    & .settings-item-control {
-      grid-column: 1 / -1;
-    }
-  }
-
-  .settings-user-avatar {
-    width: 56px;
-    height: 56px;
-  }
 }
 
 .account-passkey-list {
@@ -176,119 +66,6 @@
   }
 }
 
-.settings-item-control {
-  flex: 0 0 40%;
-  max-width: 40%;
-  display: flex;
-  justify-content: flex-end;
-
-  & .settings-dropdown {
-    flex: 0 0 100%;
-    max-width: none;
-  }
-}
-
-.settings-item-head {
-  margin: 0 0 4px;
-  font-size: var(--font-md);
-}
-
-.settings-item-desc {
-  margin: 0;
-  font-size: var(--font-xs);
-  font-style: italic;
-  color: var(--color-muted);
-}
-
-.settings-action {
-  width: 100%;
-  font-size: var(--font-xs);
-  text-align: left;
-  padding: 5px 8px;
-}
-
-.settings-dropdown {
-  width: 100%;
-
-  & .book-menu-list {
-    left: auto;
-    right: 0;
-    min-width: max(240px, 100%);
-  }
-}
-
-.theme-swatch-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 10px;
-  width: 100%;
-}
-
-.theme-swatch {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border: var(--line-thin);
-
-  &.is-active {
-    border: var(--line);
-  }
-
-  &:hover {
-    background: var(--color-background);
-    color: var(--color-text);
-  }
-}
-
-.theme-swatch-preview {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 2px;
-  height: 28px;
-  border: var(--line-thin);
-}
-
-.theme-swatch-chip {
-  min-width: 0;
-}
-
-.theme-swatch-label {
-  font-size: var(--font-xs);
-  text-align: center;
-}
-
-.theme-config-input {
-  width: 100%;
-  font-size: var(--font-xs);
-  padding: 8px;
-  resize: vertical;
-}
-
-.theme-config-errors {
-  gap: 4px;
-  font-size: var(--font-xs);
-  color: var(--color-danger);
-}
-
-.settings-dropdown-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  text-align: left;
-  white-space: nowrap;
-
-  & > span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  & .book-menu-arrow {
-    padding: 0;
-  }
-}
-
 .topbar {
   display: flex;
   align-items: center;
@@ -316,24 +93,6 @@
   font-weight: 700;
   letter-spacing: 2px;
   padding: 0 6px;
-}
-
-.presence-indicator {
-  margin-left: auto;
-  gap: 8px;
-}
-
-.presence-count {
-  font-size: var(--font-sm);
-  font-weight: 700;
-}
-
-.presence-dot {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--color-border);
-  border-radius: 50%;
-  background: var(--color-success);
 }
 
 .topbar-home {

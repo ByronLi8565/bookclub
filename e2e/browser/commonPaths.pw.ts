@@ -7,6 +7,7 @@ import {
   createClub,
   eventually,
   finishUpload,
+  openSettings,
   pickUpload,
   selectEpubText,
   selectPdfText,
@@ -43,10 +44,9 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
   await uploadThroughUi(page, "pdf", true);
   await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
 
-  await page.getByRole("button", { name: "settings" }).click();
-  await page.getByTitle("Reader settings").click();
-  await page.getByRole("radio", { name: "Dark" }).click();
-  await page.getByTitle("User settings").click();
+  const settings = await openSettings(page, "Theme");
+  await settings.getByRole("radio", { name: "Dark" }).click();
+  await settings.getByRole("tab", { name: "You" }).click();
   await expect(page.locator(".settings-item-head").first()).toHaveCSS(
     "color",
     "rgb(242, 242, 242)",

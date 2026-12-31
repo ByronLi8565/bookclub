@@ -19,7 +19,7 @@ import {
   LoadedGroupImages,
   type PresenceModel,
   SavedBookMetadata,
-  SubmittedBookAuthor,
+  SubmittedBookDetails,
   initialPresenceModel,
   updatePresence,
 } from "../../client/foldkit/presence.ts";
@@ -65,15 +65,15 @@ it.each([
 
 it.each([
   SavedBookMetadata({ groupRef: here, sourceId: "source-1", group }),
-  FailedClubChange({ groupRef: here, change: "author", sourceId: "source-1" }),
-])("keeps the next book's author open when $_tag for the last one arrives late", (late) => {
+  FailedClubChange({ groupRef: here, change: "details", sourceId: "source-1" }),
+])("keeps the next book's form open when $_tag for the last one arrives late", (late) => {
   const typing = (sourceId: string) =>
-    ChangedBookTools({ tools: { sourceId, author: "Bram Stoker", saving: false } });
+    ChangedBookTools({ tools: { sourceId, title: null, author: "Bram Stoker", saving: false } });
   const editing = [
     typing("source-1"),
-    SubmittedBookAuthor(),
+    SubmittedBookDetails(),
     typing("source-2"),
-    SubmittedBookAuthor(),
+    SubmittedBookDetails(),
   ].reduce<PresenceModel>(
     (model, message) => updatePresence(model, message)[0],
     initialPresenceModel(here),

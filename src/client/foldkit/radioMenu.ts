@@ -1,9 +1,8 @@
 import type { Html, HtmlBuilder } from "foldkit/html";
 
-export interface RadioMenuOption<Value extends string> {
+interface RadioMenuOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
-  readonly title?: string;
 }
 
 export const radioMenuView = <Value extends string, Message>(
@@ -15,20 +14,17 @@ export const radioMenuView = <Value extends string, Message>(
     readonly label: string;
     readonly onToggle: Message;
     readonly onSelect: (value: Value) => Message;
-    readonly className?: string;
-    readonly triggerClassName?: string;
+    readonly triggerClassName: string;
     readonly disabled?: boolean;
   },
 ): Html =>
   h.div(
-    [h.Class(`book-menu settings-dropdown${menu.className ? ` ${menu.className}` : ""}`)],
+    [h.Class("book-menu")],
     [
       h.button(
         [
           h.Type("button"),
-          h.Class(
-            `settings-action settings-dropdown-trigger${menu.triggerClassName ? ` ${menu.triggerClassName}` : ""}`,
-          ),
+          h.Class(menu.triggerClassName),
           h.AriaHasPopup("menu"),
           h.AriaExpanded(menu.open),
           h.AriaLabel(menu.label),
@@ -59,7 +55,6 @@ export const radioMenuView = <Value extends string, Message>(
                       h.Class(
                         option.value === menu.value ? "book-menu-item is-active" : "book-menu-item",
                       ),
-                      h.Title(option.title ?? option.label),
                       h.OnClick(menu.onSelect(option.value)),
                     ],
                     [option.label],

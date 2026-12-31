@@ -1,38 +1,34 @@
 div.modal-backdrop[role=presentation]
-  dialog.modal[aria-labelledby=modal-title open]
+  dialog.modal.modal--panel[aria-labelledby=modal-title aria-modal open]
     div.modal-inner[role=presentation]
       div.modal-head
-        strong
-          "settings"
-        button[type=button aria-label=close title=Close]
+        h2.modal-title.truncate
+          "Settings"
+        button.modal-close[type=button aria-label=close title=Close]
           "✕"
-      div.modal-body.settings-body
+        div.modal-tabs[role=tablist]
+          button[type=button role=tab aria-selected]
+            "You"
+          button[type=button role=tab aria-selected=false]
+            "Notes"
+          button[type=button role=tab aria-selected=false]
+            "Reading"
+          button[type=button role=tab aria-selected=false]
+            "Theme"
+      div.modal-body.settings-body[role=tabpanel aria-labelledby=modal-tab-you]
         section.settings-item.settings-user-profile
-          div.settings-user-avatar[aria-label=Profile picture]
-            span
-              "R"
-          div.settings-item-text
-            h2.settings-item-head
-              "Profile picture"
-          div.settings-item-control
+          div.settings-user-avatar[aria-hidden]
+            "R"
+          div
+            h3.settings-item-head
+              "Picture"
             input[type=file accept=image/jpeg,image/png,image/webp,image/gif]
-            button.settings-action[type=button]
+            button[type=button]
               "Choose photo"
-        section.settings-item.settings-item--stacked
-          div.settings-item-text
-            h2.settings-item-head
-              "Nickname"
-            p.settings-item-desc
-              "Per-club name"
-          form.settings-text-submit-form
-            input[aria-label=Display name]
-            button.settings-action.settings-text-submit-button[type=submit aria-label=Save display name title=Save display name (Enter) disabled]
-              span[aria-hidden]
-                "↵"
-      div.pager-tabs.settings-tabs
-        button[type=button aria-pressed title=User settings]
-          "User"
-        button[type=button aria-pressed=false title=General settings]
-          "General"
-        button[type=button aria-pressed=false title=Reader settings]
-          "Reader"
+        form.settings-item
+          label.settings-item-head[for=settings-display-name]
+            "Name in Club Alpha"
+          div.joined-field
+            input
+            button.primary-button[type=submit disabled]
+              "Save"

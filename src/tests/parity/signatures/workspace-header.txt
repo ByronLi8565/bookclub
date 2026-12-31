@@ -3,10 +3,13 @@ header.topbar
     "‹"
   h1[title=Double-click to rename the club]
     "Club Alpha"
-  button.presence-indicator[type=button aria-label=2 people online — show group title=Show group]
-    span.presence-count
-      "2"
-    span.presence-dot[aria-hidden]
+  button.presence-indicator[type=button aria-label=Club, 2 online: Reader One, Reader Two title=Club]
+    span.invite-avatar[aria-hidden]
+      "R"
+      span.presence-pip
+    span.invite-avatar[aria-hidden]
+      "R"
+      span.presence-pip
   button.icon-button.settings-button[type=button aria-label=settings title=Settings]
     svg[aria-hidden]
       circle

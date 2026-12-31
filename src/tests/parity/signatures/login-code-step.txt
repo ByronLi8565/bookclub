@@ -1,10 +1,10 @@
 div.modal-backdrop[role=presentation]
-  dialog.modal[aria-labelledby=modal-title open]
+  dialog.modal[aria-labelledby=modal-title aria-modal open]
     div.modal-inner[role=presentation]
       div.modal-head
-        strong
+        h2.modal-title.truncate
           "sign in"
-        button[type=button aria-label=close title=Close]
+        button.modal-close[type=button aria-label=close title=Close]
           "✕"
       div.modal-body
         form

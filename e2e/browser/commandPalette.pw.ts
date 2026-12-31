@@ -7,6 +7,7 @@ import {
   openClub,
   openWorkspace,
   seedWorkspace,
+  turnForward,
   uploadBook,
   watchForUnexpectedBrowserFailures,
   test,
@@ -44,9 +45,9 @@ test("Commands · books from every accessible club are searchable from home and 
   await page.keyboard.press("Meta+k");
   await search(page).fill("astronomy dorian");
   const target = palette(page).getByRole("option").first();
-  await expect(target).toHaveAccessibleName(`Switch to book: ${books.epub.title}`);
+  await expect(target).toHaveAccessibleName(books.epub.title);
   await expect(target).toHaveAccessibleDescription("Books · Astronomy Readers");
-  await expect(target, "each book identifies its club").toContainText("Books · Astronomy Readers");
+  await expect(target, "each book identifies its club").toContainText("Astronomy Readers");
   await search(page).press("Enter");
   await expect(page).toHaveURL(`/clubs/${otherRef}`);
   await expect(page.locator(books.epub.ready)).toBeVisible();
@@ -98,16 +99,14 @@ test("Commands · cached books remain available while the catalog refreshes and 
     await page.keyboard.press("Meta+k");
     await expect(search(page)).toBeFocused();
     await search(page).fill("astronomy dorian");
-    await expect(palette(page).getByRole("option").first()).toHaveAccessibleName(
-      `Switch to book: ${books.epub.title}`,
-    );
+    await expect(palette(page).getByRole("option").first()).toHaveAccessibleName(books.epub.title);
     await expect(palette(page).getByRole("status")).toHaveText("Updating clubs and books…");
   } finally {
     releaseRefresh();
   }
   await search(page).fill("newly renamed astronomy");
   await expect(palette(page).getByRole("option").first()).toHaveAccessibleName(
-    "Switch to book: A newly renamed book",
+    "A newly renamed book",
   );
   await page.keyboard.press("Escape");
   await page.unroute("**/groups");
@@ -117,7 +116,7 @@ test("Commands · cached books remain available while the catalog refreshes and 
   await page.keyboard.press("Meta+k");
   await search(page).fill("newly renamed astronomy");
   await expect(palette(page).getByRole("option").first()).toHaveAccessibleName(
-    "Switch to book: A newly renamed book",
+    "A newly renamed book",
   );
   await expect(palette(page).getByRole("status")).toContainText("Showing saved commands");
   await search(page).press("Enter");
@@ -188,10 +187,10 @@ test("Commands · usage ranking survives reload while a search still finds the r
   const assertHealthy = watchForUnexpectedBrowserFailures(page);
   for (let count = 0; count < 2; count += 1) {
     await runCommand(page, "settings", "Settings");
-    await expect(page.getByRole("dialog", { name: "account settings", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
   }
-  await runCommand(page, "release log", "About & release log");
+  await runCommand(page, "release log", "About and release log");
   await page.keyboard.press("Escape");
   await page.reload();
   await expect(page.getByRole("button", { name: "settings", exact: true })).toBeVisible();
@@ -199,7 +198,7 @@ test("Commands · usage ranking survives reload while a search still finds the r
   await expect(palette(page).getByRole("option").first()).toHaveAccessibleName("Settings");
   await search(page).fill("release log");
   await expect(palette(page).getByRole("option").first()).toHaveAccessibleName(
-    "About & release log",
+    "About and release log",
   );
   await search(page).press("Enter");
   await expect(palette(page)).toHaveCount(0);
@@ -226,44 +225,83 @@ test("Commands · discover clubs and books and execute the same reader, settings
   await expect(page.locator(".split-pane--reader")).toHaveAttribute("aria-hidden", "true");
   await runCommand(page, "show reader", "Show reader");
   await expect(page.locator(".split-pane--reader")).toHaveAttribute("aria-hidden", "false");
-  await runCommand(page, "dorian", `Switch to book: ${books.epub.title}`);
+  await runCommand(page, "dorian", books.epub.title);
   await expect(page.locator(books.epub.ready)).toBeVisible();
-  await runCommand(page, "moby dick", `Switch to book: ${books.pdf.title}`);
+  await runCommand(page, "moby dick", books.pdf.title);
   await expect(page.locator(books.pdf.ready).first()).toBeVisible();
 
-  await runCommand(page, "group settings", "Group settings");
-  await expect(page.getByRole("dialog", { name: "settings", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "General", exact: true })).toHaveAttribute(
-    "aria-pressed",
+  await runCommand(page, "note settings", "Note settings");
+  await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Notes", exact: true })).toHaveAttribute(
+    "aria-selected",
     "true",
   );
   await page.keyboard.press("Meta+k");
   await expect(palette(page)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("button", { name: "General", exact: true }),
+    page.getByRole("tab", { name: "Notes", exact: true }),
     "Escape restores the previous settings page",
-  ).toHaveAttribute("aria-pressed", "true");
+  ).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");
-  await runCommand(page, "upload book", "Upload book");
+  await runCommand(page, "upload book", "Add a book");
   await expect(page.getByRole("dialog", { name: "add a book" })).toBeVisible();
   await page.keyboard.press("Escape");
   await runCommand(page, "invite", "Invite people");
   await expect(page.getByRole("dialog", { name: /invite/iu })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await runCommand(page, "cafe astronomy", "Switch to club: Café Astronomy Circle");
+  await runCommand(page, "cafe astronomy", "Café Astronomy Circle");
   await expect(page).toHaveURL(`/clubs/${astronomyRef}`);
   await expect(
     page.getByRole("heading", { name: "Café Astronomy Circle", exact: true }),
   ).toBeVisible();
-  await runCommand(page, "workspace regression", "Switch to club: Workspace Regression Club");
+  await runCommand(page, "workspace regression club", "Workspace Regression Club");
   await expect(page).toHaveURL(`/clubs/${ref}`);
   await expect(page.locator(books.pdf.ready).first()).toBeVisible();
   await runCommand(page, "home", "Go to home");
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "Bookclub", exact: true })).toBeVisible();
   await assertHealthy();
+});
+
+test("Commands · only commands chosen from the search are remembered, under one selected row", async ({
+  page,
+}) => {
+  await openClub(page);
+  await turnForward(page);
+  await turnForward(page);
+  await page.keyboard.press("Meta+k");
+  const options = palette(page).getByRole("option");
+  await expect(options.first(), "turning pages is not a search").not.toHaveAccessibleName(
+    "Next page",
+  );
+  await expect(palette(page).getByRole("group", { name: "Recent" })).toHaveCount(0);
+
+  await options.nth(3).hover();
+  await expect(palette(page).locator('[aria-selected="true"]')).toHaveCount(1);
+  await expect(options.nth(3), "the pointer moves the selection").toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await search(page).press("ArrowDown");
+  await expect(options.nth(4), "the keyboard goes on from there").toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await search(page).fill("workspace regression club");
+  await expect(
+    palette(page).getByRole("option", { name: "Workspace Regression Club" }),
+    "the open club is not somewhere to switch to",
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await runCommand(page, "note settings", "Note settings");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Meta+k");
+  await expect(
+    palette(page).getByRole("group", { name: "Recent" }).getByRole("option"),
+  ).toHaveAccessibleName("Note settings");
 });
 
 test("Commands · the palette follows the theme while reading an EPUB", async ({ page }) => {
@@ -348,7 +386,7 @@ test("Commands · Command+K opens from focused EPUB content @chromium", async ({
   await body.click();
   await body.press("Meta+k");
   await expect(search(page)).toBeFocused();
-  await search(page).fill("reader settings");
+  await search(page).fill("reading settings");
   await search(page).press("Enter");
-  await expect(page.getByRole("dialog", { name: "settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
 });
