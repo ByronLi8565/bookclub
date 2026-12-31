@@ -2,6 +2,7 @@ import { Effect, Queue, Schema, Stream } from "effect";
 import type ePub from "epubjs";
 import type { Book, Contents, Rendition } from "epubjs";
 import EpubCFI from "epubjs/src/epubcfi.js";
+import type View from "epubjs/types/managers/view";
 import type Section from "epubjs/types/section";
 import { Mount } from "foldkit";
 import { m } from "foldkit/message";
@@ -300,8 +301,26 @@ export function openEpub(
     content.document.addEventListener("keydown", forwardKey);
     content.document.addEventListener("mousedown", forwardPress, { passive: true });
     content.document.addEventListener("touchstart", forwardPress, { passive: true });
+    // Where the frame runs no listener, epub.js cannot hear a press on a highlight
+    // through it. The highlight then takes the press itself, at the price of
+    // starting no selection from it.
+    let heard = false;
+    content.document.addEventListener("bookclub-probe", () => (heard = true), { once: true });
+    content.document.dispatchEvent(new Event("bookclub-probe"));
+    element.classList.toggle("epub-frame-deaf", !heard);
   };
   rendition.hooks.content.register(bridgeContent);
+  // epub.js draws every highlight as a view renders, on top of any already drawn
+  // there, and twice if one was removed and added back while no view was open. A
+  // second copy darkens the passage and outlives its removal, so each replaces the last.
+  const drawOnce = (view: View) => {
+    const draw = view.highlight.bind(view);
+    view.highlight = (cfi, ...rest) => {
+      view.unhighlight(cfi);
+      draw(cfi, ...rest);
+    };
+  };
+  rendition.hooks.render.list().unshift(drawOnce);
   const resizeRendition = rendition.resize.bind(rendition);
   // SAFETY: epub.js's declaration omits the manager that its own resize
   // implementation immediately dereferences, the "resize" event that manager
@@ -364,7 +383,10 @@ export function openEpub(
     rendition.annotations.highlight(
       cfi,
       { id },
-      () => emit(ClickedEpubHighlight({ sourceId, highlightId: id })),
+      // epub.js also calls this as a finger lands, which may be the start of a swipe.
+      (event: Event) => {
+        if (event.type === "click") emit(ClickedEpubHighlight({ sourceId, highlightId: id }));
+      },
       HIGHLIGHT_CLASS,
     );
   const paintSearch = (cfi: string) =>
