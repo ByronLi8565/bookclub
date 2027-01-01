@@ -5,7 +5,8 @@ div.modal-backdrop[role=presentation]
         h2.modal-title.truncate
           "Settings"
         button.modal-close[type=button aria-label=close title=Close]
-          "✕"
+          svg[aria-hidden]
+            path
         div.modal-tabs[role=tablist]
           button[type=button role=tab aria-selected]
             "You"
@@ -23,12 +24,12 @@ div.modal-backdrop[role=presentation]
             h3.settings-item-head
               "Picture"
             input[type=file accept=image/jpeg,image/png,image/webp,image/gif]
-            button[type=button]
+            button.button[type=button]
               "Choose photo"
         form.settings-item
           label.settings-item-head[for=settings-display-name]
             "Name in Club Alpha"
           div.joined-field
-            input
-            button.primary-button[type=submit disabled]
+            input.field
+            button.button.primary-button[type=submit disabled]
               "Save"

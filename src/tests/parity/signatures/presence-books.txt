@@ -5,7 +5,8 @@ div.modal-backdrop[role=presentation]
         h2.modal-title.truncate
           "Club Alpha"
         button.modal-close[type=button aria-label=close title=Close]
-          "✕"
+          svg[aria-hidden]
+            path
         div.modal-tabs[role=tablist]
           button[type=button role=tab aria-selected=false]
             "People"
@@ -16,18 +17,18 @@ div.modal-backdrop[role=presentation]
           button[type=button role=tab aria-selected=false]
             "Hidden notes"
       div.modal-body[role=tabpanel aria-labelledby=modal-tab-books]
-        ul.club-rows
+        ul.rows
           li
-            div.book-row
+            div.row
               button.book-open.plain-button[type=button aria-label=Open The Book]
                 span.book-cover[aria-hidden]
                   "T"
-                span.group-book-info
-                  span.club-row-name.truncate
+                span.row-text
+                  span.row-name.truncate
                     "The Book"
-                  span.club-row-detail.truncate
+                  span.row-detail.truncate
                     "An Author"
-                  span.club-row-detail.truncate
+                  span.row-detail.truncate
                     "1.0 KB · 1,000 words · added by Reader One"
                 span.book-open-label[aria-hidden]
                   "Open"
@@ -36,7 +37,7 @@ div.modal-backdrop[role=presentation]
               button.text-button[type=button aria-label=Edit The Book aria-expanded=false]
                 "Edit"
       div.modal-foot.modal-foot--books
-        button.primary-button[type=button]
+        button.button.primary-button[type=button]
           "Add a book"
         div.backup-actions
           button.text-button[type=button]

@@ -68,14 +68,8 @@
   overscroll-behavior: contain;
 }
 
-.reader-search-input {
+.reader-search .field {
   flex: 1;
-  min-width: 0;
-  padding: 4px 8px;
-
-  &:focus {
-    outline: none;
-  }
 }
 
 .reader-search-count {
@@ -134,10 +128,6 @@
   flex: 1;
   min-height: 0;
   position: relative;
-}
-
-.read-prompt {
-  inset: auto 12px 12px auto;
 }
 
 .reader-surface {

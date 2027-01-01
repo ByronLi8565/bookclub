@@ -111,7 +111,13 @@ button:disabled:hover {
   color: var(--color-muted);
 }
 
-/* The one action a screen is for. */
+.button {
+  min-height: 36px;
+  border: var(--line-thin);
+  padding: 4px 14px;
+  font-size: var(--font-sm);
+}
+
 .primary-button {
   background: var(--color-text);
   color: var(--color-background);
@@ -144,6 +150,7 @@ button:disabled:hover {
   border: 0;
   background: none;
   padding: 4px;
+  color: inherit;
   font-size: 13px;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -160,6 +167,84 @@ button:disabled:hover {
 .text-button--danger:hover {
   background: var(--color-danger);
   color: var(--color-background);
+}
+
+.field {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  border: var(--line-thin);
+  padding: 4px 12px;
+  font-size: var(--font-sm);
+
+  &::placeholder {
+    color: var(--color-quiet);
+    opacity: 1;
+  }
+}
+
+/* A field and the button that submits it. */
+.joined-field {
+  display: flex;
+
+  & > .field {
+    flex: 1;
+    border-right: 0;
+  }
+
+  & > .button {
+    flex: none;
+  }
+}
+
+/* A dialog's list, ruled between its rows. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  & > li {
+    position: relative;
+    padding: 12px 0;
+  }
+
+  & > li + li {
+    border-top: var(--line-hair);
+  }
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.row-name {
+  font-size: var(--font-md);
+  font-weight: 700;
+}
+
+.row-detail {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--color-quiet);
+}
+
+/* Said where a list would be. */
+.empty {
+  margin: 0;
+  padding: 40px 20px;
+  text-align: center;
+  font-size: var(--font-sm);
+  color: var(--color-quiet);
 }
 
 .visually-hidden {
@@ -183,22 +268,11 @@ button:disabled:hover {
   white-space: nowrap;
 }
 
-/* Lists shown as plain columns; each sets its own gap. */
-.account-passkey-list,
 .note-list > ul {
+  gap: 14px;
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-/* The stacked text of a row, which takes the width its neighbours leave. */
-.group-book-info,
-.group-image-info,
-.invite-person-text {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -285,23 +359,24 @@ button:disabled:hover {
   padding-top: 4px;
 }
 
-.confirm,
-.read-prompt {
+.confirm {
   max-width: min(320px, calc(100vw - 48px));
   margin: 0;
   padding: 12px;
   outline: none;
 
-  & p {
+  & > p {
     margin: 0 0 12px;
     font-weight: 700;
   }
 
-  & input {
-    width: 100%;
+  & > .field {
     margin-bottom: 12px;
-    border: var(--line-thin);
   }
+}
+
+.confirm--corner {
+  inset: auto 12px 12px auto;
 }
 
 .confirm-actions {
@@ -311,8 +386,15 @@ button:disabled:hover {
 }
 
 @media (max-width: 720px) {
-  .menu-item {
+  .menu-item,
+  .button,
+  .field {
     min-height: var(--control-min);
+  }
+
+  /* Smaller text makes iOS zoom the page when the field takes focus. */
+  .field {
+    font-size: 16px;
   }
 }
 

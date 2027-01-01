@@ -14,7 +14,7 @@ div.home
         "‹"
       h1.home-title
         "Club Alpha"
-      button.home-action[type=button]
+      button.button[type=button]
         "invite"
     section.home-page
       div.upload-book

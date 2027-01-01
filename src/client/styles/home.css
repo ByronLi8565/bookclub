@@ -94,10 +94,11 @@
 
 .home-account {
   display: flex;
+  align-items: baseline;
   gap: 12px;
   max-width: 100%;
 
-  & .login-link {
+  & .text-button {
     flex: none;
   }
 }
@@ -168,16 +169,12 @@
     color: var(--color-background);
   }
 
-  & .login-link {
+  & .text-button {
     position: absolute;
     right: 18px;
     bottom: 4px;
     padding: 8px 12px;
     font-size: var(--font-sm);
-
-    &:hover {
-      color: inherit;
-    }
   }
 }
 
@@ -206,7 +203,7 @@
 }
 
 @media (hover: hover) {
-  .home-contents li:not(:hover, :focus-within) .login-link {
+  .home-contents li:not(:hover, :focus-within) .text-button {
     opacity: 0;
   }
 }
@@ -365,23 +362,7 @@ span.title-page-title {
 }
 
 .home-create {
-  display: flex;
-  align-items: stretch;
-  max-width: 100%;
-
-  & input {
-    min-width: 0;
-    border-radius: 0;
-    padding: 4px 10px;
-  }
-}
-
-.home-create-confirm {
-  flex: none;
-  width: 34px;
-  padding: 0;
-  border-left: none;
-  line-height: 1;
+  width: 100%;
 }
 
 .home-login {
@@ -407,11 +388,8 @@ form.login-form {
     overflow-wrap: anywhere;
   }
 
-  & input {
-    width: 100%;
+  & .field {
     height: 48px;
-    padding: 8px 12px;
-    border-radius: 0;
     font-size: var(--font-md);
     font-weight: 400;
   }
@@ -424,9 +402,10 @@ form.login-form {
 
   & .primary-button {
     min-height: 48px;
+    font-size: var(--font-md);
   }
 
-  & .login-link {
+  & .text-button {
     align-self: flex-start;
     min-height: var(--control-min);
     font-size: var(--font-sm);
@@ -447,8 +426,6 @@ form.login-form {
     flex: 1;
     min-height: var(--control-min);
     padding-inline: 4px;
-    border: var(--line-thin);
-    font-size: var(--font-sm);
   }
 }
 
@@ -669,7 +646,7 @@ form.login-form {
       flex: 1;
     }
 
-    & .login-link {
+    & .text-button {
       min-height: var(--control-min);
     }
   }
@@ -697,30 +674,19 @@ form.login-form {
       padding-inline: 20px;
     }
 
-    & .login-link {
+    & .text-button {
       right: 8px;
       bottom: 0;
       min-height: var(--control-min);
     }
   }
 
-  .home-action,
-  .home-create {
-    min-height: var(--control-min);
-  }
-
-  .home-leaf > .home-action {
+  .home-leaf > .button {
     align-self: flex-start;
   }
 
-  .home-create {
-    & input {
-      flex: 1;
-    }
-  }
-
-  .home-create-confirm {
-    width: var(--control-min);
+  .home-leaf > .home-create {
+    width: auto;
   }
 
   .home-page {

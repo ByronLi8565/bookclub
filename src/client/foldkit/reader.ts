@@ -24,9 +24,13 @@ import {
   restorePosition,
 } from "../logic/settings/readingPositions.ts";
 import { anchorOf, pageOf, type NotePlace } from "../logic/reader/places.ts";
-import { buttonView, named } from "./button.ts";
+import { buttonView, named, toolView } from "./button.ts";
+import { confirmView } from "./confirm.ts";
+import { fieldView } from "./field.ts";
+import { segmentsView } from "./segments.ts";
 import {
   checkIconView,
+  closeIconView,
   arrowIconView,
   bookmarkIconView,
   listIconView,
@@ -458,29 +462,6 @@ type ReaderBuilder<Message> = HtmlBuilder<Message | ReaderMessage>;
 
 const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
-/** A borderless icon in the header or the progress bar. */
-export const toolView = <Message>(
-  h: HtmlBuilder<Message>,
-  tool: {
-    readonly title: string;
-    readonly onClick: Message;
-    readonly expanded?: boolean;
-    readonly disabled?: boolean;
-  },
-  icon: Html | string,
-): Html =>
-  buttonView(
-    h,
-    {
-      ...named(tool.title),
-      className: "tool",
-      disabled: tool.disabled,
-      onClick: tool.onClick,
-      attributes: tool.expanded === undefined ? [] : [h.AriaExpanded(tool.expanded)],
-    },
-    [icon],
-  );
-
 /** A stored title, else the open book's parsed one, else the kind and a short id. */
 const bookLabel = (book: SourceSummary, activeTitle: string | null, isActive: boolean): string =>
   book.title ??
@@ -564,15 +545,6 @@ export const viewControlsView = <Message>(
   const shown = Number((isEpub ? reader.fontSizePoints : reader.zoomPercent).toPrecision(4));
   const zoomButton = (id: string, title: string, sign: string) =>
     buttonView(h, { ...named(title), disabled: reader.loading, onClick: onCommand(id) }, [sign]);
-  const layoutButton = (layout: PdfPageLayout, text: string) =>
-    buttonView(
-      h,
-      {
-        onClick: onChangeLayout(layout),
-        attributes: [h.AriaPressed(String(reader.layout === layout))],
-      },
-      [text],
-    );
   return h.div(
     [h.Class("view-controls")],
     [
@@ -586,15 +558,23 @@ export const viewControlsView = <Message>(
       ),
       isEpub
         ? null
-        : buttonView(h, { disabled: reader.loading, onClick: onCommand("reader.fit") }, [
-            "Fit text to screen",
-          ]),
+        : buttonView(
+            h,
+            { look: "framed", disabled: reader.loading, onClick: onCommand("reader.fit") },
+            ["Fit text to screen"],
+          ),
       narrow
         ? null
-        : h.div(
-            [h.Class("segments")],
-            [layoutButton("single", "One page"), layoutButton("auto", "Two pages")],
-          ),
+        : segmentsView<PdfPageLayout, Message | ReaderMessage>(h, {
+            label: "Page layout",
+            value: reader.layout,
+            options: [
+              { value: "single", label: "One page" },
+              { value: "auto", label: "Two pages" },
+            ],
+            onSelect: onChangeLayout,
+            pressed: true,
+          }),
     ],
   );
 };
@@ -623,32 +603,36 @@ const searchStatusText = ({ searchStatus, searchMatches, activeSearchMatch }: Re
 const searchRow = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Message>): Html => {
   const nothingFound = reader.searchMatches.length === 0;
   const step = (by: number) => SelectedSearchMatch({ index: reader.activeSearchMatch + by });
-  const rowButton = (text: string, sign: string, onClick: ReaderMessage, disabled = false) =>
-    buttonView(h, { ...named(text), disabled, onClick }, [sign]);
+  const rowButton = (
+    title: string,
+    sign: Html | string,
+    onClick: ReaderMessage,
+    disabled = false,
+  ) => toolView<Message | ReaderMessage>(h, { title, disabled, onClick }, sign);
   return h.div(
     [h.Key("search"), h.Class("reader-search")],
     [
-      h.input([
-        h.Class("reader-search-input"),
-        h.OnMount(FocusReaderSearch()),
-        h.Type("text"),
-        h.AriaLabel("Find in book"),
-        h.Placeholder("Find in book"),
-        h.Autofocus(true),
-        h.Value(reader.searchQuery),
-        h.OnInput((query) => ChangedReaderSearch({ query })),
-        h.OnKeyDownPreventDefault((key, { shiftKey }) => {
-          if (key === "Escape") return Option.some(ClosedReaderSearch());
-          if (key === "Enter")
-            return Option.some(nothingFound ? RequestedReaderSearch() : step(shiftKey ? -1 : 1));
-          if (nothingFound || (key !== "ArrowDown" && key !== "ArrowUp")) return Option.none();
-          return Option.some(step(key === "ArrowDown" ? 1 : -1));
-        }),
-      ]),
+      fieldView<Message | ReaderMessage>(h, {
+        label: "Find in book",
+        value: reader.searchQuery,
+        onInput: (query) => ChangedReaderSearch({ query }),
+        attributes: [
+          h.OnMount(FocusReaderSearch()),
+          h.Placeholder("Find in book"),
+          h.Autofocus(true),
+          h.OnKeyDownPreventDefault((key, { shiftKey }) => {
+            if (key === "Escape") return Option.some(ClosedReaderSearch());
+            if (key === "Enter")
+              return Option.some(nothingFound ? RequestedReaderSearch() : step(shiftKey ? -1 : 1));
+            if (nothingFound || (key !== "ArrowDown" && key !== "ArrowUp")) return Option.none();
+            return Option.some(step(key === "ArrowDown" ? 1 : -1));
+          }),
+        ],
+      }),
       h.span([h.Class("reader-search-count"), h.Role("status")], [searchStatusText(reader)]),
       rowButton("Previous match", "\u2191", step(-1), nothingFound),
       rowButton("Next match", "\u2193", step(1), nothingFound),
-      rowButton("Close search", "\u2715", ClosedReaderSearch()),
+      rowButton("Close search", closeIconView(h), ClosedReaderSearch()),
     ],
   );
 };
@@ -1084,28 +1068,14 @@ const readPromptView = <Message>(
   { onCommand }: ReaderViewContext<Message>,
   h: ReaderBuilder<Message>,
 ): Html =>
-  h.dialog(
-    [
-      h.Key("read-prompt"),
-      h.Open(true),
-      h.Class("popover read-prompt"),
-      h.AriaLabel("Mark as read?"),
-    ],
-    [
-      h.p([], ["Mark as read?"]),
-      h.div(
-        [h.Class("confirm-actions")],
-        [
-          buttonView<Message | ReaderMessage>(h, { onClick: AnsweredReadPrompt() }, ["Not yet"]),
-          buttonView<Message | ReaderMessage>(
-            h,
-            { className: "primary-button", onClick: onCommand("reader.read") },
-            ["Mark as read"],
-          ),
-        ],
-      ),
-    ],
-  );
+  confirmView<Message | ReaderMessage>(h, {
+    prompt: "Mark as read?",
+    action: "Mark as read",
+    decline: "Not yet",
+    unprompted: true,
+    onConfirm: onCommand("reader.read"),
+    onCancel: AnsweredReadPrompt(),
+  });
 
 export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorkspace => ({
   openMenu: null,
@@ -1199,7 +1169,7 @@ const refocusOpenReaderSearch = (event: KeyboardEvent, searchOpen: boolean): boo
   if (!searchOpen || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "f") {
     return false;
   }
-  const input = document.querySelector<HTMLInputElement>(".reader-search-input");
+  const input = document.querySelector<HTMLInputElement>(".reader-search .field");
   if (input === null) return false;
   event.preventDefault();
   input.focus();

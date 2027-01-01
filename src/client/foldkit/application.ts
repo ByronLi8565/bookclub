@@ -42,7 +42,8 @@ import {
   loadAccount,
   updateAccount,
 } from "./account.ts";
-import { buttonView } from "./button.ts";
+import { buttonView, toolView } from "./button.ts";
+import { joinedFieldView } from "./field.ts";
 import {
   HomeModel,
   closedHome,
@@ -186,7 +187,6 @@ import {
   bookMenuView,
   pressOutsideStream,
   readerToolsView,
-  toolView,
   viewControlsView,
   type ReaderMessage,
   type ReaderSelection,
@@ -2418,14 +2418,9 @@ const accountLine = (email: string, h: HtmlBuilder<Message>): Html =>
     [h.Class("home-account")],
     [
       h.span([h.Class("login-email truncate")], [email]),
-      buttonView(
-        h,
-        {
-          className: "login-link plain-button",
-          onClick: InvokedUserCommand({ id: "app.sign-out" }),
-        },
-        ["sign out"],
-      ),
+      buttonView(h, { look: "text", onClick: InvokedUserCommand({ id: "app.sign-out" }) }, [
+        "sign out",
+      ]),
     ],
   );
 
@@ -2440,33 +2435,32 @@ const createClubView = ({ newClub }: Model, h: HtmlBuilder<Message>): Html =>
     ? h.form(
         [h.Class("home-create"), h.OnSubmit(SubmittedNewClub())],
         [
-          h.input([
-            h.Type("text"),
-            h.AriaLabel("Club name"),
-            h.Placeholder("club name"),
-            h.Value(newClub.name),
-            h.OnInput((name) => ChangedNewClubName({ name })),
-            h.OnKeyDownPreventDefault((key) =>
-              key === "Escape" ? Option.some(ChangedNewClubName({ name: null })) : Option.none(),
-            ),
-          ]),
-          h.button(
-            [
-              h.Type("submit"),
-              h.Class("home-create-confirm primary-button"),
-              h.AriaLabel("create"),
-              h.Title("Create club"),
-              h.Disabled(newClub.name === "" || newClub.pending),
-            ],
-            ["+"],
+          joinedFieldView<Message>(
+            h,
+            {
+              label: "Club name",
+              value: newClub.name,
+              onInput: (name) => ChangedNewClubName({ name }),
+              attributes: [
+                h.Placeholder("club name"),
+                h.OnKeyDownPreventDefault((key) =>
+                  key === "Escape"
+                    ? Option.some(ChangedNewClubName({ name: null }))
+                    : Option.none(),
+                ),
+              ],
+            },
+            {
+              text: "create",
+              title: "Create club",
+              disabled: newClub.name === "" || newClub.pending,
+            },
           ),
         ],
       )
-    : buttonView(
-        h,
-        { className: "home-action", onClick: InvokedUserCommand({ id: "app.create-club" }) },
-        ["+ new club"],
-      );
+    : buttonView(h, { look: "framed", onClick: InvokedUserCommand({ id: "app.create-club" }) }, [
+        "+ new club",
+      ]);
 
 const wordmark = (h: HtmlBuilder<Message>): Html => h.h1([h.Class("home-title")], ["Bookclub"]);
 
@@ -2545,9 +2539,7 @@ const firstBookView = (model: Model, group: GroupSummary, h: HtmlBuilder<Message
         ? h.p([h.Class("home-status")], ["no book"])
         : null,
       can(model, GroupAction.InviteMember)
-        ? buttonView(h, { className: "home-action", onClick: OpenedInvite({ groupRef }) }, [
-            "invite",
-          ])
+        ? buttonView(h, { look: "framed", onClick: OpenedInvite({ groupRef }) }, ["invite"])
         : null,
     ],
     model.membership === null

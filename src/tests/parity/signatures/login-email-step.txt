@@ -5,17 +5,18 @@ div.modal-backdrop[role=presentation]
         h2.modal-title.truncate
           "sign in"
         button.modal-close[type=button aria-label=close title=Close]
-          "✕"
+          svg[aria-hidden]
+            path
       div.modal-body
         form.login-form[aria-label=sign in]
           label
             span
               "Email"
-            input[type=email]
-          button.primary-button[type=submit]
+            input.field[type=email]
+          button.button.primary-button[type=submit]
             "email me a code"
           div.login-choices
-            button[type=button]
+            button.button[type=button]
               "use a password"
-            button[type=button]
+            button.button[type=button]
               "use a passkey"

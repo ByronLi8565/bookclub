@@ -92,13 +92,6 @@
     font: inherit;
     font-size: 13px;
   }
-
-  & .command-palette-empty {
-    margin: 0;
-    padding: 12px 20px;
-    font-size: 13px;
-    color: var(--color-quiet);
-  }
 }
 
 @media (max-width: 720px) {

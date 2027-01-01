@@ -2,6 +2,7 @@ import { Effect, Option, Stream } from "effect";
 import { Render, Subscription } from "foldkit";
 import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 import { buttonView } from "./button.ts";
+import { closeIconView } from "./icons.ts";
 
 /** Needs `open`: the UA stylesheet hides a `<dialog>` without it. */
 interface ModalChrome<Message> {
@@ -43,7 +44,7 @@ export const modalView = <Message>(
               buttonView(
                 h,
                 { className: "modal-close", ariaLabel: "close", title: "Close", onClick: onClose },
-                ["✕"],
+                [closeIconView(h)],
               ),
               tabs ?? null,
             ],

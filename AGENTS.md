@@ -11,6 +11,10 @@ Bookclub: a collaborative book-reading app. One Cloudflare Worker + a Foldkit SP
 - Routes are URLs. `src/client/foldkit/routes.ts` owns the table, and every route change — clicked or
   programmatic — goes out as a URL and comes back through `onUrlChange`, so the address bar and the
   Model cannot disagree.
+- Draw buttons, fields, rows, menus, questions, choices and profile pictures with the shared views in
+  `src/client/foldkit/` (`button`, `field`, `rows`, `menu`, `confirm`, `segments`, `avatar`). A
+  container styles its own classes or direct children, never every `button`, `input` or `ul` inside
+  it: such a rule reaches into the components it holds.
 - `src/tests/parity/` pins the client's rendered markup. A change to a file in `signatures/` is a
   change to the user interface: review it as one.
 

@@ -54,6 +54,10 @@ import {
 import { avatarView } from "./avatar.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
+import { fieldView } from "./field.ts";
+import { closeIconView } from "./icons.ts";
+import { emptyView, rowsView, rowTextView } from "./rows.ts";
+import { segmentsView } from "./segments.ts";
 import { loadingView } from "./loading.ts";
 import { menuView } from "./menu.ts";
 import { tagGuard } from "./messageGuard.ts";
@@ -892,7 +896,7 @@ const noteTagsHtml = <Message>(
                   ariaLabel: `Remove #${tag}`,
                   onClick: RemovedNoteDraftTag({ tag }),
                 },
-                ["×"],
+                [closeIconView(h)],
               ),
             ]
           : [
@@ -1254,13 +1258,11 @@ const composerView = <Message>(
                         : "Retry or remove the image",
                     ],
                   ),
-              buttonView(h, { className: "text-button", onClick: CancelledNoteComposer() }, [
-                "Cancel",
-              ]),
+              buttonView(h, { look: "text", onClick: CancelledNoteComposer() }, ["Cancel"]),
               buttonView(
                 h,
                 {
-                  className: "primary-button",
+                  look: "primary",
                   title: `${action} (⌘↵)`,
                   disabled: !canPost,
                   onClick: SubmittedNoteDraft({
@@ -1321,7 +1323,7 @@ const filterRowView = <Message>(
         buttonView(
           h,
           { ariaLabel: `Remove ${label} filter`, onClick: RemovedNoteFilterTerm({ key }) },
-          ["×"],
+          [closeIconView(h)],
         ),
       ],
     );
@@ -1330,34 +1332,25 @@ const filterRowView = <Message>(
   return h.div(
     [h.Key("filter"), h.Class("note-filter")],
     [
-      h.div(
-        [h.Class("note-scope"), h.Role("group"), h.AriaLabel("Notes scope")],
-        (
-          [
-            ["current-book", "This book"],
-            ["all-books", "All books"],
-          ] as const
-        ).map(([scope, label]) =>
-          buttonView(
-            h,
-            {
-              onClick: ChangedNotesScope({ scope }),
-              attributes: [h.AriaPressed(String(model.scope === scope))],
-            },
-            [label],
-          ),
-        ),
-      ),
+      segmentsView<NotesModel["scope"], Message | NotesMessage>(h, {
+        label: "Notes scope",
+        value: model.scope,
+        options: [
+          { value: "current-book", label: "This book" },
+          { value: "all-books", label: "All books" },
+        ],
+        onSelect: (scope) => ChangedNotesScope({ scope }),
+        pressed: true,
+      }),
       h.div(
         [h.Class("note-filter-entry")],
         [
-          h.input([
-            h.Value(model.filterInput),
-            h.Placeholder("Filter"),
-            h.AriaLabel("Filter notes"),
-            h.OnInput((value) => ChangedNoteFilterInput({ value })),
-            h.OnKeyDownPreventDefault(pressedKey),
-          ]),
+          fieldView<Message | NotesMessage>(h, {
+            label: "Filter notes",
+            value: model.filterInput,
+            onInput: (value) => ChangedNoteFilterInput({ value }),
+            attributes: [h.Placeholder("Filter"), h.OnKeyDownPreventDefault(pressedKey)],
+          }),
           suggestions.length === 0 && !offersNewTag
             ? null
             : h.div(
@@ -1394,9 +1387,11 @@ const filterRowView = <Message>(
             [
               ...model.filterTerms.map(chipView),
               model.filterTerms.filter((term) => !term.negated).length > 1
-                ? buttonView(h, { onClick: ToggledNoteFilterMode() }, [`Match ${model.filterMode}`])
+                ? buttonView(h, { look: "text", onClick: ToggledNoteFilterMode() }, [
+                    `Match ${model.filterMode}`,
+                  ])
                 : null,
-              buttonView(h, { onClick: ClearedNoteFilters() }, ["Clear"]),
+              buttonView(h, { look: "text", onClick: ClearedNoteFilters() }, ["Clear"]),
             ],
           ),
     ],
@@ -1489,10 +1484,7 @@ export const notesView = <Message>(
               )
             : null,
           model.ready && threads.length === 0
-            ? h.p(
-                [h.Class("empty")],
-                [model.filterTerms.length > 0 ? "No notes match these filters." : "No notes"],
-              )
+            ? emptyView(h, model.filterTerms.length > 0 ? "No matching notes" : "No notes")
             : null,
         ],
       ),
@@ -1545,7 +1537,9 @@ const conversationSheetView = <Message>(
           h.strong([], [count === 1 ? "1 note" : `${count} notes`]),
           step("Previous passage", "‹", previous),
           step("Next passage", "›", next),
-          buttonView(h, { ariaLabel: "Close conversation", onClick: ClosedConversation() }, ["✕"]),
+          buttonView(h, { ariaLabel: "Close conversation", onClick: ClosedConversation() }, [
+            closeIconView(h),
+          ]),
         ],
       ),
       h.div([h.Key(root.id), h.Class("note-list")], rows),
@@ -1612,9 +1606,9 @@ export const hiddenNotesView = <Message>(
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
   hiddenNotes.length === 0
-    ? h.p([h.Class("club-empty")], ["No hidden notes"])
-    : h.ul(
-        [h.Class("club-rows")],
+    ? emptyView(h, "No hidden notes")
+    : rowsView(
+        h,
         hiddenNotes.map((note) => {
           const passage = notePassage(note);
           const text = noteText(note);
@@ -1624,22 +1618,15 @@ export const hiddenNotesView = <Message>(
             [h.Key(note.id), h.Class("hidden-note")],
             [
               h.div(
-                [h.Class("hidden-note-head")],
+                [h.Class("row")],
                 [
-                  h.div(
-                    [h.Class("group-image-info")],
-                    [
-                      h.span([h.Class("club-row-name")], [note.author.name]),
-                      h.span(
-                        [h.Class("club-row-detail truncate")],
-                        [`${title} · ${formatNoteTimestamp(note.createdAt)}`],
-                      ),
-                    ],
-                  ),
+                  rowTextView(h, note.author.name, [
+                    `${title} · ${formatNoteTimestamp(note.createdAt)}`,
+                  ]),
                   buttonView(
                     h,
                     {
-                      className: "text-button",
+                      look: "text",
                       onClick: ChoseNoteHiding({ noteId: note.id, audience, hidden: false }),
                     },
                     [audience === "club" ? "Unhide for everyone" : "Unhide"],

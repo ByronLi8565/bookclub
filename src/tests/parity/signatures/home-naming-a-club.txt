@@ -13,7 +13,7 @@ div.home
       div.home-account
         span.login-email.truncate
           "one@example.com"
-        button.login-link.plain-button[type=button]
+        button.text-button[type=button]
           "sign out"
       h1.home-title
         "Bookclub"
@@ -26,12 +26,13 @@ div.home
             span.home-contents-place
             span.home-contents-book.truncate
               "The Book"
-          button.login-link.plain-button[type=button aria-label=Invite people to Club Alpha]
+          button.text-button[type=button aria-label=Invite people to Club Alpha]
             "invite"
       form.home-create
-        input[type=text aria-label=Club name placeholder=club name]
-        button.home-create-confirm.primary-button[type=submit aria-label=create title=Create club disabled]
-          "+"
+        div.joined-field
+          input.field[aria-label=Club name placeholder=club name]
+          button.button.primary-button[type=submit title=Create club disabled]
+            "create"
       div.home-credit
         "a project by Byron Li"
     section.home-page

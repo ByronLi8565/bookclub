@@ -22,6 +22,8 @@ import { isNative } from "../logic/net/api.ts";
 import { avatarView } from "./avatar.ts";
 import { buttonView, named } from "./button.ts";
 import { confirmView } from "./confirm.ts";
+import { fieldView } from "./field.ts";
+import { emptyView, rowsView, rowTextView } from "./rows.ts";
 import { peopleIconView } from "./icons.ts";
 import { type InviteMessage, type InviteModel, inviteControlsView } from "./invite.ts";
 import { loadingView } from "./loading.ts";
@@ -520,6 +522,7 @@ const roleControlView = <Message>(
       buttonView(
         h,
         {
+          look: "framed",
           className: "invite-person-role",
           ...named(`Change role for ${person.name}`),
           disabled: model.savingRole,
@@ -555,25 +558,16 @@ const presencePeopleView = <Message>(
   context: PresenceViewContext<Message>,
   h: HtmlBuilder<Message | PanelMessage>,
 ): Html =>
-  h.ul(
-    [h.Class("club-rows")],
+  rowsView(
+    h,
     presencePeople(context.members, context.peers).map((person) =>
       h.li(
-        [h.Key(person.id), h.Class("person-row")],
+        [h.Key(person.id), h.Class("row")],
         [
           avatarView(person, h, person.isOnline),
-          h.div(
-            [h.Class("invite-person-text")],
-            [
-              h.span(
-                [h.Class("club-row-name truncate")],
-                [person.id === context.viewerId ? `${person.name} (you)` : person.name],
-              ),
-              person.email === ""
-                ? null
-                : h.span([h.Class("club-row-detail truncate")], [person.email]),
-            ],
-          ),
+          rowTextView(h, person.id === context.viewerId ? `${person.name} (you)` : person.name, [
+            person.email,
+          ]),
           person.isOnline ? h.span([h.Class("visually-hidden")], ["Online"]) : null,
           roleControlView(model, person, context.viewerRole, h),
         ],
@@ -599,13 +593,12 @@ const deletionView = <Message>(
       onCancel: ChangedDeletion({ deletion: null }),
     },
     [
-      h.input([
-        h.AriaLabel(ask.field),
-        h.Placeholder(title),
-        h.Value(typedTitle),
-        h.Autocomplete("off"),
-        h.OnInput((typed) => ChangedDeletion({ deletion: { ...deletion, typedTitle: typed } })),
-      ]),
+      fieldView<Message | PanelMessage>(h, {
+        label: ask.field,
+        value: typedTitle,
+        onInput: (typed) => ChangedDeletion({ deletion: { ...deletion, typedTitle: typed } }),
+        attributes: [h.Placeholder(title), h.Autocomplete("off")],
+      }),
     ],
   );
 };
@@ -624,10 +617,10 @@ const bookFormView = <Message>(
       [],
       [
         label,
-        h.input([
-          h.Value(value),
-          h.OnInput((typed) => TypedBookDetail({ field: name, value: typed })),
-        ]),
+        fieldView<Message | PanelMessage>(h, {
+          value,
+          onInput: (typed) => TypedBookDetail({ field: name, value: typed }),
+        }),
       ],
     );
   return h.form(
@@ -638,16 +631,15 @@ const bookFormView = <Message>(
       h.div(
         [h.Class("book-form-actions")],
         [
-          h.button(
-            [h.Type("submit"), h.Disabled(tools.saving || typedTitle.trim() === "")],
-            ["Save"],
-          ),
+          buttonView(h, { look: "primary", disabled: tools.saving || typedTitle.trim() === "" }, [
+            "Save",
+          ]),
           download,
           can.remove
             ? buttonView(
                 h,
                 {
-                  className: "text-button text-button--danger",
+                  look: "danger",
                   onClick: ChangedDeletion({ deletion: { sourceId, title, typedTitle: "" } }),
                 },
                 ["Delete book"],
@@ -677,18 +669,18 @@ const readersView = <Message>(
   const names = readers
     .map(({ id, name }) => (id === viewerId ? `${name} (you)` : name))
     .join(", ");
-  const named = model.namedReaders === sourceId;
+  const showsNames = model.namedReaders === sourceId;
   return buttonView(
     h,
     {
       className: "book-readers plain-button",
       ariaLabel: `Read by ${names}`,
       onClick: ToggledReaderNames({ sourceId }),
-      attributes: [h.AriaExpanded(named)],
+      attributes: [h.AriaExpanded(showsNames)],
     },
     [
       ...readers.map((reader) => avatarView(reader, h)),
-      named ? h.span([h.Class("club-row-detail")], [names]) : null,
+      showsNames ? h.span([h.Class("row-detail")], [names]) : null,
     ],
   );
 };
@@ -712,11 +704,7 @@ const bookRowView = <Message>(
   const downloading = model.downloadingSourceIds.includes(sourceId);
   const download = buttonView(
     h,
-    {
-      className: "text-button",
-      disabled: downloading,
-      onClick: RequestedBookDownload({ sourceId }),
-    },
+    { look: "text", disabled: downloading, onClick: RequestedBookDownload({ sourceId }) },
     [downloading ? "Downloading…" : isNative ? "Save offline" : "Download"],
   );
 
@@ -724,7 +712,7 @@ const bookRowView = <Message>(
     [h.Key(sourceId)],
     [
       h.div(
-        [h.Class("book-row")],
+        [h.Class("row")],
         [
           buttonView(
             h,
@@ -739,25 +727,14 @@ const bookRowView = <Message>(
                 [h.Class("book-cover"), h.AriaHidden(true)],
                 [title.slice(0, 1).toUpperCase()],
               ),
-              h.span(
-                [h.Class("group-book-info")],
+              rowTextView(h, title, [
+                meta?.author ?? "",
                 [
-                  h.span([h.Class("club-row-name truncate")], [title]),
-                  meta?.author
-                    ? h.span([h.Class("club-row-detail truncate")], [meta.author])
-                    : null,
-                  h.span(
-                    [h.Class("club-row-detail truncate")],
-                    [
-                      [
-                        formatBytes(meta?.size ?? 0),
-                        ...(words ? [`${words.toLocaleString()} words`] : []),
-                        ...(addedBy === undefined ? [] : [`added by ${addedBy}`]),
-                      ].join(" · "),
-                    ],
-                  ),
-                ],
-              ),
+                  formatBytes(meta?.size ?? 0),
+                  ...(words ? [`${words.toLocaleString()} words`] : []),
+                  ...(addedBy === undefined ? [] : [`added by ${addedBy}`]),
+                ].join(" · "),
+              ]),
               isOpen ? "" : h.span([h.Class("book-open-label"), h.AriaHidden(true)], ["Open"]),
             ],
           ),
@@ -766,7 +743,7 @@ const bookRowView = <Message>(
             : buttonView(
                 h,
                 {
-                  className: "text-button",
+                  look: "text",
                   ariaLabel: `Mark ${title} as ${isRead ? "unread" : "read"}`,
                   onClick: context.onMarkBook(sourceId, !isRead),
                 },
@@ -776,7 +753,7 @@ const bookRowView = <Message>(
             ? buttonView(
                 h,
                 {
-                  className: "text-button",
+                  look: "text",
                   ariaLabel: `Edit ${title}`,
                   onClick: ChangedBookTools({
                     tools:
@@ -824,34 +801,27 @@ const imagesView = <Message>(
 ): readonly (Html | null)[] => [
   model.images === null
     ? model.imagesFailed
-      ? h.p([h.Class("club-empty"), h.Role("status")], ["Couldn't load images."])
+      ? emptyView(h, "Couldn't load images")
       : loadingView(h, "loading--settings-detail")
     : model.images.length === 0
-      ? h.p([h.Class("club-empty")], ["No images yet"])
-      : h.ul(
-          [h.Class("club-rows")],
+      ? emptyView(h, "No images")
+      : rowsView(
+          h,
           model.images.map((image, index) => {
             const visible = model.visibleImages.includes(image.id);
             return h.li(
               [h.Key(image.id)],
               [
                 h.div(
-                  [h.Class("group-image-row")],
+                  [h.Class("row")],
                   [
-                    h.div(
-                      [h.Class("group-image-info")],
-                      [
-                        h.span([h.Class("club-row-name")], [`Image ${index + 1}`]),
-                        h.span(
-                          [h.Class("club-row-detail truncate")],
-                          [`${formatBytes(image.size)} · added by ${image.uploaderName}`],
-                        ),
-                      ],
-                    ),
+                    rowTextView(h, `Image ${index + 1}`, [
+                      `${formatBytes(image.size)} · added by ${image.uploaderName}`,
+                    ]),
                     buttonView(
                       h,
                       {
-                        className: "text-button",
+                        look: "text",
                         onClick: ToggledImagePreview({ imageId: image.id }),
                         attributes: [h.AriaExpanded(visible)],
                       },
@@ -861,7 +831,7 @@ const imagesView = <Message>(
                       ? buttonView(
                           h,
                           {
-                            className: "text-button text-button--danger",
+                            look: "danger",
                             ariaLabel: `Delete image ${index + 1}`,
                             disabled: model.deletingId !== null,
                             onClick: AskedImageDelete({ imageId: image.id }),
@@ -916,8 +886,8 @@ export const presenceView = <Message>(
     if (page === "images") return imagesView(model, context, h);
     if (page === "hidden") return [context.hiddenNotes];
     return [
-      h.ul(
-        [h.Class("club-rows")],
+      rowsView(
+        h,
         group.sources
           .filter((sourceId) => !context.hiddenBooks.has(sourceId))
           .map((sourceId) => bookRowView(model, context, sourceId, h)),
@@ -933,7 +903,7 @@ export const presenceView = <Message>(
         : [];
     if (page !== "books" || !permits(viewerRole, GroupAction.UploadBook)) return [];
     return [
-      buttonView(h, { className: "primary-button", onClick: context.onAddBook }, ["Add a book"]),
+      buttonView(h, { look: "primary", onClick: context.onAddBook }, ["Add a book"]),
       permits(viewerRole, GroupAction.ManageBackups)
         ? backupControlsView(context.settings, group, h)
         : null,
@@ -944,7 +914,7 @@ export const presenceView = <Message>(
               buttonView(
                 h,
                 {
-                  className: "text-button text-button--danger",
+                  look: "danger",
                   onClick: ChangedDeletion({
                     deletion: { sourceId: null, title: group.displayName, typedTitle: "" },
                   }),

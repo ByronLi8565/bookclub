@@ -1,4 +1,4 @@
 aside.note-panel[aria-label=Notes]
   div.note-list
-    p.empty
+    p.empty[role=status]
       "No notes"

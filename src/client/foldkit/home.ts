@@ -264,7 +264,7 @@ export const contentsView = <Message>(
           buttonView<Message | typeof OpenedInvite.Type>(
             h,
             {
-              className: "login-link plain-button",
+              look: "text",
               ariaLabel: `Invite people to ${group.displayName}`,
               onClick: OpenedInvite({ groupRef: groupUrlName(group) }),
             },

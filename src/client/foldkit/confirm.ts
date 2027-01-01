@@ -32,6 +32,9 @@ export const confirmView = <Message>(
     readonly disabled?: boolean;
     /** For one asked from the foot of a dialog. */
     readonly above?: boolean;
+    readonly decline?: string;
+    /** For a question nobody asked for, which leaves the keyboard where it is. */
+    readonly unprompted?: boolean;
     readonly onConfirm: Message;
     readonly onCancel: Message;
   },
@@ -42,9 +45,11 @@ export const confirmView = <Message>(
       h.Key("confirm"),
       h.Open(true),
       h.Tabindex(-1),
-      h.Class(ask.above ? "confirm popover popover--above" : "confirm popover"),
+      h.Class(
+        `confirm popover${ask.above ? " popover--above" : ""}${ask.unprompted ? " confirm--corner" : ""}`,
+      ),
       h.AriaLabel(ask.prompt),
-      h.OnMount(holdKeyboard),
+      ...(ask.unprompted ? [] : [h.OnMount(holdKeyboard)]),
       h.OnKeyDownPreventDefault((key) =>
         key === "Escape" ? Option.some(ask.onCancel) : Option.none(),
       ),
@@ -55,12 +60,10 @@ export const confirmView = <Message>(
       h.div(
         [h.Class("confirm-actions")],
         [
-          buttonView(h, { onClick: ask.onCancel }, ["Cancel"]),
-          buttonView(
-            h,
-            { className: "primary-button", disabled: ask.disabled, onClick: ask.onConfirm },
-            [ask.action],
-          ),
+          buttonView(h, { look: "framed", onClick: ask.onCancel }, [ask.decline ?? "Cancel"]),
+          buttonView(h, { look: "primary", disabled: ask.disabled, onClick: ask.onConfirm }, [
+            ask.action,
+          ]),
         ],
       ),
     ],

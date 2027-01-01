@@ -172,14 +172,6 @@
   }
 }
 
-.login-link {
-  text-decoration: underline;
-
-  &:hover {
-    text-decoration: none;
-  }
-}
-
 .login-error {
   margin: 8px 0 0;
   color: var(--color-danger);
@@ -275,6 +267,7 @@
   min-height: var(--control-min);
   border: 0;
   background: none;
+  line-height: 0;
 }
 
 /* The chosen tab opens onto the page below it, through the head's own line. */
@@ -315,18 +308,6 @@
   min-height: 0;
   overflow-y: auto;
   padding: 16px 20px;
-
-  & form {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-bottom: 20px;
-  }
-
-  & input:where(:not([type="checkbox"], [type="color"])) {
-    padding: 8px 10px;
-    width: 100%;
-  }
 }
 
 .modal-foot {
@@ -344,41 +325,17 @@
   border-top: var(--line-thin);
 }
 
-.modal-foot,
-.confirm-actions,
-.book-form,
-.settings-body {
-  & button:where(:not(.text-button, .plain-button, .theme-choice)) {
-    min-height: 36px;
-    border: var(--line-thin);
-    padding: 4px 14px;
-    font-size: var(--font-sm);
-  }
-}
-
-/* A field and the button that sends it. */
-.joined-field {
-  display: flex;
-
-  & input {
-    flex: 1;
-    min-width: 0;
-    border: var(--line-thin);
-    border-right: 0;
-    padding: 6px 12px;
-  }
-}
-
 .segments {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   border: var(--line-thin);
+  font-size: var(--font-sm);
 
   & > * {
     display: grid;
     place-items: center;
-    min-height: 36px;
+    min-height: 32px;
     border: 0;
     padding: 4px 10px;
   }
@@ -417,8 +374,8 @@
   }
 
   .modal .text-button,
-  .modal button:where(:not(.theme-choice)),
-  .modal .joined-field input {
+  .modal .segments > *,
+  .modal-tabs button {
     min-height: var(--control-min);
   }
 }

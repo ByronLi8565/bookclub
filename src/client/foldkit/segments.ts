@@ -20,16 +20,20 @@ export const segmentsView = <Value extends string, Message>(
     readonly value: Value;
     readonly options: readonly { readonly value: Value; readonly label: string }[];
     readonly onSelect: (value: Value) => Message;
+    /** Plain buttons: only a dialog moves between radios with the arrow keys. */
+    readonly pressed?: boolean;
   },
 ): Html =>
   h.div(
-    [h.Class("segments"), h.Role("radiogroup"), h.AriaLabel(set.label)],
+    [h.Class("segments"), h.Role(set.pressed ? "group" : "radiogroup"), h.AriaLabel(set.label)],
     set.options.map(({ value, label }) =>
       buttonView(
         h,
         {
           onClick: set.onSelect(value),
-          attributes: radioAttributes(h, value, value === set.value),
+          attributes: set.pressed
+            ? [h.Key(value), h.AriaPressed(String(value === set.value))]
+            : radioAttributes(h, value, value === set.value),
         },
         [label],
       ),

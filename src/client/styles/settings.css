@@ -17,28 +17,24 @@
   font-weight: 700;
 }
 
-.settings-item-desc {
-  margin: 0;
-  font-size: var(--font-xs);
-  color: var(--color-quiet);
+.settings-item > .joined-field,
+.settings-form {
+  margin-top: 10px;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+
+  & > .text-button {
+    align-self: flex-start;
+  }
 }
 
 .settings-body {
   padding-top: 4px;
-
-  & form.settings-item {
-    margin-bottom: 0;
-  }
-
-  & .account-passkey-add,
-  & .account-password-form {
-    flex-direction: row;
-    margin: 10px 0 0;
-
-    & input {
-      border: var(--line-thin);
-    }
-  }
 }
 
 .settings-item--switch {
@@ -100,7 +96,7 @@
   padding-top: 12px;
 }
 
-.settings-body .theme-choice {
+.theme-choice {
   display: block;
   min-width: 0;
   border: 0;

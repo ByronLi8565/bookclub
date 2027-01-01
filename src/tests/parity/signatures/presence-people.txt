@@ -5,7 +5,8 @@ div.modal-backdrop[role=presentation]
         h2.modal-title.truncate
           "Club Alpha"
         button.modal-close[type=button aria-label=close title=Close]
-          "✕"
+          svg[aria-hidden]
+            path
         div.modal-tabs[role=tablist]
           button[type=button role=tab aria-selected]
             "People"
@@ -16,30 +17,30 @@ div.modal-backdrop[role=presentation]
           button[type=button role=tab aria-selected=false]
             "Hidden notes"
       div.modal-body[role=tabpanel aria-labelledby=modal-tab-people]
-        ul.club-rows
-          li.person-row
+        ul.rows
+          li.row
             span.avatar[aria-hidden title=Reader Two]
               "R"
               span.presence-pip
-            div.invite-person-text
-              span.club-row-name.truncate
+            span.row-text
+              span.row-name.truncate
                 "Reader Two"
-              span.club-row-detail.truncate
+              span.row-detail.truncate
                 "two@example.com"
             span.visually-hidden
               "Online"
             div.invite-person-role-control
-              button.invite-person-role[type=button aria-label=Change role for Reader Two aria-expanded=false aria-haspopup=menu title=Change role for Reader Two]
+              button.button.invite-person-role[type=button aria-label=Change role for Reader Two aria-expanded=false aria-haspopup=menu title=Change role for Reader Two]
                 "Member"
                 span[aria-hidden]
                   "▾"
-          li.person-row
+          li.row
             span.avatar[aria-hidden title=Reader One]
               "R"
-            div.invite-person-text
-              span.club-row-name.truncate
+            span.row-text
+              span.row-name.truncate
                 "Reader One (you)"
-              span.club-row-detail.truncate
+              span.row-detail.truncate
                 "one@example.com"
             span.invite-person-role
               "Owner"
@@ -48,11 +49,11 @@ div.modal-backdrop[role=presentation]
           label[for=invite-email]
             "Invite by email"
           div.joined-field
-            input[type=email]
-            button.primary-button[type=submit disabled]
+            input.field[type=email]
+            button.button.primary-button[type=submit disabled]
               "Send invite"
         div.invite-share
-          button[type=button disabled]
+          button.button[type=button disabled]
             "Copy link"
           button.text-button[type=button aria-expanded=false]
             "Replace link"

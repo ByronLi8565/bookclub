@@ -5,7 +5,8 @@ div.modal-backdrop[role=presentation]
         h2.modal-title.truncate
           "Settings"
         button.modal-close[type=button aria-label=close title=Close]
-          "✕"
+          svg[aria-hidden]
+            path
         div.modal-tabs[role=tablist]
           button[type=button role=tab aria-selected=false]
             "Notes"

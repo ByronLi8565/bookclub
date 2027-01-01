@@ -9,6 +9,9 @@ import { apiErrorCode } from "../logic/net/failure.ts";
 import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
+import { fieldView, joinedFieldView } from "./field.ts";
+import { emptyView, rowsView, rowTextView } from "./rows.ts";
+import { settingsItemView } from "./settingsItem.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { type RaisedToast, errorToast, infoToast } from "./toast.ts";
@@ -184,16 +187,6 @@ export const updateAccount = (
   }
 };
 
-const itemView = <Message>(
-  heading: string,
-  controls: readonly (Html | null)[],
-  h: HtmlBuilder<Message | AccountMessage>,
-): Html =>
-  h.section(
-    [h.Class("settings-item")],
-    [h.h2([h.Class("settings-item-head")], [heading]), ...controls],
-  );
-
 const removalView = <Message>(
   removal: typeof Removal.Type,
   prompt: string,
@@ -214,22 +207,22 @@ const passkeyControls = <Message>(
 ): readonly (Html | null)[] => [
   passkeys.length === 0
     ? null
-    : h.ul(
-        [h.Class("account-passkey-list")],
+    : rowsView(
+        h,
         passkeys.map(({ id, label }) =>
           h.li(
-            [h.Key(id), h.Class("account-passkey")],
+            [h.Key(id), h.Class("row")],
             [
-              h.span([h.Class("truncate")], [label]),
+              rowTextView(h, label),
               buttonView(
                 h,
                 {
-                  className: "login-link plain-button",
+                  look: "text",
                   title: "Remove this passkey",
                   disabled: model.busy,
                   onClick: AskedRemoval({ removal: RemovePasskey({ id }) }),
                 },
-                ["remove"],
+                ["Remove"],
               ),
               model.removing?._tag === "RemovePasskey" && model.removing.id === id
                 ? removalView(model.removing, `Remove ${label}?`, "Remove passkey", h)
@@ -238,26 +231,25 @@ const passkeyControls = <Message>(
           ),
         ),
       ),
-  h.div(
-    [h.Class("account-passkey-add")],
+  h.form(
     [
-      h.input([
-        h.Type("text"),
-        h.AriaLabel("Passkey name"),
-        h.Placeholder("passkey name (optional)"),
-        h.Value(model.passkeyLabel),
-        h.OnInput((value) => ChangedAccountField({ field: "passkeyLabel", value })),
-      ]),
-      buttonView(
+      h.Class("settings-form"),
+      h.OnSubmit(
+        RequestedAccountChange({
+          change: AddPasskey({ label: model.passkeyLabel.trim() || "Passkey" }),
+        }),
+      ),
+    ],
+    [
+      joinedFieldView<Message | AccountMessage>(
         h,
         {
-          title: "Add a passkey",
-          disabled: model.busy,
-          onClick: RequestedAccountChange({
-            change: AddPasskey({ label: model.passkeyLabel.trim() || "Passkey" }),
-          }),
+          label: "Passkey name",
+          value: model.passkeyLabel,
+          onInput: (value) => ChangedAccountField({ field: "passkeyLabel", value }),
+          attributes: [h.Placeholder("Name (optional)")],
         },
-        ["add passkey"],
+        { text: "Add passkey", title: "Add a passkey", disabled: model.busy },
       ),
     ],
   ),
@@ -270,7 +262,7 @@ const passwordForm = <Message>(
 ): Html =>
   h.form(
     [
-      h.Class("account-password-form"),
+      h.Class("settings-form"),
       h.OnSubmit(
         RequestedAccountChange({
           change: SetPassword(
@@ -281,41 +273,45 @@ const passwordForm = <Message>(
     ],
     [
       hasPassword
-        ? h.input([
-            h.Type("password"),
-            h.Autocomplete("current-password"),
-            h.AriaLabel("Current password"),
-            h.Placeholder("current password"),
-            h.Value(currentPassword),
-            h.OnInput((value) => ChangedAccountField({ field: "currentPassword", value })),
-          ])
+        ? fieldView<Message | AccountMessage>(h, {
+            label: "Current password",
+            value: currentPassword,
+            onInput: (value) => ChangedAccountField({ field: "currentPassword", value }),
+            attributes: [
+              h.Type("password"),
+              h.Autocomplete("current-password"),
+              h.Placeholder("Current password"),
+            ],
+          })
         : null,
-      h.input([
-        h.Type("password"),
-        h.Autocomplete("new-password"),
-        h.AriaLabel("New password"),
-        h.Placeholder(hasPassword ? "new password" : "password"),
-        h.Value(newPassword),
-        h.OnInput((value) => ChangedAccountField({ field: "newPassword", value })),
-      ]),
-      h.button(
-        [
-          h.Type("submit"),
-          h.Title(hasPassword ? "Change password" : "Set password"),
-          h.Disabled(busy || newPassword === "" || (hasPassword && currentPassword === "")),
-        ],
-        [hasPassword ? "change" : "set password"],
+      joinedFieldView<Message | AccountMessage>(
+        h,
+        {
+          label: "New password",
+          value: newPassword,
+          onInput: (value) => ChangedAccountField({ field: "newPassword", value }),
+          attributes: [
+            h.Type("password"),
+            h.Autocomplete("new-password"),
+            h.Placeholder(hasPassword ? "New password" : "Password"),
+          ],
+        },
+        {
+          text: hasPassword ? "Change" : "Set password",
+          title: hasPassword ? "Change password" : "Set password",
+          disabled: busy || newPassword === "" || (hasPassword && currentPassword === ""),
+        },
       ),
       hasPassword
         ? buttonView(
             h,
             {
-              className: "login-link plain-button",
+              look: "text",
               title: "Remove password",
               disabled: busy || currentPassword === "",
               onClick: AskedRemoval({ removal: RemovePassword({ currentPassword }) }),
             },
-            ["remove"],
+            ["Remove"],
           )
         : null,
     ],
@@ -325,32 +321,22 @@ export const accountView = <Message>(
   model: AccountModel,
   h: HtmlBuilder<Message | AccountMessage>,
 ): readonly Html[] => {
-  if (model.failed)
-    return [
-      h.p(
-        [h.Class("settings-item-desc"), h.Role("status")],
-        ["Couldn't load your sign-in methods."],
-      ),
-    ];
+  if (model.failed) return [emptyView(h, "Couldn't load your sign-in methods")];
   if (model.methods === null) return [loadingView(h, "loading--settings-detail")];
   const { passkeys, hasPassword } = model.methods;
   return [
-    itemView(
+    settingsItemView(
+      h,
       "Passkeys",
       passkeysSupported()
         ? passkeyControls(model, passkeys, h)
-        : [h.p([h.Class("settings-item-desc")], ["This browser doesn't support passkeys."])],
-      h,
+        : [emptyView(h, "Not supported by this browser")],
     ),
-    itemView(
-      "Password",
-      [
-        passwordForm(model, hasPassword, h),
-        model.removing?._tag === "RemovePassword"
-          ? removalView(model.removing, "Remove your password?", "Remove password", h)
-          : null,
-      ],
-      h,
-    ),
+    settingsItemView(h, "Password", [
+      passwordForm(model, hasPassword, h),
+      model.removing?._tag === "RemovePassword"
+        ? removalView(model.removing, "Remove your password?", "Remove password", h)
+        : null,
+    ]),
   ];
 };

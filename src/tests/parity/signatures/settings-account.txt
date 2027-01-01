@@ -5,7 +5,8 @@ div.modal-backdrop[role=presentation]
         h2.modal-title.truncate
           "Settings"
         button.modal-close[type=button aria-label=close title=Close]
-          "✕"
+          svg[aria-hidden]
+            path
         div.modal-tabs[role=tablist]
           button[type=button role=tab aria-selected]
             "Account"
@@ -17,16 +18,18 @@ div.modal-backdrop[role=presentation]
             "Theme"
       div.modal-body.settings-body[role=tabpanel aria-labelledby=modal-tab-account]
         section.settings-item
-          h2.settings-item-head
+          h3.settings-item-head
             "Passkeys"
-          div.account-passkey-add
-            input[type=text aria-label=Passkey name placeholder=passkey name (optional)]
-            button[type=button title=Add a passkey]
-              "add passkey"
+          form.settings-form
+            div.joined-field
+              input.field[aria-label=Passkey name placeholder=Name (optional)]
+              button.button.primary-button[type=submit title=Add a passkey]
+                "Add passkey"
         section.settings-item
-          h2.settings-item-head
+          h3.settings-item-head
             "Password"
-          form.account-password-form
-            input[type=password aria-label=New password placeholder=password]
-            button[type=submit title=Set password disabled]
-              "set password"
+          form.settings-form
+            div.joined-field
+              input.field[type=password aria-label=New password placeholder=Password]
+              button.button.primary-button[type=submit title=Set password disabled]
+                "Set password"

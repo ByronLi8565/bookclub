@@ -3,6 +3,7 @@ import { Command, type Update } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { buttonView } from "./button.ts";
+import { closeIconView } from "./icons.ts";
 
 const ToastContent = {
   type: Schema.Literals(["info", "error"]),
@@ -62,7 +63,7 @@ export const toastViewportView = <Message>(
               buttonView(
                 h,
                 { ariaLabel: "dismiss toast", title: "Dismiss", onClick: DismissedToast({ id }) },
-                ["x"],
+                [closeIconView(h)],
               ),
             ],
           ),

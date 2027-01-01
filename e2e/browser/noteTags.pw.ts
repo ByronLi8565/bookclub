@@ -221,7 +221,7 @@ test("Note tags · filtering supports all, any, exclusion, empty results, and re
 
   await input.fill("missing-tag");
   await page.getByRole("button", { name: /Create missing-tag filter/u }).click();
-  await expect(page.getByText("No notes match these filters.")).toBeVisible();
+  await expect(page.getByText("No matching notes")).toBeVisible();
   await expect(activeFilter(page, "missing-tag").locator("button").first()).toHaveText(
     "missing-tag",
   );
@@ -287,7 +287,7 @@ test("Note tags · additions and removals converge live while another member is 
   await editing.getByRole("button", { name: "Save" }).click();
 
   await eventually(
-    readerPage.getByText("No notes match these filters."),
+    readerPage.getByText("No matching notes"),
     "removing the tag live removes the note from another member's active filter",
   ).toBeVisible();
   await readerPage.getByRole("button", { name: "Clear" }).click();

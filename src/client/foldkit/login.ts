@@ -9,6 +9,7 @@ import { isNative, setSessionToken } from "../logic/net/api.ts";
 import { apiErrorCode, apiFailure } from "../logic/net/failure.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
+import { fieldView } from "./field.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
 import {
@@ -220,17 +221,15 @@ export const loginFormView = <Message>(
       [h.Key(name)],
       [
         h.span([], [label]),
-        h.input([
-          h.Id(`login-${name}`),
-          h.Required(true),
-          h.Value(model[name]),
-          h.OnInput((value) => ChangedLoginField({ field: name, value })),
-          ...attributes,
-        ]),
+        fieldView<Message | LoginMessage>(h, {
+          value: model[name],
+          onInput: (value) => ChangedLoginField({ field: name, value }),
+          attributes: [h.Id(`login-${name}`), h.Required(true), ...attributes],
+        }),
       ],
     );
-  const choice = (label: string, onClick: LoginMessage, className?: string): Html =>
-    buttonView<Message | LoginMessage>(h, { className, disabled: model.busy, onClick }, [label]);
+  const choice = (label: string, onClick: LoginMessage, look: "framed" | "text" = "framed"): Html =>
+    buttonView<Message | LoginMessage>(h, { look, disabled: model.busy, onClick }, [label]);
 
   return h.form(
     [h.Class("login-form"), h.AriaLabel("sign in"), h.OnSubmit(SubmittedLogin({ passkey: false }))],
@@ -250,16 +249,9 @@ export const loginFormView = <Message>(
         ? field("password", "Password", [h.Type("password"), h.Autocomplete("current-password")])
         : null,
       model.error === null ? null : h.p([h.Class("login-error"), h.Role("alert")], [model.error]),
-      h.button(
-        [h.Type("submit"), h.Class("primary-button"), h.Disabled(model.busy)],
-        [SUBMITS[step]],
-      ),
+      buttonView(h, { look: "primary", disabled: model.busy }, [SUBMITS[step]]),
       step === "code"
-        ? choice(
-            "use a different email",
-            ChoseLoginStep({ step: "email" }),
-            "login-link plain-button",
-          )
+        ? choice("use a different email", ChoseLoginStep({ step: "email" }), "text")
         : h.div(
             [h.Class("login-choices")],
             [

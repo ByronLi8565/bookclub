@@ -37,6 +37,8 @@ import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import { avatarView } from "./avatar.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
+import { joinedFieldView } from "./field.ts";
+import { settingsHeadingView, settingsItemView } from "./settingsItem.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { type ModalTab, modalTabsView, modalView, tabPanelAttributes } from "./modal.ts";
 import { cachedSessionUser } from "./offlineCache.ts";
@@ -551,9 +553,6 @@ const filePickerView = <Message>(
     h.OnFileChange(([file]) => (file === undefined ? CompletedSettingsAction() : onPick(file))),
   ]);
 
-const headingView = <Message>(h: HtmlBuilder<Message>, text: string): Html =>
-  h.h3([h.Class("settings-item-head")], [text]);
-
 const profileView = <Message>(
   model: SettingsModel,
   { groupId, name, profile }: SettingsClub,
@@ -568,13 +567,14 @@ const profileView = <Message>(
         h.div(
           [],
           [
-            headingView(h, "Picture"),
+            settingsHeadingView(h, "Picture"),
             filePickerView(h, AVATAR_INPUT_ID, IMAGE_CONTENT_TYPES.join(","), (file) =>
               SelectedAvatarImage({ file }),
             ),
             buttonView(
               h,
               {
+                look: "framed",
                 disabled: model.savingProfile !== null,
                 onClick: RequestedFilePicker({ inputId: AVATAR_INPUT_ID }),
               },
@@ -591,28 +591,20 @@ const profileView = <Message>(
           [h.Class("settings-item-head"), h.For("settings-display-name")],
           [`Name in ${name}`],
         ),
-        h.div(
-          [h.Class("joined-field")],
-          [
-            h.input([
-              h.Id("settings-display-name"),
-              h.Value(displayName),
-              h.Maxlength(MAX_DISPLAY_NAME_LENGTH),
-              h.OnInput((value) => ChangedDisplayName({ value })),
-            ]),
-            h.button(
-              [
-                h.Type("submit"),
-                h.Class("primary-button"),
-                h.Disabled(
-                  model.savingProfile !== null ||
-                    displayName.trim() === "" ||
-                    displayName.trim() === profile.displayName,
-                ),
-              ],
-              ["Save"],
-            ),
-          ],
+        joinedFieldView<Message | SettingsMessage>(
+          h,
+          {
+            value: displayName,
+            onInput: (value) => ChangedDisplayName({ value }),
+            attributes: [h.Id("settings-display-name"), h.Maxlength(MAX_DISPLAY_NAME_LENGTH)],
+          },
+          {
+            text: "Save",
+            disabled:
+              model.savingProfile !== null ||
+              displayName.trim() === "" ||
+              displayName.trim() === profile.displayName,
+          },
         ),
       ],
     ),
@@ -726,18 +718,14 @@ export const settingsView = <Message>(
     options: readonly { value: Value; label: string }[],
     onSelect: (value: Value) => UserPrefsPatch,
   ): Html =>
-    h.section(
-      [h.Class("settings-item")],
-      [
-        headingView(h, label),
-        segmentsView<Value, Message | SettingsMessage>(h, {
-          label,
-          value,
-          options,
-          onSelect: (chosen) => ChangedPrefs({ patch: onSelect(chosen) }),
-        }),
-      ],
-    );
+    settingsItemView(h, label, [
+      segmentsView<Value, Message | SettingsMessage>(h, {
+        label,
+        value,
+        options,
+        onSelect: (chosen) => ChangedPrefs({ patch: onSelect(chosen) }),
+      }),
+    ]);
 
   const toggle = (label: string, checked: boolean, patch: UserPrefsPatch): Html =>
     h.label(
@@ -854,7 +842,7 @@ export const backupControlsView = <Message>(
   const busy = model.backupBusy !== null;
 
   const action = (label: string, onClick: SettingsMessage): Html =>
-    buttonView(h, { className: "text-button", disabled: busy, onClick }, [label]);
+    buttonView(h, { look: "text", disabled: busy, onClick }, [label]);
 
   return h.div(
     [h.Class("backup-actions")],
@@ -884,7 +872,7 @@ export const backupControlsView = <Message>(
             },
             [
               h.p(
-                [h.Class("club-row-detail")],
+                [h.Class("row-detail")],
                 [
                   `${counted(preview.notes, "note")} · ${counted(preview.images, "image")} · ${new Date(
                     preview.createdAt,

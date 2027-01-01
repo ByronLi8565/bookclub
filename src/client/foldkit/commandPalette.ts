@@ -3,6 +3,7 @@ import { Command, Subscription } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { buttonView } from "./button.ts";
+import { emptyView } from "./rows.ts";
 import { modalView } from "./modal.ts";
 import {
   CommandHistory,
@@ -239,7 +240,7 @@ export const paletteView = <Message>(
           ),
         ),
       ),
-      notice === null ? null : h.p([h.Class("command-palette-empty"), h.Role("status")], [notice]),
+      notice === null ? null : emptyView(h, notice),
     ],
   );
 };

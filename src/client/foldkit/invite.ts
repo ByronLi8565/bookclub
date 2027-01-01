@@ -5,6 +5,7 @@ import { m } from "foldkit/message";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
+import { joinedFieldView } from "./field.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
 import { RaisedToast, errorToast, infoToast } from "./toast.ts";
@@ -182,33 +183,29 @@ export const inviteControlsView = <Message>(
     [h.Class("invite-form"), h.OnSubmit(SubmittedInvite())],
     [
       h.label([h.For("invite-email")], ["Invite by email"]),
-      h.div(
-        [h.Class("joined-field")],
-        [
-          h.input([
-            h.Id("invite-email"),
-            h.Type("email"),
-            h.Value(model.email),
-            h.OnInput((email) => ChangedInviteEmail({ email })),
-          ]),
-          h.button(
-            [h.Type("submit"), h.Class("primary-button"), h.Disabled(!canSendInvite(model))],
-            ["Send invite"],
-          ),
-        ],
+      joinedFieldView<Message | InviteMessage>(
+        h,
+        {
+          value: model.email,
+          onInput: (email) => ChangedInviteEmail({ email }),
+          attributes: [h.Id("invite-email"), h.Type("email")],
+        },
+        { text: "Send invite", disabled: !canSendInvite(model) },
       ),
     ],
   ),
   h.div(
     [h.Class("invite-share")],
     [
-      buttonView(h, { disabled: model.link === null, onClick: RequestedLinkCopy() }, [
-        model.copied ? "Copied" : "Copy link",
-      ]),
+      buttonView(
+        h,
+        { look: "framed", disabled: model.link === null, onClick: RequestedLinkCopy() },
+        [model.copied ? "Copied" : "Copy link"],
+      ),
       buttonView(
         h,
         {
-          className: "text-button",
+          look: "text",
           disabled: model.busy || model.rotating,
           onClick: AskedLinkRotation({ asking: !model.confirmingRotation }),
           attributes: [h.AriaExpanded(model.confirmingRotation)],

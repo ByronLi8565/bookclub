@@ -5,33 +5,6 @@
   display: flex;
 }
 
-.account-passkey-list {
-  gap: 6px;
-}
-
-.account-passkey {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  position: relative;
-  border: var(--line-thin);
-  padding: 6px 10px;
-}
-
-.account-passkey-add,
-.account-password-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-
-  & input {
-    flex: 1;
-    min-width: 140px;
-  }
-}
-
 /* One bar over both panes, so it stands above whatever they show. */
 .topbar {
   display: flex;
@@ -226,11 +199,6 @@
   display: grid;
   gap: 12px;
   padding: 12px;
-
-  & > button {
-    min-height: var(--control-min);
-    border: var(--line-thin);
-  }
 }
 
 @media (max-width: 720px) {

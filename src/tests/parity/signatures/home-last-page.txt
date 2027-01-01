@@ -13,7 +13,7 @@ div.home
       div.home-account
         span.login-email.truncate
           "one@example.com"
-        button.login-link.plain-button[type=button]
+        button.text-button[type=button]
           "sign out"
       h1.home-title
         "Bookclub"
@@ -26,7 +26,7 @@ div.home
             span.home-contents-place
             span.home-contents-book.truncate
               "The Book"
-          button.login-link.plain-button[type=button aria-label=Invite people to Club Alpha]
+          button.text-button[type=button aria-label=Invite people to Club Alpha]
             "invite"
         li.is-open
           a[aria-current href=/clubs/club-beta-public-2?book=source-1]
@@ -37,7 +37,7 @@ div.home
               "p. 13"
             span.home-contents-book.truncate
               "The Book"
-          button.login-link.plain-button[type=button aria-label=Invite people to Club Beta]
+          button.text-button[type=button aria-label=Invite people to Club Beta]
             "invite"
         li
           a[href=/clubs/club-alpha-public-1]
@@ -47,9 +47,9 @@ div.home
             span.home-contents-place
             span.home-contents-book.truncate
               "no book"
-          button.login-link.plain-button[type=button aria-label=Invite people to Club Alpha]
+          button.text-button[type=button aria-label=Invite people to Club Alpha]
             "invite"
-      button.home-action[type=button]
+      button.button[type=button]
         "+ new club"
       div.home-credit
         "a project by Byron Li"

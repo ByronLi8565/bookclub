@@ -16,11 +16,11 @@ div.home
           label
             span
               "Email"
-            input[type=email]
-          button.primary-button[type=submit]
+            input.field[type=email]
+          button.button.primary-button[type=submit]
             "email me a code"
           div.login-choices
-            button[type=button]
+            button.button[type=button]
               "use a password"
-            button[type=button]
+            button.button[type=button]
               "use a passkey"

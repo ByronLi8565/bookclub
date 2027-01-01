@@ -101,3 +101,6 @@ export const arrowIconView = <Message>(
 
 export const checkIconView = <Message>(h: HtmlBuilder<Message>): Html =>
   strokeIcon(h, "2.8", [h.path([h.D("M4.5 12.8l5 5L19.5 6.8")], [])], "15");
+
+export const closeIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  strokeIcon(h, "3", [h.path([h.D("M5 5l14 14M19 5 5 19")], [])], "12");
