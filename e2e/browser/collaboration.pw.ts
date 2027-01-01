@@ -177,7 +177,11 @@ test("Collaboration · a note hidden by a reader or by the owner leaves the righ
   page,
 }) => {
   const { group, ref, sourceId } = await seedWorkspace(page.context());
-  const { context: readerContext, page: readerPage } = await newReader("reader", { joins: ref });
+  const {
+    context: readerContext,
+    page: readerPage,
+    identity: reader,
+  } = await newReader("reader", { joins: ref });
   const write = async (context: typeof readerContext, body: string) => {
     const session = await connectNotes(context, group.groupId);
     await session.applyOperations([pdfNoteOp(sourceId, 1, body)]);
@@ -212,4 +216,18 @@ test("Collaboration · a note hidden by a reader or by the owner leaves the righ
   await dialog.getByRole("button", { name: "Unhide for everyone" }).click();
   await dialog.getByLabel("close").click();
   await expect(readersNote).toBeVisible();
+
+  const promoted = await page
+    .context()
+    .request.put(`/groups/${ref}/members/${reader.id}/role`, { data: { role: "admin" } });
+  expect(promoted.ok(), "the owner makes the reader an admin").toBe(true);
+  await chooseNoteAction(ownersNote, "Delete note");
+  await ownersNote
+    .getByRole("dialog", { name: "Delete this note?" })
+    .getByRole("button", { name: "Delete note" })
+    .click();
+  await expect(
+    noteOn(page, "Written by the owner"),
+    "an admin may delete anyone's note",
+  ).toHaveCount(0);
 });

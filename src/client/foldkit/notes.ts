@@ -8,7 +8,7 @@ import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
 import { isReservedTag, normalizeTag, processNoteHashtags } from "../../shared/notes/tags.ts";
-import { GroupRole } from "../../shared/types/groups.ts";
+import type { GroupRole } from "../../shared/types/groups.ts";
 import {
   HIGHLIGHT_TAG,
   HideAudience,
@@ -1119,6 +1119,7 @@ const conversationRows = <Message>(
   draft: Html = null,
 ): ((root: Note) => readonly Html[]) => {
   const { groupRef, viewer, canWrite, avatarFor, showTags } = context;
+  const moderates = permits(viewer.role, GroupAction.ModerateNotes);
   const imageUrlBase = `/groups/${groupRef}/images`;
   const pendingIds = new Set(model.pendingNoteIds);
   const failedIds = new Set(model.failedNoteIds);
@@ -1134,8 +1135,8 @@ const conversationRows = <Message>(
       note,
       failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null,
       isMine,
-      isMine || viewer.role === GroupRole.Owner,
-      permits(viewer.role, GroupAction.ModerateNotes),
+      isMine || moderates,
+      moderates,
       model.noteMenu?.noteId === note.id ? model.noteMenu.showing : null,
       canWrite,
       showTags,
