@@ -334,6 +334,25 @@ export const ScrollToNote = Command.define("ScrollToNote", {
     ),
 });
 
+/** Held while the list scrolls to the note, then faded. */
+const FlashNote = Command.define("FlashNote", {
+  args: { noteId: Schema.String },
+  messages: [CompletedNoteAction],
+  execute: ({ noteId }) =>
+    afterPaint.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          const shade = "color-mix(in srgb, var(--color-text) 14%, transparent)";
+          for (const note of document.querySelectorAll(`[data-note="${CSS.escape(noteId)}"]`))
+            note.animate({ backgroundColor: [shade, shade, "transparent"] }, 1400);
+        }),
+      ),
+      Effect.as(CompletedNoteAction()),
+    ),
+});
+
+const jumpToNote = (noteId: string) => [ScrollToNote({ noteId }), FlashNote({ noteId })];
+
 const RevealNoteMenu = Command.define("RevealNoteMenu", {
   messages: [CompletedNoteAction],
   execute: scrollList(".note-more .popover", (menu, list) =>
@@ -520,6 +539,7 @@ export type NotesCommand =
   | ReturnType<typeof ResolveNoteImage>
   | ReturnType<typeof DiscardNoteImage>
   | ReturnType<typeof ScrollToNote>
+  | ReturnType<typeof FlashNote>
   | ReturnType<typeof RevealNoteMenu>
   | ReturnType<typeof RevealNoteComposer>
   | ReturnType<typeof FocusNoteFilter>
@@ -559,10 +579,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       const target = model.notes.find((note) => note.seq === message.seq);
       return target === undefined
         ? [model, []]
-        : [
-            { ...model, focusedNoteId: target.id, conversationOpen: true },
-            [ScrollToNote({ noteId: target.id })],
-          ];
+        : [{ ...model, focusedNoteId: target.id, conversationOpen: true }, jumpToNote(target.id)];
     }
     case "ClosedConversation":
       return [{ ...model, conversationOpen: false }, []];
@@ -676,7 +693,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
             );
       return [
         { ...model, focusedNoteId: focused?.id ?? null, conversationOpen: focused !== undefined },
-        focused ? [ScrollToNote({ noteId: focused.id })] : [],
+        focused ? jumpToNote(focused.id) : [],
       ];
     }
     case "SubmittedNoteOperation":

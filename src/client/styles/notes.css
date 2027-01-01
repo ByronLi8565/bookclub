@@ -99,15 +99,6 @@
   & > :not(.note-avatar) {
     grid-column: -2;
   }
-
-  &[aria-current] {
-    background: color-mix(in srgb, var(--color-text) 6%, var(--color-background));
-  }
-}
-
-/* The sheet shows nothing else, so only a reply needs telling apart there. */
-.note-sheet .note-list > .note[aria-current] {
-  background: none;
 }
 
 .note-avatar {

@@ -189,11 +189,18 @@ test("Notes · following a reference brings the note it names into view", async 
   }
   await second.editor.pressSequentially("As said in [[1]] ");
   await second.compose.getByRole("button", { name: "Publish" }).click();
+  await expect(
+    page.locator('.note[aria-current="true"]'),
+    "a note just posted is not shaded",
+  ).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const reference = page.locator(".note-body .note-ref");
   await reference.scrollIntoViewIfNeeded({ timeout: 30_000 });
   await expect(cited).not.toBeInViewport();
 
   await reference.click();
+  const flashes = () => cited.evaluate((note) => note.getAnimations().length);
+  await expect.poll(flashes, "the note jumped to flashes").toBe(1);
   await expect(cited).toBeInViewport();
+  await expect.poll(flashes, "and the flash fades").toBe(0);
   await expect(cited, "and marks which one it is").toHaveAttribute("aria-current", "true");
 });
