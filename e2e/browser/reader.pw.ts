@@ -338,9 +338,15 @@ test("Reader · an EPUB's progress bar goes to a counted page and a chapter", as
   await progress.getByTitle("Contents, bookmarks and notes").click();
   const places = page.getByRole("navigation", { name: "Places in this book" });
   const chapter = places.locator(".place").last();
-  const shown = Number(await chapter.locator("span").last().textContent());
   await chapter.click();
-  await eventually.poll(() => currentPage(page)).toBe(shown);
+  await expect(places).toHaveCount(0);
+  // A count still under way renumbers the list and the page, so they are read together.
+  await expect(async () => {
+    await progress.getByTitle("Contents, bookmarks and notes").click();
+    const shown = Number(await chapter.locator("span").last().textContent());
+    await progress.getByTitle("Contents, bookmarks and notes").click();
+    expect(await currentPage(page)).toBe(shown);
+  }).toPass();
 });
 
 test("Reader · with every bookmark in use, asking for another says so and offers the five", async ({

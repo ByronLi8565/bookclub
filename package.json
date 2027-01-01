@@ -61,5 +61,8 @@
     "wrangler": "^4.112.0",
     "ws": "^8.22.0"
   },
+  "patchedDependencies": {
+    "foldkit@0.145.0": "patches/foldkit@0.145.0.patch"
+  },
   "trustedDependencies": []
 }

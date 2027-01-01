@@ -1,0 +1,22 @@
+diff --git a/dist/runtime/runtime.js b/dist/runtime/runtime.js
+index 256912d78607df5af4df9745f8482ecbed3ae6cb..fec35b44be85fc84df1c4463a3ba1e08044f813d 100644
+--- a/dist/runtime/runtime.js
++++ b/dist/runtime/runtime.js
+@@ -1207,6 +1207,17 @@ const makeRuntime = ({ ports, Model, flags: maybeResolveFlags, init, update, vie
+                 // `startFrameViewTransition`, which decides per frame whether to
+                 // wrap the render in `document.startViewTransition`. When it does,
+                 // the render runs later, inside the transition's update callback.
++                // bookclub patch: a deferred Message can be an input event whose text
++                // is already in the field. Rendering without it would write the
++                // older value back and lose what was typed.
++                if (isDrainDeferredToNextTask) {
++                    isDrainDeferredToNextTask = false;
++                    drainPendingMessages();
++                    if (isCrashed) {
++                        commitNotifier.notifyCommitted();
++                        return;
++                    }
++                }
+                 if (Option.isNone(maybeResolvedViewTransition)) {
+                     runRenderFrameBody();
+                     return;
