@@ -1,3 +1,4 @@
+import { clamp } from "../format.ts";
 import type { Note } from "../types/notes.ts";
 
 export const IMAGE_BLOCK_PATTERN = /^\[\[image:([0-9A-HJKMNP-TV-Z]{26})(?::(\d{1,3}))?\]\]$/u;
@@ -12,7 +13,7 @@ export interface NoteImageBlock {
 }
 
 export function clampNoteImageWidth(width: number): number {
-  return Math.min(MAX_NOTE_IMAGE_WIDTH, Math.max(MIN_NOTE_IMAGE_WIDTH, Math.round(width)));
+  return clamp(Math.round(width), MIN_NOTE_IMAGE_WIDTH, MAX_NOTE_IMAGE_WIDTH);
 }
 
 export function parseNoteImageBlock(block: string): NoteImageBlock | null {

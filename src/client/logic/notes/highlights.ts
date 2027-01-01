@@ -1,3 +1,4 @@
+import { clamp } from "../../../shared/format.ts";
 import type { HighlightAnchor, QuoteSelector } from "../../../shared/types/notes.ts";
 import { needsBoundarySpace } from "../text.ts";
 
@@ -46,8 +47,8 @@ export function popupPoint(rect: DOMRect, frame?: DOMRect) {
   const touch = window.matchMedia?.("(pointer: coarse)").matches ?? false;
   const y = touch || above < oy + m ? top + rect.height + POPUP_GAP_PX : above;
   return {
-    x: Math.min(ox + (vv?.width ?? window.innerWidth) - m, Math.max(ox + m, x)),
-    y: Math.min(oy + (vv?.height ?? window.innerHeight) - m, Math.max(oy + m, y)),
+    x: clamp(x, ox + m, ox + (vv?.width ?? window.innerWidth) - m),
+    y: clamp(y, oy + m, oy + (vv?.height ?? window.innerHeight) - m),
   };
 }
 

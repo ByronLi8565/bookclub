@@ -12,6 +12,7 @@ import {
   RosterEntry,
   type SourceMeta,
 } from "../../shared/types/groups.ts";
+import { sourceById, UNTITLED_BOOK } from "../../shared/sources.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
@@ -640,7 +641,7 @@ const bookRowView = <Message>(
 ): Html => {
   const { group, members, viewerId, viewerRole, openSourceId } = context;
   const meta: SourceMeta | undefined = group.sourceMeta[sourceId];
-  const title = group.bookTitles[sourceId] ?? meta?.title ?? "Untitled book";
+  const title = sourceById(group, sourceId)?.title ?? UNTITLED_BOOK;
   const may = (own: GroupAction, any: GroupAction): boolean =>
     meta !== undefined && permits(viewerRole, meta.addedBy === viewerId ? own : any);
   const tools = model.tools?.sourceId === sourceId ? model.tools : null;

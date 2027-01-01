@@ -7,6 +7,7 @@ import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
   BOOKCLUB_ARCHIVE_EXTENSION,
 } from "../../shared/backups/bookclubArchive.ts";
+import { sixDigitHex } from "../../shared/color.ts";
 import { groupUrlName } from "../../shared/groupUrls.ts";
 import { IMAGE_CONTENT_TYPES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import {
@@ -649,10 +650,6 @@ const themePreviewView = <Message>(h: HtmlBuilder<Message>, tokens: ThemeTokens)
     ],
   );
 };
-
-/** The colour picker reads only the six-digit form. */
-const sixDigitHex = (value: string): string =>
-  value.length === 4 ? value.replaceAll(/[0-9a-f]/giu, "$&$&") : value;
 
 const customColorView = <Message>(
   model: SettingsModel,

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import type { Note } from "../../../shared/types/notes.ts";
+import { UNTITLED_BOOK } from "../../../shared/sources.ts";
 import { isReservedTag } from "../../../shared/notes/tags.ts";
 import { buildConversation, type Conversation } from "./conversation.ts";
 
@@ -123,7 +124,7 @@ function termName(term: NoteFilterTerm, context: NoteQueryContext): string {
   if (term.kind === "tag") return term.value;
   switch (term.property) {
     case "book":
-      return context.sources.get(term.value) ?? "Untitled book";
+      return context.sources.get(term.value) ?? UNTITLED_BOOK;
     case "author":
       return context.authors.get(term.value) ?? "Unknown author";
     case "type":

@@ -131,6 +131,10 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return permits(guard.role, action) ? guard : refuse(GroupFailureReason.Forbidden);
   }
 
+  private bookMeta(sourceId: string): SourceMeta | undefined {
+    return this.state.sources.includes(sourceId) ? this.state.sourceMeta[sourceId] : undefined;
+  }
+
   private requireBook(
     callerId: string,
     sourceId: string,
@@ -139,10 +143,8 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
   ): GroupResult<{ meta: SourceMeta }> {
     const guard = this.requireMember(callerId);
     if (!guard.ok) return guard;
-    const meta = this.state.sourceMeta[sourceId];
-    if (!meta || !this.state.sources.includes(sourceId)) {
-      return refuse(GroupFailureReason.BadSource);
-    }
+    const meta = this.bookMeta(sourceId);
+    if (!meta) return refuse(GroupFailureReason.BadSource);
     const action = callerId === (meta.addedBy || this.state.ownerId) ? own : any;
     return permits(guard.role, action) ? { ok: true, meta } : refuse(GroupFailureReason.Forbidden);
   }
@@ -262,20 +264,24 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return this.summary();
   }
 
-  renameBook(callerId: string, sourceId: string, title: string): SummaryResult {
+  private requireRenaming(callerId: string, sourceId: string): GroupResult {
     const guard = this.requireAction(callerId, GroupAction.RenameBook);
     if (!guard.ok) return guard;
-    if (!this.state.sources.includes(sourceId)) return refuse(GroupFailureReason.BadSource);
+    return this.state.sources.includes(sourceId) ? guard : refuse(GroupFailureReason.BadSource);
+  }
+
+  renameBook(callerId: string, sourceId: string, title: string): SummaryResult {
+    const guard = this.requireRenaming(callerId, sourceId);
+    if (!guard.ok) return guard;
     this.patchState({ bookTitles: { ...this.state.bookTitles, [sourceId]: title } });
     return this.answer();
   }
 
   resolveBookTitle(callerId: string, sourceId: string, title: string): SummaryResult {
-    const guard = this.requireAction(callerId, GroupAction.RenameBook);
+    const guard = this.requireRenaming(callerId, sourceId);
     if (!guard.ok) return guard;
-    if (!this.state.sources.includes(sourceId)) return refuse(GroupFailureReason.BadSource);
-    const meta = this.state.sourceMeta[sourceId];
-    if (!meta || (meta.title ?? "") !== "") return this.answer();
+    const meta = this.bookMeta(sourceId);
+    if (!meta || meta.title) return this.answer();
     this.patchState({ sourceMeta: { ...this.state.sourceMeta, [sourceId]: { ...meta, title } } });
     return this.answer();
   }
@@ -305,11 +311,8 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
 
   memberSourceKind(userId: string, sourceId: string): GroupResult<{ kind: SourceKind }> {
     if (!this.state.members[userId]) return refuse(GroupFailureReason.NotMember);
-    const meta = this.state.sourceMeta[sourceId];
-    if (!meta || !this.state.sources.includes(sourceId)) {
-      return refuse(GroupFailureReason.BadSource);
-    }
-    return { ok: true, kind: meta.kind };
+    const meta = this.bookMeta(sourceId);
+    return meta ? { ok: true, kind: meta.kind } : refuse(GroupFailureReason.BadSource);
   }
 
   async setMemberRole(

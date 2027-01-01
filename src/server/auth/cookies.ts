@@ -38,6 +38,9 @@ export function cookieValue(header: string | null | undefined, name: string): st
   return null;
 }
 
+export const bearerToken = (authorization: string | null | undefined): string | null =>
+  (authorization?.startsWith("Bearer ") && authorization.slice("Bearer ".length).trim()) || null;
+
 interface CredentialHeaders {
   readonly cookie?: string | null | undefined;
   readonly authorization?: string | null | undefined;
@@ -47,10 +50,7 @@ interface CredentialHeaders {
 function sessionToken({ cookie, authorization }: CredentialHeaders): string | null {
   const fromCookie = cookieValue(cookie, SESSION_COOKIE);
   if (fromCookie) return fromCookie;
-  if (authorization?.startsWith("Bearer ")) {
-    return authorization.slice("Bearer ".length).trim() || null;
-  }
-  return null;
+  return bearerToken(authorization);
 }
 
 async function identityFor(token: string | null, env: Env): Promise<Identity | null> {

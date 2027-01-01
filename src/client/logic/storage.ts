@@ -43,12 +43,3 @@ export function readLocal(key: string) {
 
 export const writeLocal = (key: string, value: unknown): boolean =>
   writeLocalText(key, JSON.stringify(value));
-
-export function readVersionedLocal(key: string, legacyKey: string) {
-  const current = readLocal(key);
-  if (current !== null) return current;
-  const legacy = readLocal(legacyKey);
-  if (legacy === null) return null;
-  if (writeLocal(key, legacy)) removeLocal(legacyKey);
-  return legacy;
-}

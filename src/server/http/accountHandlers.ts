@@ -2,23 +2,32 @@ import { Effect } from "effect";
 import { HttpApiBuilder } from "effect/unstable/httpapi";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
 import { BadRequest, Forbidden, NotFound, Unauthenticated } from "../../shared/http/errors.ts";
-import { GroupFailureReason } from "../../shared/types/groups.ts";
+import type { BookRecord } from "../../shared/types/bookRecords.ts";
+import type { SourceReadingPosition } from "../../shared/types/readingPositions.ts";
 import { withAvatar } from "../../shared/types/profiles.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { avatarScope, getImage } from "../services/images.ts";
-import { groupAgent, io, myAccount, withEnv } from "./io.ts";
+import { groupAgent, groupCall, io, myAccount, withEnv } from "./io.ts";
 import { imageResponse, storedImageUpload } from "./uploads.ts";
 
-/** The kind of a book the caller can read, so a stored position cannot describe another format. */
+/** The kind of a book the caller can read. */
 const sourceKind = Effect.fn("sourceKind")(function* (groupId: string, sourceId: string) {
   const me = yield* CurrentIdentity;
   const group = yield* groupAgent(groupId);
-  const result = yield* io(() => group.memberSourceKind(me.id, sourceId));
-  if (result.ok) return result.kind;
-  if (result.reason === GroupFailureReason.NotMember) {
-    return yield* new Forbidden({ error: "not_member" });
-  }
-  return yield* new NotFound({ error: "bad_source" });
+  const { kind } = yield* groupCall(() => group.memberSourceKind(me.id, sourceId)).pipe(
+    // Only creating a club can conflict with one.
+    Effect.catchTag("Conflict", Effect.die),
+  );
+  return kind;
+});
+
+/** A stored place cannot describe another format than its book's. */
+const requirePlaceIn = Effect.fn("requirePlaceIn")(function* (
+  { groupId, sourceId }: BookRecord,
+  place: SourceReadingPosition,
+) {
+  const kind = yield* sourceKind(groupId, sourceId);
+  if (kind !== place.kind) return yield* new BadRequest({ error: "kind_mismatch" });
 });
 
 export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (handlers) =>
@@ -46,8 +55,7 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
     )
     .handle("setReadingPosition", ({ payload: { position } }) =>
       Effect.gen(function* () {
-        const kind = yield* sourceKind(position.groupId, position.sourceId);
-        if (kind !== position.kind) return yield* new BadRequest({ error: "kind_mismatch" });
+        yield* requirePlaceIn(position, position);
         return { position: yield* myAccount((account) => account.setReadingPosition(position)) };
       }),
     )
@@ -67,10 +75,7 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
     )
     .handle("setBookmark", ({ payload: { bookmark } }) =>
       Effect.gen(function* () {
-        const kind = yield* sourceKind(bookmark.groupId, bookmark.sourceId);
-        if (kind !== bookmark.position.kind) {
-          return yield* new BadRequest({ error: "kind_mismatch" });
-        }
+        yield* requirePlaceIn(bookmark, bookmark.position);
         return { bookmarks: yield* myAccount((account) => account.setBookmark(bookmark)) };
       }),
     )

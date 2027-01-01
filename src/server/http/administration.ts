@@ -3,6 +3,7 @@ import { HttpServerRequest } from "effect/unstable/http";
 import { Forbidden } from "../../shared/http/errors.ts";
 import { Administration } from "../../shared/http/middleware.ts";
 import { constantTimeEqual } from "../../shared/crypto.ts";
+import { bearerToken } from "../auth/cookies.ts";
 import { requestIdentity } from "./authentication.ts";
 import { requestEnv } from "./cloudflare.ts";
 
@@ -11,10 +12,7 @@ export const AdministrationLive = Layer.succeed(Administration, (effect) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const env = yield* requestEnv;
-    const authorization = request.headers.authorization;
-    const bearer = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : undefined;
+    const bearer = bearerToken(request.headers.authorization);
     if (env.ADMIN_API_TOKEN && bearer && constantTimeEqual(bearer, env.ADMIN_API_TOKEN)) {
       return yield* effect;
     }

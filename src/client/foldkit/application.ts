@@ -93,10 +93,11 @@ import { type LoadedReadMarks, MarkedBook, SaveReadMark, SyncReadMarks } from ".
 import { ReadMark } from "../../shared/types/readBooks.ts";
 import { localReadMarks } from "../logic/settings/readBooks.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
-import { books, sourceById } from "../../shared/sources.ts";
+import { clamp } from "../../shared/format.ts";
+import { books, sourceById, UNTITLED_BOOK } from "../../shared/sources.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { notePlaces } from "../logic/reader/places.ts";
-import { stepExpandedPane } from "../logic/visibility.ts";
+import { ExpandedPane, stepExpandedPane } from "../logic/visibility.ts";
 import { InfoPage, type SelectedInfoPage, infoView } from "./info.ts";
 import {
   ChangedPrefs,
@@ -246,8 +247,6 @@ const NewClub = Schema.Struct({
   pending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 });
-
-const ExpandedPane = Schema.NullOr(Schema.Literals(["left", "right"]));
 
 export const Model = Schema.Struct({
   route: AppRoute,
@@ -564,6 +563,15 @@ const bookInvite = (groupRef: string, open: ReaderWorkspace | null) =>
 const viewerOf = ({ session }: Model): typeof PublicUser.Type | null =>
   session._tag === "AuthenticatedSession" ? session.user : null;
 
+/** The open club and its viewer, once the viewer is known to be a member of it. */
+const openMembership = (model: Model) => {
+  const viewer = viewerOf(model);
+  const { currentGroup: group, membership } = model;
+  return viewer !== null && group !== null && membership?.isMember === true
+    ? { viewer, group, role: membership.role ?? "visitor" }
+    : null;
+};
+
 /** The preference decides how a book opens; the reader may have changed this one since. */
 const progressShown = ({ settings }: Model, { progressShown: chosen }: ReaderWorkspace): boolean =>
   chosen ?? settings.prefs.reader.showProgress;
@@ -794,7 +802,7 @@ const bookUserCommands = (model: Model): readonly UserCommand<Message>[] => {
       ? []
       : books(group).map((book) => ({
           id: `book.${group.groupId}.${book.id}`,
-          title: book.title ?? "Untitled book",
+          title: book.title ?? UNTITLED_BOOK,
           category: "Books",
           detail: group.displayName,
           keywords: ["switch to book", book.kind],
@@ -996,7 +1004,7 @@ const saveParsedTitle =
       return [model, []];
     const { title, sourceId } = opened;
     const book = sourceById(group, sourceId);
-    return book === null || (book.title ?? "") !== "" || !can(model, GroupAction.RenameBook)
+    return book === null || book.title !== null || !can(model, GroupAction.RenameBook)
       ? [model, []]
       : [model, [SaveParsedBookTitle({ groupRef: groupUrlName(group), sourceId, title })]];
   };
@@ -1056,28 +1064,25 @@ const openBook = (model: Model, group: GroupSummary, sourceId: string): Next => 
 /** The reader keeps a reading place only for a signed-in member of a loaded
  *  club, and both facts can land after the book is already open. */
 const reconcileReaderIdentity: Step = (model) => {
-  const { reader: currentReader, currentGroup, session } = model;
+  const { reader: currentReader } = model;
   if (currentReader === null) return [model, []];
-  const eligible =
-    currentGroup !== null &&
-    session._tag === "AuthenticatedSession" &&
-    model.membership?.isMember === true;
+  const open = openMembership(model);
   if (
-    eligible &&
-    currentReader.userId === session.user.id &&
-    currentReader.groupId === currentGroup.groupId
+    open !== null &&
+    currentReader.userId === open.viewer.id &&
+    currentReader.groupId === open.group.groupId
   ) {
     return [model, []];
   }
   // The membership flag can describe the account that loaded the roster.
-  if (!eligible || !model.members.some((member) => member.id === session.user.id)) {
+  if (open === null || !model.members.some((member) => member.id === open.viewer.id)) {
     return currentReader.userId === null ? [model, []] : tellReader(model, ClearedReaderIdentity());
   }
   return tellReader(
     model,
     IdentifiedReaderSession({
-      userId: session.user.id,
-      groupId: currentGroup.groupId,
+      userId: open.viewer.id,
+      groupId: open.group.groupId,
       positionPolicy: model.settings.prefs.reader.readingPositionOpenPolicy,
     }),
   );
@@ -1240,24 +1245,20 @@ export const update = (model: Model, message: Message): Next =>
     reconcileHome,
   ]);
 
-const withGroups = (model: Model, groups: readonly GroupSummary[]): Next => [
-  { ...model, groups },
-  model.session._tag === "AuthenticatedSession"
-    ? [RememberGroups({ userId: model.session.user.id, groups })]
-    : [],
-];
+const withGroups = (model: Model, groups: readonly GroupSummary[]): Next => {
+  const viewer = viewerOf(model);
+  return [
+    { ...model, groups },
+    viewer === null ? [] : [RememberGroups({ userId: viewer.id, groups })],
+  ];
+};
 
 const reconcileGroupCatalog =
   (previous: Model): Step =>
   (model) => {
-    const group = model.currentGroup;
-    if (
-      group === null ||
-      group === previous.currentGroup ||
-      model.session._tag !== "AuthenticatedSession" ||
-      model.membership?.isMember !== true
-    )
-      return [model, []];
+    const open = openMembership(model);
+    if (open === null || open.group === previous.currentGroup) return [model, []];
+    const { group } = open;
     const groups = model.groups.some((entry) => entry.groupId === group.groupId)
       ? model.groups.map((entry) => (entry.groupId === group.groupId ? group : entry))
       : [...model.groups, group];
@@ -1308,16 +1309,17 @@ const nobodySignedIn = (model: Model): Model => ({
 const updateSlices = (model: Model, message: Message): Next => {
   switch (message._tag) {
     case "ToggledCommandPalette": {
-      const { session, palette } = model;
+      const { palette } = model;
+      const viewer = viewerOf(model);
       if (palette.open) return [{ ...model, palette: { ...palette, open: false } }, []];
       const opened = {
         ...model,
         moreOpen: false,
         palette: { ...palette, open: true, query: "", selected: 0, pointer: null },
       };
-      return session._tag !== "AuthenticatedSession" || model.groupsStatus === "loading"
+      return viewer === null || model.groupsStatus === "loading"
         ? [opened, []]
-        : [{ ...opened, groupsStatus: "loading" }, [LoadGroups({ userId: session.user.id })]];
+        : [{ ...opened, groupsStatus: "loading" }, [LoadGroups({ userId: viewer.id })]];
     }
     case "ChangedCommandQuery":
       return [
@@ -1448,7 +1450,7 @@ const updateSlices = (model: Model, message: Message): Next => {
         model.route._tag === "Club" &&
         (model.currentGroup === null
           ? wasRefused
-          : model.session._tag === "AuthenticatedSession" ||
+          : viewerOf(model) !== null ||
             !model.members.some((member) => member.id === message.user.id))
           ? model.route.groupRef
           : null;
@@ -1483,7 +1485,7 @@ const updateSlices = (model: Model, message: Message): Next => {
       ];
     }
     case "SessionExpired":
-      return model.session._tag === "AuthenticatedSession"
+      return viewerOf(model) !== null
         ? [
             {
               ...nobodySignedIn(model),
@@ -1547,13 +1549,7 @@ const updateSlices = (model: Model, message: Message): Next => {
         [],
       ];
     case "MovedSplitDivider":
-      return [
-        {
-          ...model,
-          splitShare: Math.min(MAX_SPLIT_SHARE, Math.max(MIN_SPLIT_SHARE, message.share)),
-        },
-        [],
-      ];
+      return [{ ...model, splitShare: clamp(message.share, MIN_SPLIT_SHARE, MAX_SPLIT_SHARE) }, []];
     case "ChangedOnline": {
       const online = { ...model, online: message.online };
       // Everything held from cache is stale by now.
@@ -1569,13 +1565,13 @@ const updateSlices = (model: Model, message: Message): Next => {
       return [{ ...model, viewport: message.viewport }, []];
     case "Navigated":
       return navigateTo(model, message.route);
-    case "ReturnedToTab":
+    case "ReturnedToTab": {
+      const viewer = viewerOf(model);
       return [
         model,
-        model.session._tag === "AuthenticatedSession"
-          ? [LoadUserPrefs(), SyncReadMarks({ userId: model.session.user.id })]
-          : [],
+        viewer === null ? [] : [LoadUserPrefs(), SyncReadMarks({ userId: viewer.id })],
       ];
+    }
     case "DismissedLogin": {
       const next = model.login.step === "done" && model.resumeUploadAfterLogin ? "upload" : null;
       return [
@@ -1712,9 +1708,7 @@ const updateSlices = (model: Model, message: Message): Next => {
       }
       if (message.reason === "signedout") {
         // Refused before the reader signed in; that club has been asked for again.
-        return model.session._tag === "AuthenticatedSession"
-          ? [model, []]
-          : [{ ...model, clubError: "signedout" }, []];
+        return viewerOf(model) !== null ? [model, []] : [{ ...model, clubError: "signedout" }, []];
       }
       return [{ ...model, clubError: message.reason, currentGroup: null, reader: null }, []];
     case "SelectedBook":
@@ -1726,11 +1720,10 @@ const updateSlices = (model: Model, message: Message): Next => {
             message.sourceId,
           );
     case "MarkedBook": {
-      const viewer = viewerOf(model);
-      const { currentGroup: group, membership } = model;
-      if (viewer === null || group === null || membership?.isMember !== true) return [model, []];
+      const open = openMembership(model);
+      if (open === null) return [model, []];
       const { sourceId, read } = message;
-      const ref = { userId: viewer.id, groupId: group.groupId, sourceId };
+      const ref = { userId: open.viewer.id, groupId: open.group.groupId, sourceId };
       return combine(model, [
         run(SaveReadMark({ ...ref, read })),
         (current) =>
@@ -1808,15 +1801,11 @@ const updateSlices = (model: Model, message: Message): Next => {
 /** Every part takes part in the resource key, so a club switch or a role change
  *  releases the old socket and acquires a new one. */
 const modelToNoteAgentRequirements = (model: Model): Option.Option<NoteAgentRequirements> =>
-  model.currentGroup === null ||
-  model.session._tag !== "AuthenticatedSession" ||
-  model.membership?.isMember !== true
-    ? Option.none()
-    : Option.some({
-        groupId: model.currentGroup.groupId,
-        author: { id: model.session.user.id, name: model.session.user.name },
-        role: model.membership.role ?? "visitor",
-      });
+  Option.map(Option.fromNullishOr(openMembership(model)), ({ viewer, group, role }) => ({
+    groupId: group.groupId,
+    author: { id: viewer.id, name: viewer.name },
+    role,
+  }));
 
 const noteAgentResources = makeNoteAgentResources(modelToNoteAgentRequirements);
 
@@ -2009,7 +1998,7 @@ const notesContext = (
 };
 
 const bookTitles = (group: GroupSummary | null): ReadonlyMap<string, string> =>
-  new Map((group ? books(group) : []).map(({ id, title }) => [id, title ?? "Untitled book"]));
+  new Map((group ? books(group) : []).map(({ id, title }) => [id, title ?? UNTITLED_BOOK]));
 
 const notesPanelView = (
   notes: Model["notes"],
@@ -2026,7 +2015,7 @@ const readerContext = (model: Model, activeReader: ReaderWorkspace): ReaderViewC
     books: group === null ? [] : books(group),
     hiddenBooks: hiddenBooks(model),
     openBookRead: readBooks(model).has(activeReader.sourceId),
-    title: group?.bookTitles[activeReader.sourceId] ?? activeReader.title,
+    title: activeReader.title,
     onSelectBook: (sourceId) => command(`book.${group?.groupId}.${sourceId}`),
     onCommand: command,
     onRenameBook: can(model, GroupAction.RenameBook)
@@ -2189,10 +2178,7 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
               openSourceId: model.reader?.sourceId ?? null,
               invite: model.invite,
               settings: model.settings,
-              readBooks:
-                viewerOf(model) !== null && model.membership?.isMember === true
-                  ? readBooks(model)
-                  : null,
+              readBooks: openMembership(model) === null ? null : readBooks(model),
               hiddenBooks: hiddenBooks(model),
               hiddenNotes: hiddenNotesView(
                 model.notes,

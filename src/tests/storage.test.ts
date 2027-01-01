@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   readLocal,
   readLocalText,
-  readVersionedLocal,
   removeLocal,
   writeLocal,
   writeLocalText,
@@ -41,19 +40,6 @@ describe("device storage that refuses writes", () => {
     expect(readLocalText("book")).toBeNull();
   });
 
-  it("keeps the legacy copy until its replacement has been written", () => {
-    localStorage.setItem("old", `{"page":7}`);
-    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(quotaExceeded);
-    expect(readVersionedLocal("new", "old")).toEqual({ page: 7 });
-    expect(localStorage.getItem("old")).toBe(`{"page":7}`);
-    removeLocal("new");
-
-    setItem.mockRestore();
-    expect(readVersionedLocal("new", "old")).toEqual({ page: 7 });
-    expect(localStorage.getItem("new")).toBe(`{"page":7}`);
-    expect(localStorage.getItem("old")).toBeNull();
-  });
-
   it("reads as empty when the browser blocks storage altogether", () => {
     const blocked = () => {
       throw new DOMException("blocked", "SecurityError");
@@ -61,7 +47,6 @@ describe("device storage that refuses writes", () => {
     vi.spyOn(globalThis, "localStorage", "get").mockImplementation(blocked);
 
     expect(readLocal("prefs")).toBeNull();
-    expect(readVersionedLocal("prefs:v1", "prefs")).toBeNull();
     expect(() => removeLocal("prefs")).not.toThrow();
   });
 });

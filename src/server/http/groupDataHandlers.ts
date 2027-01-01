@@ -13,7 +13,7 @@ import {
 import { MAX_ARCHIVE_UPLOAD_BYTES, MAX_BOOK_UPLOAD_BYTES } from "../../shared/http/uploads.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
-import { currentSource, sourceById } from "../../shared/sources.ts";
+import { books, sourceById } from "../../shared/sources.ts";
 import { contentTypeFor, sniffSourceKind, sourceKindFor } from "../../shared/types/sources.ts";
 import { CurrentIdentity } from "../../shared/http/middleware.ts";
 import { storeSource } from "../services/sources.ts";
@@ -77,7 +77,7 @@ export const book = Effect.fn("GroupData.book")(function* (
 ) {
   const { sourceId } = request.query;
   const { summary } = yield* requireAction(request, GroupAction.ReadBook);
-  const source = sourceId ? sourceById(summary, sourceId) : currentSource(summary);
+  const source = sourceId ? sourceById(summary, sourceId) : books(summary)[0];
   if (!source) return yield* new NotFound({ error: "no_book" });
   const object = yield* withEnv((env) => env.BOOKS.get(source.id));
   if (!object) return yield* new NotFound({ error: "no_book" });
@@ -165,10 +165,10 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (reque
       createdAt,
       club: { id: summary.groupId, name: summary.displayName, publicId: summary.publicId },
       nextSeq: state.nextSeq,
-      books: summary.sources.map((sourceId) => ({
-        sourceId,
-        title: summary.bookTitles[sourceId] ?? summary.sourceMeta[sourceId]?.title ?? null,
-        meta: summary.sourceMeta[sourceId],
+      books: books(summary).map(({ id, title }) => ({
+        sourceId: id,
+        title,
+        meta: summary.sourceMeta[id],
       })),
       notes: state.notes,
       images: archived,

@@ -3,7 +3,7 @@ import { Command, Subscription, type Update } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { groupUrlName } from "../../shared/groupUrls.ts";
-import { sourceById } from "../../shared/sources.ts";
+import { sourceById, UNTITLED_BOOK } from "../../shared/sources.ts";
 import { isNewer } from "../../shared/types/bookRecords.ts";
 import type { GroupSummary } from "../../shared/types/groups.ts";
 import { StoredReadingPosition } from "../../shared/types/readingPositions.ts";
@@ -229,7 +229,7 @@ const lastRead = ({ updatedAt }: StoredReadingPosition): string => {
 
 const entryHref = ({ group, place }: Entry): string => clubHref(group, place?.sourceId ?? null);
 
-const bookTitle = ({ book }: Entry): string => book?.title || "Untitled book";
+const bookTitle = ({ book }: Entry): string => book?.title ?? UNTITLED_BOOK;
 
 export const contentsView = <Message>(
   model: HomeModel,

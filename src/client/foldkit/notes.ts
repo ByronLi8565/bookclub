@@ -7,6 +7,7 @@ import { afterPaint } from "foldkit/render";
 import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
+import { UNTITLED_BOOK } from "../../shared/sources.ts";
 import { isReservedTag, normalizeTag, processNoteHashtags } from "../../shared/notes/tags.ts";
 import type { GroupRole } from "../../shared/types/groups.ts";
 import {
@@ -1455,7 +1456,7 @@ export const notesView = <Message>(
                 title: "Filter by book",
                 onClick: AddedNoteFilterTerm({ term: bookTerm(root.sourceId) }),
               },
-              [bookTitles.get(root.sourceId) ?? "Untitled book"],
+              [bookTitles.get(root.sourceId) ?? UNTITLED_BOOK],
             )
           : null,
         highlight === undefined
@@ -1640,7 +1641,7 @@ export const hiddenNotesView = <Message>(
           const passage = notePassage(note);
           const text = noteText(note);
           const audience = note.hiddenForClub ? "club" : "me";
-          const title = bookTitles.get(note.sourceId) ?? "Untitled book";
+          const title = bookTitles.get(note.sourceId) ?? UNTITLED_BOOK;
           return h.li(
             [h.Key(note.id), h.Class("hidden-note")],
             [
