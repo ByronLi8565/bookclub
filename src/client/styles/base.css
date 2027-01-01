@@ -270,7 +270,8 @@ button:disabled:hover {
   padding-top: 4px;
 }
 
-.confirm {
+.confirm,
+.read-prompt {
   max-width: min(320px, calc(100vw - 48px));
   margin: 0;
   padding: 12px;

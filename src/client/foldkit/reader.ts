@@ -122,6 +122,8 @@ export const ReaderWorkspace = Schema.Struct({
   percentage: Schema.Number,
   atStart: Schema.Boolean,
   atEnd: Schema.Boolean,
+  /** Reaching the end asks whether the book is read, until this opening of it has an answer. */
+  readPrompt: Schema.Literals(["idle", "asking", "answered"]),
   layout: PdfPageLayout,
   margins: Margins,
   /** Once a spread needed a wider workspace, returning to one page keeps that
@@ -256,6 +258,7 @@ export const CancelledBookRename = m("CancelledBookRename");
 export const PendingJump = Schema.Struct({ sourceId: Schema.String, anchor: HighlightAnchor });
 
 export const JumpedToHighlight = m("JumpedToHighlight", PendingJump.fields);
+export const AnsweredReadPrompt = m("AnsweredReadPrompt");
 export const CompletedReaderAction = m("CompletedReaderAction");
 
 const RevealActiveSearchResult = Mount.define(
@@ -319,6 +322,7 @@ export const ReaderMessage = Schema.Union([
   ChangedBookTitleDraft,
   CancelledBookRename,
   JumpedToHighlight,
+  AnsweredReadPrompt,
   CompletedReaderAction,
   ...EpubMountMessage.members,
   ...PdfMountMessage.members,
@@ -428,6 +432,9 @@ export const loadBookBytes = async (sourceId: string, groupRef: string): Promise
  *  and what selecting, renaming or adding one means to the host. */
 export interface ReaderViewContext<Message> {
   readonly books: readonly SourceSummary[];
+  /** The listed books the reader has asked not to be shown. */
+  readonly hiddenBooks: ReadonlySet<string>;
+  readonly openBookRead: boolean;
   readonly title: string | null;
   readonly onSelectBook: (sourceId: string) => Message;
   readonly onRenameBook: ((sourceId: string, title: string) => Message) | null;
@@ -522,16 +529,18 @@ export const bookMenuView = <Message>(
       ),
       open
         ? menuView<Message | ReaderMessage>(h, "Books", [
-            books.map((book) => {
-              const checked = book.id === reader.sourceId;
-              const text = bookLabel(book, context.title, checked);
-              return {
-                text,
-                title: `Open ${text}`,
-                checked,
-                onClick: context.onSelectBook(book.id),
-              };
-            }),
+            books
+              .filter((book) => !context.hiddenBooks.has(book.id))
+              .map((book) => {
+                const checked = book.id === reader.sourceId;
+                const text = bookLabel(book, context.title, checked);
+                return {
+                  text,
+                  title: `Open ${text}`,
+                  checked,
+                  onClick: context.onSelectBook(book.id),
+                };
+              }),
             actions,
           ])
         : null,
@@ -1064,6 +1073,34 @@ const selectionActions = <Message>(
   );
 };
 
+/** Leaves the keyboard with the book, whose last page may still be unread. */
+const readPromptView = <Message>(
+  { onCommand }: ReaderViewContext<Message>,
+  h: ReaderBuilder<Message>,
+): Html =>
+  h.dialog(
+    [
+      h.Key("read-prompt"),
+      h.Open(true),
+      h.Class("popover read-prompt"),
+      h.AriaLabel("Mark as read?"),
+    ],
+    [
+      h.p([], ["Mark as read?"]),
+      h.div(
+        [h.Class("confirm-actions")],
+        [
+          buttonView<Message | ReaderMessage>(h, { onClick: AnsweredReadPrompt() }, ["Not yet"]),
+          buttonView<Message | ReaderMessage>(
+            h,
+            { className: "primary-button", onClick: onCommand("reader.read") },
+            ["Mark as read"],
+          ),
+        ],
+      ),
+    ],
+  );
+
 export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorkspace => ({
   openMenu: null,
   renamingBook: false,
@@ -1087,6 +1124,7 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   percentage: 0,
   atStart: true,
   atEnd: false,
+  readPrompt: "idle",
   layout: "single",
   margins: "medium",
   spreadPaneExpanded: false,
@@ -1566,8 +1604,18 @@ export const makeReaderSlice = () => {
     /** A renderer reports its place after every layout. Only a new one is dated
      *  and kept, or merely opening a book would outrank reading done elsewhere. */
     const moveTo = (next: ReaderWorkspace): ReaderUpdate => {
-      // A renderer can report the same page again while the next one is being typed.
-      const moved = next.page === reader.page ? next : { ...next, pageDraft: null };
+      const arrived = !reader.loading && !reader.atEnd && next.atEnd;
+      const moved: ReaderWorkspace = {
+        ...next,
+        // A renderer can report the same page again while the next one is being typed.
+        pageDraft: next.page === reader.page ? next.pageDraft : null,
+        readPrompt:
+          next.readPrompt === "answered"
+            ? "answered"
+            : next.atEnd && (arrived || next.readPrompt === "asking")
+              ? "asking"
+              : "idle",
+      };
       const scope = accountScopeOf(moved);
       const { position } = moved;
       return scope === null || position === null || samePlace(reader.position, position)
@@ -1835,6 +1883,8 @@ export const makeReaderSlice = () => {
             anchor === null || quote === null || point === null ? null : { anchor, quote, point },
         });
       }
+      case "AnsweredReadPrompt":
+        return set({ readPrompt: "answered" });
       case "ClickedEpubHighlight":
       case "CompletedReaderAction":
         return unchanged;
@@ -1913,6 +1963,9 @@ export const makeReaderSlice = () => {
               ? null
               : pageTurn("reader.previous", "prev", "Previous page"),
             reader.loading || reader.atEnd ? null : pageTurn("reader.next", "next", "Next page"),
+            reader.readPrompt === "asking" && reader.userId !== null && !context.openBookRead
+              ? readPromptView(context, h)
+              : null,
           ],
         ),
         handleView(reader, context, h),

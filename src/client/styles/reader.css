@@ -136,6 +136,10 @@
   position: relative;
 }
 
+.read-prompt {
+  inset: auto 12px 12px auto;
+}
+
 .reader-surface {
   height: 100%;
   min-height: 0;

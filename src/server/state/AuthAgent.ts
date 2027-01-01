@@ -9,6 +9,7 @@ import {
   type StoredBookmark,
 } from "../../shared/types/bookmarks.ts";
 import { withAvatar } from "../../shared/types/profiles.ts";
+import type { ReadMark } from "../../shared/types/readBooks.ts";
 import { mergeUserPrefs, type UserPrefs } from "../../shared/types/userPrefs.ts";
 import type { Env } from "../env.ts";
 import { hashPassword, verifyPassword, type PasswordHash } from "../auth/password.ts";
@@ -71,6 +72,7 @@ export interface AuthState {
   prefs?: UserPrefs;
   readingPositions?: Record<string, StoredReadingPosition>;
   bookmarks?: Record<string, StoredBookmark>;
+  readMarks?: Record<string, ReadMark>;
   password?: PasswordHash | null;
   credentials?: StoredCredential[];
   regChallenge?: RegChallenge | null;
@@ -397,6 +399,18 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return this.getBookmarks(bookmark.groupId, bookmark.sourceId);
   }
 
+  getReadMarks(): ReadMark[] {
+    return Object.values(this.state.readMarks ?? {});
+  }
+
+  setReadMark(mark: ReadMark): ReadMark {
+    const key = positionKey(mark.groupId, mark.sourceId);
+    const existing = this.state.readMarks?.[key];
+    if (existing && Date.parse(existing.updatedAt) > Date.parse(mark.updatedAt)) return existing;
+    this.patchState({ readMarks: { ...this.state.readMarks, [key]: mark } });
+    return mark;
+  }
+
   /** Links a Group into this account and answers with the profile its roster should show.
    *  Self-heals a missing user record from the caller's signed-session identity. */
   addGroup(groupId: string, identity: { id: string; email: string; name: string }): ClubProfile {
@@ -423,6 +437,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
       user: { ...user, groupIds: user.groupIds.filter((id) => id !== groupId), clubDisplayNames },
       readingPositions: others(this.state.readingPositions),
       bookmarks: others(this.state.bookmarks),
+      readMarks: others(this.state.readMarks),
     });
   }
 

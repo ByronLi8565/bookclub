@@ -20,6 +20,7 @@ const ReaderPrefs = Schema.Struct({
   pdfPageLayout: PdfPageLayout,
   showProgress: Schema.Boolean,
   margins: Margins,
+  hideReadBooks: Schema.Boolean,
 });
 
 const NotesPrefs = Schema.Struct({
@@ -34,6 +35,7 @@ export const UserPrefs = Schema.Struct({
     ...fields,
     showProgress: fields.showProgress.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     margins: fields.margins.pipe(Schema.withDecodingDefaultKey(Effect.succeed("medium" as const))),
+    hideReadBooks: fields.hideReadBooks.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   })),
   notes: NotesPrefs,
   appearance: Appearance,
@@ -62,6 +64,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
     pdfPageLayout: "single",
     showProgress: false,
     margins: "medium",
+    hideReadBooks: false,
   },
   notes: { showAvatars: true, hashtagsAddTags: true, showHashtags: true },
   appearance: DEFAULT_APPEARANCE,

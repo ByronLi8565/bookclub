@@ -7,6 +7,7 @@ import {
   ReadingPositionsResponse,
   SetReadingPositionRequest,
 } from "../types/readingPositions.ts";
+import { ReadMarkResponse, ReadMarksResponse, SetReadMarkRequest } from "../types/readBooks.ts";
 import { SetUserPrefsRequest, UserPrefsResponse } from "../types/userPrefs.ts";
 import { Created, StreamBytes } from "./compatibility.ts";
 import { FileUpload, MAX_IMAGE_UPLOAD_BYTES, StoredImage } from "./uploads.ts";
@@ -56,6 +57,15 @@ export const AccountsHttp = HttpApiGroup.make("accounts")
     HttpApiEndpoint.put("setBookmark", "/me/bookmarks", {
       payload: SetBookmarkRequest,
       success: BookmarksResponse,
+      error: BookErrors,
+    }),
+    HttpApiEndpoint.get("readMarks", "/me/read-books", {
+      success: ReadMarksResponse,
+      error: [Unauthenticated, InternalError],
+    }),
+    HttpApiEndpoint.put("setReadMark", "/me/read-books", {
+      payload: SetReadMarkRequest,
+      success: ReadMarkResponse,
       error: BookErrors,
     }),
     HttpApiEndpoint.put("uploadAvatar", "/me/avatar", {

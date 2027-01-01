@@ -201,6 +201,9 @@ export const settingsUserCommands = ({
       `Open books where I left off on ${opensLocally ? "any" : "this"} device`,
       { reader: { readingPositionOpenPolicy: opensLocally ? "prefer-sync" : "prefer-local" } },
     ),
+    setting("read-books", reader.hideReadBooks ? "Show read books" : "Hide read books", {
+      reader: { hideReadBooks: !reader.hideReadBooks },
+    }),
     ...SmartArrows.literals
       .filter((value) => value !== reader.smartArrows)
       .map((value) =>
@@ -804,6 +807,9 @@ export const settingsView = <Message>(
           ),
           toggle("Show progress bar", reader.showProgress, {
             reader: { showProgress: !reader.showProgress },
+          }),
+          toggle("Hide read books", reader.hideReadBooks, {
+            reader: { hideReadBooks: !reader.hideReadBooks },
           }),
           choice(
             "Arrow keys scroll before turning",

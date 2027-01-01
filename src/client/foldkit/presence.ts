@@ -447,6 +447,10 @@ interface PresenceViewContext<Message> {
   readonly openSourceId: string | null;
   readonly invite: InviteModel;
   readonly settings: SettingsModel;
+  /** Null for someone who keeps no marks here. */
+  readonly readBooks: ReadonlySet<string> | null;
+  readonly hiddenBooks: ReadonlySet<string>;
+  readonly onMarkBook: (sourceId: string, read: boolean) => Message;
   readonly onOpenBook: (sourceId: string) => Message;
   readonly onAddBook: Message;
   readonly onClose: Message;
@@ -640,6 +644,7 @@ const bookRowView = <Message>(
     meta !== undefined && permits(viewerRole, meta.addedBy === viewerId ? own : any);
   const tools = model.tools?.sourceId === sourceId ? model.tools : null;
   const isOpen = sourceId === openSourceId;
+  const isRead = context.readBooks?.has(sourceId) ?? false;
   const addedBy = members.find(({ id }) => id === meta?.addedBy)?.name;
   const words = meta?.wordCount;
   const downloading = model.downloadingSourceIds.includes(sourceId);
@@ -694,6 +699,17 @@ const bookRowView = <Message>(
               isOpen ? "" : h.span([h.Class("book-open-label"), h.AriaHidden(true)], ["Open"]),
             ],
           ),
+          context.readBooks === null
+            ? null
+            : buttonView(
+                h,
+                {
+                  className: "text-button",
+                  ariaLabel: `Mark ${title} as ${isRead ? "unread" : "read"}`,
+                  onClick: context.onMarkBook(sourceId, !isRead),
+                },
+                [isRead ? "Mark unread" : "Mark read"],
+              ),
           may(GroupAction.EditOwnBookMetadata, GroupAction.EditAnyBookMetadata)
             ? buttonView(
                 h,
@@ -837,7 +853,9 @@ export const presenceView = <Message>(
     return [
       h.ul(
         [h.Class("club-rows")],
-        group.sources.map((sourceId) => bookRowView(model, context, sourceId, h)),
+        group.sources
+          .filter((sourceId) => !context.hiddenBooks.has(sourceId))
+          .map((sourceId) => bookRowView(model, context, sourceId, h)),
       ),
     ];
   };

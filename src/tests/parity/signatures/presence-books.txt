@@ -29,6 +29,8 @@ div.modal-backdrop[role=presentation]
                     "1.0 KB · 1,000 words · added by Reader One"
                 span.book-open-label[aria-hidden]
                   "Open"
+              button.text-button[type=button aria-label=Mark The Book as read]
+                "Mark read"
               button.text-button[type=button aria-label=Edit The Book aria-expanded=false]
                 "Edit"
       div.modal-foot.modal-foot--books

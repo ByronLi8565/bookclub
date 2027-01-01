@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  AnsweredReadPrompt,
   ChangedReaderSearch,
   IdentifiedReaderSession,
   ChangedBookmarkColor,
@@ -202,6 +203,8 @@ describe("reader bookmarks", () => {
             reader,
             {
               books: [],
+              hiddenBooks: new Set(),
+              openBookRead: false,
               title: null,
               onSelectBook: () => ClosedReaderMenus(),
               onRenameBook: null,
@@ -302,5 +305,36 @@ describe("reader place", () => {
     const [turned, turning] = update(reopened, moved("epubcfi(/6/8!/4/10)", "epubcfi(/6/8!/4/14)"));
     expect(turned.moves).toBe(1);
     expect(commandNames(turning)).toEqual(["RecordReaderPosition"]);
+  });
+});
+
+describe("asking whether a book is read", () => {
+  const at = (page: number) =>
+    PdfSpreadRendered({
+      sourceId: "source-1",
+      pages: [page],
+      total: 9,
+      percentage: page / 9,
+      zoom: 100,
+      atStart: page === 1,
+      atEnd: page === 9,
+    });
+  const visit = (...pages: number[]) =>
+    pages.reduce<ReaderWorkspace>((reader, page) => update(reader, at(page))[0], {
+      ...pdfReader,
+      ...account,
+    });
+
+  it("asks on reaching the last page, not on opening there", () => {
+    expect(visit(9).readPrompt).toBe("idle");
+    expect(visit(8, 9).readPrompt).toBe("asking");
+    expect(visit(8, 9, 9).readPrompt, "a redrawn page keeps the question").toBe("asking");
+    expect(visit(8, 9, 8).readPrompt, "turning back takes it away").toBe("idle");
+  });
+
+  it("does not ask again once answered", () => {
+    const [answered] = update(visit(8, 9), AnsweredReadPrompt());
+    const [back] = update(answered, at(8));
+    expect(update(back, at(9))[0].readPrompt).toBe("answered");
   });
 });

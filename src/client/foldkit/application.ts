@@ -84,6 +84,9 @@ import {
   settingsIconView,
 } from "./icons.ts";
 import { menuView } from "./menu.ts";
+import { type LoadedReadMarks, MarkedBook, SaveReadMark, SyncReadMarks } from "./readBooks.ts";
+import { ReadMark } from "../../shared/types/readBooks.ts";
+import { localReadMarks } from "../logic/settings/readBooks.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { books, sourceById } from "../../shared/sources.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
@@ -155,6 +158,7 @@ import {
   type NotesViewContext,
 } from "./notes.ts";
 import {
+  AnsweredReadPrompt,
   CancelledBookRename,
   ChangedReaderLayout,
   ClosedReaderMenus,
@@ -260,6 +264,8 @@ export const Model = Schema.Struct({
   /** A jump into a book that is not open yet, held until it is. */
   pendingJump: Schema.NullOr(PendingJump),
   reader: Schema.NullOr(ReaderWorkspace),
+  /** The signed-in reader's, in every club. */
+  readMarks: Schema.Array(ReadMark),
   overlay: Schema.NullOr(Overlay),
   palette: PaletteModel,
   /** The header's own menu, which is there before any book is. */
@@ -371,6 +377,8 @@ export type Message =
   | typeof LoadedGroup.Type
   | typeof FailedGroup.Type
   | typeof SelectedBook.Type
+  | typeof MarkedBook.Type
+  | typeof LoadedReadMarks.Type
   | typeof RequestedBookRename.Type
   | typeof RenamedBook.Type
   | typeof SavedParsedBookTitle.Type
@@ -554,6 +562,21 @@ const viewerOf = ({ session }: Model): typeof PublicUser.Type | null =>
 const progressShown = ({ settings }: Model, { progressShown: chosen }: ReaderWorkspace): boolean =>
   chosen ?? settings.prefs.reader.showProgress;
 
+const NO_BOOKS: ReadonlySet<string> = new Set();
+
+const readBooks = ({ currentGroup, readMarks }: Model): ReadonlySet<string> =>
+  new Set(
+    readMarks
+      .filter(({ groupId, read }) => read && groupId === currentGroup?.groupId)
+      .map(({ sourceId }) => sourceId),
+  );
+
+/** The open book is always listed, so the list still says where the reader is. */
+const hiddenBooks = (model: Model): ReadonlySet<string> =>
+  model.settings.prefs.reader.hideReadBooks
+    ? new Set([...readBooks(model)].filter((sourceId) => sourceId !== model.reader?.sourceId))
+    : NO_BOOKS;
+
 const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] => {
   const signedIn = viewerOf(model) !== null;
   const commands: UserCommand<Message>[] = [
@@ -684,6 +707,17 @@ const applicationUserCommands = (model: Model): readonly UserCommand<Message>[] 
         message: ShowedReaderProgress({ shown: !shown || model.reader.barsHidden }),
       },
     );
+    if (signedIn) {
+      const { sourceId } = model.reader;
+      const isRead = readBooks(model).has(sourceId);
+      commands.push({
+        id: "reader.read",
+        title: isRead ? "Mark book as unread" : "Mark book as read",
+        category: "Reader",
+        keywords: ["finished"],
+        message: MarkedBook({ sourceId, read: !isRead }),
+      });
+    }
     if (model.viewport === "wide")
       commands.push(
         {
@@ -811,6 +845,7 @@ export const init = (): Model => ({
   pendingLinkedBook: null,
   pendingJump: null,
   reader: null,
+  readMarks: [],
   overlay: null,
   palette: initialPaletteModel(),
   moreOpen: false,
@@ -1260,6 +1295,7 @@ const nobodySignedIn = (model: Model): Model => ({
   session: AnonymousSession(),
   groups: [],
   groupsStatus: "idle",
+  readMarks: [],
   account: initialAccountModel(),
 });
 
@@ -1416,6 +1452,7 @@ const updateSlices = (model: Model, message: Message): Next => {
         groups:
           sameReader && model.groups.length > 0 ? model.groups : cachedGroups(message.user.id),
         groupsStatus: "loading" as const,
+        readMarks: localReadMarks(message.user.id),
         account: sameReader ? model.account : initialAccountModel(),
         login: initialLoginModel(signingIn ? "done" : "email"),
       };
@@ -1434,6 +1471,7 @@ const updateSlices = (model: Model, message: Message): Next => {
           LoadGroups({ userId: message.user.id }),
           ...(clubToRefresh === null ? [] : [LoadGroup({ groupRef: clubToRefresh })]),
           LoadUserPrefs(),
+          SyncReadMarks({ userId: message.user.id }),
           ...(signingIn ? [CloseLoginAfterSuccess()] : []),
         ],
       ];
@@ -1526,7 +1564,12 @@ const updateSlices = (model: Model, message: Message): Next => {
     case "Navigated":
       return navigateTo(model, message.route);
     case "ReturnedToTab":
-      return [model, model.session._tag === "AuthenticatedSession" ? [LoadUserPrefs()] : []];
+      return [
+        model,
+        model.session._tag === "AuthenticatedSession"
+          ? [LoadUserPrefs(), SyncReadMarks({ userId: model.session.user.id })]
+          : [],
+      ];
     case "DismissedLogin": {
       const next = model.login.step === "done" && model.resumeUploadAfterLogin ? "upload" : null;
       return [
@@ -1676,6 +1719,24 @@ const updateSlices = (model: Model, message: Message): Next => {
             model.currentGroup,
             message.sourceId,
           );
+    case "MarkedBook": {
+      const viewer = viewerOf(model);
+      const { currentGroup: group, membership } = model;
+      if (viewer === null || group === null || membership?.isMember !== true) return [model, []];
+      const { sourceId, read } = message;
+      const ref = { userId: viewer.id, groupId: group.groupId, sourceId };
+      return combine(model, [
+        run(SaveReadMark({ ...ref, read })),
+        (current) =>
+          current.reader?.sourceId === sourceId
+            ? tellReader(current, AnsweredReadPrompt())
+            : [current, []],
+      ]);
+    }
+    case "LoadedReadMarks":
+      return isCurrentUser(model, message.userId)
+        ? [{ ...model, readMarks: message.marks }, []]
+        : [model, []];
     case "RequestedBookRename": {
       if (model.currentGroup === null) return [model, []];
       const title =
@@ -1959,6 +2020,8 @@ const readerContext = (model: Model, activeReader: ReaderWorkspace): ReaderViewC
   const shown = progressShown(model, activeReader);
   return {
     books: group === null ? [] : books(group),
+    hiddenBooks: hiddenBooks(model),
+    openBookRead: readBooks(model).has(activeReader.sourceId),
     title: group?.bookTitles[activeReader.sourceId] ?? activeReader.title,
     onSelectBook: (sourceId) => command(`book.${group?.groupId}.${sourceId}`),
     onCommand: command,
@@ -2121,6 +2184,12 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
               openSourceId: model.reader?.sourceId ?? null,
               invite: model.invite,
               settings: model.settings,
+              readBooks:
+                viewerOf(model) !== null && model.membership?.isMember === true
+                  ? readBooks(model)
+                  : null,
+              hiddenBooks: hiddenBooks(model),
+              onMarkBook: (sourceId, read) => MarkedBook({ sourceId, read }),
               onOpenBook: (sourceId) => SelectedBook({ sourceId }),
               onAddBook: InvokedUserCommand({ id: "club.upload" }),
               onClose: ClosedOverlay(),

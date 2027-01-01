@@ -10,6 +10,8 @@ import {
   restorePosition,
   syncPositions,
 } from "../client/logic/settings/readingPositions.ts";
+import { localReadMarks, setReadMark, syncReadMarks } from "../client/logic/settings/readBooks.ts";
+import { SetReadMarkRequest, type ReadMark } from "../shared/types/readBooks.ts";
 import { SetBookmarkRequest, type StoredBookmark } from "../shared/types/bookmarks.ts";
 import {
   SetReadingPositionRequest,
@@ -33,8 +35,19 @@ interface Account {
   failures: number;
   position: StoredReadingPosition | null;
   bookmarks: StoredBookmark[];
+  readMarks: ReadMark[];
+  /** Books whose club no longer has them. */
+  gone: string[];
 }
-const account: Account = { online: true, failures: 0, position: null, bookmarks: [] };
+const emptyAccount = (): Account => ({
+  online: true,
+  failures: 0,
+  position: null,
+  bookmarks: [],
+  readMarks: [],
+  gone: [],
+});
+const account = emptyAccount();
 
 const answer = async (request: Request): Promise<Response> => {
   if (!account.online || account.failures-- > 0) throw new TypeError("Failed to fetch");
@@ -47,6 +60,17 @@ const answer = async (request: Request): Promise<Response> => {
         account.bookmarks = [...account.bookmarks.filter((one) => one !== saved), bookmark];
     }
     return Response.json({ bookmarks: account.bookmarks });
+  }
+  if (request.url.endsWith("/me/read-books")) {
+    if (sent === null) return Response.json({ marks: account.readMarks });
+    const { mark } = Schema.decodeUnknownSync(SetReadMarkRequest)(sent);
+    if (account.gone.includes(mark.sourceId))
+      return Response.json({ _tag: "NotFound", error: "bad_source" }, { status: 404 });
+    account.readMarks = [
+      ...account.readMarks.filter(({ sourceId }) => sourceId !== mark.sourceId),
+      mark,
+    ];
+    return Response.json({ mark });
   }
   if (sent !== null) {
     const { position } = Schema.decodeUnknownSync(SetReadingPositionRequest)(sent);
@@ -62,7 +86,7 @@ const clock = (second: number) => vi.setSystemTime(dated(second));
 
 beforeEach(() => {
   localStorage.clear();
-  Object.assign(account, { online: true, failures: 0, position: null, bookmarks: [] });
+  Object.assign(account, emptyAccount());
   vi.useFakeTimers({ toFake: ["Date"] });
   clock(1);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
@@ -169,5 +193,33 @@ describe("bookmarks", () => {
     expect(live(await sync())).toEqual([]);
     expect(live(localBookmarks(ref))).toEqual([]);
     expect(live(account.bookmarks)).toEqual([]);
+  });
+});
+
+describe("read books", () => {
+  const sync = () => Effect.runPromise(syncReadMarks(ref.userId));
+  const read = (marks: readonly ReadMark[]) =>
+    marks.filter((mark) => mark.read).map(({ sourceId }) => sourceId);
+
+  it("carries a mark made offline to the account, and takes a later change back", async () => {
+    account.online = false;
+    setReadMark(ref, true);
+    setReadMark({ ...ref, userId: "reader-2", sourceId: "source-2" }, true);
+    expect(read(await sync())).toEqual(["source-1"]);
+
+    account.online = true;
+    await sync();
+    expect(read(account.readMarks)).toEqual(["source-1"]);
+
+    account.readMarks = [{ ...account.readMarks[0]!, read: false, updatedAt: dated(9) }];
+    expect(read(await sync())).toEqual([]);
+    expect(read(account.readMarks)).toEqual([]);
+  });
+
+  it("forgets a mark on a book its club no longer has", async () => {
+    setReadMark(ref, true);
+    account.gone = ["source-1"];
+    await sync();
+    expect(localReadMarks(ref.userId)).toEqual([]);
   });
 });

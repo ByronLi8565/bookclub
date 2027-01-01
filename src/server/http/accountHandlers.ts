@@ -74,6 +74,18 @@ export const AccountHandlers = HttpApiBuilder.group(BookclubHttp, "accounts", (h
         return { bookmarks: yield* myAccount((account) => account.setBookmark(bookmark)) };
       }),
     )
+    .handle("readMarks", () =>
+      Effect.map(
+        myAccount((account) => account.getReadMarks()),
+        (marks) => ({ marks }),
+      ),
+    )
+    .handle("setReadMark", ({ payload: { mark } }) =>
+      Effect.gen(function* () {
+        yield* sourceKind(mark.groupId, mark.sourceId);
+        return { mark: yield* myAccount((account) => account.setReadMark(mark)) };
+      }),
+    )
     .handle("uploadAvatar", ({ payload }) =>
       Effect.gen(function* () {
         const me = yield* CurrentIdentity;
