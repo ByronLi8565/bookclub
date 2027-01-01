@@ -33,6 +33,7 @@ import {
   failureMessage,
   makeLiveSlot,
   nextFrames,
+  panesSettled,
   onForegroundResume,
 } from "../../logic/mountSupport.ts";
 
@@ -510,8 +511,7 @@ export function openEpub(
     // before epub.js measures its stage.
     element.style.inset = `${MARGIN_ABOVE_PX[wantedMargins]}px 0`;
     await nextFrames();
-    const pane = element.closest(".split-pane");
-    if (pane) await Promise.allSettled(pane.getAnimations().map((animation) => animation.finished));
+    await panesSettled(element);
     if (!(await ready) || destroyed || !renditionState.manager) return;
     const next = {
       spread: wantedSpread,

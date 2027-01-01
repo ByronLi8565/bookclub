@@ -1875,6 +1875,12 @@ const subscriptions = {
 const paneClass = (base: string, hidden: boolean): string =>
   hidden ? `${base} split-pane--hidden` : base;
 
+/** The bar and the panes under it are split at the same place. */
+const splitClass = (reader: ReaderWorkspace | null): string =>
+  `workspace-layout-track${reader?.spreadPaneExpanded ? " split-spread" : ""}`;
+const splitStyle = (model: Model, h: HtmlBuilder<Message>) =>
+  h.Style({ "--notes-share": `${100 - model.splitShare}%` });
+
 const notesPanelLazy = createLazy();
 
 const notesContext = (
@@ -1971,14 +1977,12 @@ const workspaceLayoutView = (
   const dock = narrow
     ? notesDockView(model.notes, notesContext(...panelContext), activeReader.pane === "reader", h)
     : null;
-  // Mid-drag both panes stay rendered, so the one being uncovered is already there.
-  const share =
-    model.expandedPane === "left" ? 100 : model.expandedPane === "right" ? 0 : model.splitShare;
   const hideReader = !model.splitDragging && model.expandedPane === "right";
   const hideNotes = !model.splitDragging && model.expandedPane === "left";
   const track = h.div(
     [
-      h.Class(narrow ? "workspace-layout-track pager-track" : "workspace-layout-track"),
+      h.Class(narrow ? "workspace-layout-track pager-track" : splitClass(activeReader)),
+      ...(narrow ? [] : [splitStyle(model, h)]),
       ...(narrow && activeReader.pane === "notes"
         ? [h.Style({ transform: "translateX(-100%)" })]
         : dock !== null && model.notes.dock.bookLift > 0
@@ -1989,17 +1993,8 @@ const workspaceLayoutView = (
       h.div(
         [
           h.Key("reader"),
-          h.Class(
-            narrow
-              ? "pager-page"
-              : paneClass(
-                  `split-pane split-pane--reader${
-                    activeReader.spreadPaneExpanded ? " split-pane--reader-spread" : ""
-                  }`,
-                  hideReader,
-                ),
-          ),
-          ...(narrow ? [] : [h.Style({ width: `${share}%` }), h.AriaHidden(hideReader)]),
+          h.Class(narrow ? "pager-page" : paneClass("split-pane split-pane--reader", hideReader)),
+          ...(narrow ? [] : [h.AriaHidden(hideReader)]),
         ],
         [readerView<Message>(activeReader, context, h)],
       ),
@@ -2017,7 +2012,7 @@ const workspaceLayoutView = (
         [
           h.Key("notes"),
           h.Class(narrow ? "pager-page" : paneClass("split-pane split-pane--notes", hideNotes)),
-          ...(narrow ? [] : [h.Style({ width: `${100 - share}%` }), h.AriaHidden(hideNotes)]),
+          ...(narrow ? [] : [h.AriaHidden(hideNotes)]),
         ],
         [notes, settingsDocked(model) ? settingsOverlayView(model, h) : null],
       ),
@@ -2211,7 +2206,6 @@ const workspaceHeaderView = (
 ): Html => {
   const narrow = model.viewport === "narrow";
   const hidden = open === null || model.splitDragging ? null : model.expandedPane;
-  const share = hidden === "left" ? 100 : model.splitShare;
   const showsBook = narrow ? open?.reader.pane !== "notes" : hidden !== "right";
   const showsNotes = narrow ? !showsBook : hidden !== "left" && !settingsDocked(model);
   const count = open === null ? 0 : notesInScope(model.notes, open.reader.sourceId).length;
@@ -2224,29 +2218,18 @@ const workspaceHeaderView = (
     },
     filterIconView(h),
   );
-  const spread = open?.reader.spreadPaneExpanded === true ? " split-pane--reader-spread" : "";
   return h.header(
     [
       h.Class(
         `topbar${hidden === null ? "" : ` topbar--expanded-${hidden}`}${
           model.splitDragging ? " is-dragging" : ""
-        }`,
+        }${open?.reader.spreadPaneExpanded ? " split-spread" : ""}`,
       ),
+      splitStyle(model, h),
     ],
     [
       h.div(
-        [
-          h.Class(`topbar-reader${showsBook && !narrow ? spread : ""}`),
-          // The panes give up the divider's width in proportion. Without the book, the
-          // titles take the room they need.
-          ...(narrow
-            ? []
-            : [
-                h.Style({
-                  "flex-basis": hidden === "right" ? "auto" : `calc(${share}% - ${share * 0.03}px)`,
-                }),
-              ]),
-        ],
+        [h.Class("topbar-reader")],
         [
           backToClubs("topbar-home", h),
           h.div(
@@ -2508,13 +2491,13 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
         [h.Class(narrow ? "workspace-layout pager" : "workspace-layout split")],
         [
           h.div(
-            [h.Class(narrow ? "workspace-layout-track pager-track" : "workspace-layout-track")],
+            [
+              h.Class(narrow ? "workspace-layout-track pager-track" : splitClass(null)),
+              splitStyle(model, h),
+            ],
             [
               h.div(
-                [
-                  h.Class(narrow ? "pager-page" : "split-pane"),
-                  ...(narrow ? [] : [h.Style({ width: `${model.splitShare}%` })]),
-                ],
+                [h.Class(narrow ? "pager-page" : "split-pane split-pane--reader")],
                 [
                   h.div(
                     [h.Class("reader")],
@@ -2530,7 +2513,7 @@ const workspaceLoadingView = (model: Model, h: HtmlBuilder<Message>): Html => {
               ),
               narrow ? null : h.div([h.Class("split-divider"), h.AriaHidden(true)], []),
               h.div(
-                [h.Class(narrow ? "pager-page" : "split-pane split-pane--grow")],
+                [h.Class(narrow ? "pager-page" : "split-pane split-pane--notes")],
                 [h.aside([h.Class("note-panel")], [loadingView(h, "loading--note-panel")])],
               ),
             ],

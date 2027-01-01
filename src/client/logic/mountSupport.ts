@@ -8,6 +8,14 @@ export const nextFrames = (): Promise<void> =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   });
 
+/** Resolves once the workspace's panes have stopped sliding, so that a book is laid
+ *  out for the width it ends up with rather than for every one on the way. */
+export async function panesSettled(element: Element): Promise<void> {
+  const panes = element.closest(".workspace-layout-track")?.children ?? [];
+  const sliding = [...panes].flatMap((pane) => pane.getAnimations());
+  await Promise.allSettled(sliding.map((animation) => animation.finished));
+}
+
 /**
  * Calls `run` once the page returns to the foreground and has laid out again.
  * A mobile browser can restore a backgrounded page (or one from the

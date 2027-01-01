@@ -37,7 +37,12 @@ import {
 import type { Chapter } from "../reader.ts";
 import { ClickedEpubHighlight } from "./epub.ts";
 import { putRenderSnapshot } from "../../logic/reader/renderSnapshot.ts";
-import { failureMessage, makeLiveSlot, onForegroundResume } from "../../logic/mountSupport.ts";
+import {
+  failureMessage,
+  makeLiveSlot,
+  onForegroundResume,
+  panesSettled,
+} from "../../logic/mountSupport.ts";
 import { makeLayoutQueue } from "../../logic/reader/layoutQueue.ts";
 
 const MAX_RENDER_DPR = 2;
@@ -785,6 +790,13 @@ function openSession(
       session.reframe ||= session.wanted.zoom === "fit";
       redraw({});
     };
+    let fittedWidth = width;
+    // Every frame of a slide asks for this, and the first one answered is enough.
+    const refitWidth = () => {
+      if (session.released || scroller.clientWidth === fittedWidth) return;
+      fittedWidth = scroller.clientWidth;
+      refit();
+    };
     const observer = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = scroller;
       const wider = clientWidth !== width;
@@ -796,7 +808,7 @@ function openSession(
         session.wanted.zoom === "fit" && (session.spread || width >= CROPPED_PAGE_BELOW_PX);
       if (!wider && !(taller && fitsHeight)) return;
       clearTimeout(settling);
-      if (wider) refit();
+      if (wider) void panesSettled(scroller).then(refitWidth);
       else settling = window.setTimeout(refit, HEIGHT_SETTLE_MS);
     });
     observer.observe(scroller);

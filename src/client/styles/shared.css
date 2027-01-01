@@ -8,16 +8,6 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.split.is-dragging .split-pane {
-  transition: none;
-}
-
-.split--expanded-left .split-pane,
-.split--expanded-right .split-pane {
-  transition-duration: 0.3s;
 }
 
 .split-pane--hidden {
@@ -25,27 +15,47 @@
   pointer-events: none;
 }
 
-/* Keyboard expansion is an explicit request to remove the other pane. It must
-   outrank the normal pane minimums; overflow and pointer blocking hide the
-   content while the explicit complementary widths animate to their endpoints. */
-.split--expanded-left .split-pane--notes,
-.split--expanded-right .split-pane--reader {
-  min-width: 0;
+.split .workspace-layout-track {
+  overflow: hidden;
 }
 
-.split-pane--grow {
-  flex: 1;
+.split .workspace-layout-track,
+.topbar {
+  --notes-width: max(min(280px, 25%), var(--notes-share));
 }
 
 /* A two-page reader needs the same width its renderers use when deciding
    whether a spread fits. The notes minimum is preserved whenever the desktop
    viewport can hold both; smaller windows degrade to the available split. */
-.split-pane--reader-spread {
-  min-width: min(884px, calc(100% - 280px));
+.split .split-spread,
+.topbar.split-spread {
+  --notes-width: max(min(280px, 25%), min(var(--notes-share), max(280px, 100% - 887px)));
 }
 
+.split-pane--reader {
+  flex: 1;
+}
+
+/* Notes slide off whole, and the book takes the room they leave. */
 .split-pane--notes {
-  min-width: min(280px, 25%);
+  flex: none;
+  width: var(--notes-width);
+  margin-right: 0;
+  transition:
+    width var(--pane-duration) var(--pane-ease),
+    margin-right var(--pane-duration) var(--pane-ease);
+}
+
+.split.is-dragging .split-pane--notes {
+  transition: none;
+}
+
+.split--expanded-left .split-pane--notes {
+  margin-right: calc(-1 * var(--notes-width));
+}
+
+.split--expanded-right .split-pane--notes {
+  width: calc(100% - 3px);
 }
 
 .split-divider {

@@ -35,6 +35,8 @@
   --chrome-collapse-duration: 260ms;
   --chrome-fade-duration: 180ms;
   --chrome-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --pane-duration: 320ms;
+  --pane-ease: cubic-bezier(0.4, 0, 0.15, 1);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
@@ -326,6 +328,7 @@ button:disabled:hover {
   :root {
     --chrome-collapse-duration: 1ms;
     --chrome-fade-duration: 1ms;
+    --pane-duration: 1ms;
   }
 }
 

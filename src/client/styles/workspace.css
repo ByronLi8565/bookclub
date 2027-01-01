@@ -60,11 +60,11 @@
 }
 
 .topbar-reader {
-  flex: 0 1 auto;
+  flex: 0 1 calc(100% - var(--notes-width) - 3px);
   gap: 4px;
   min-width: 0;
   padding: 0 8px 0 4px;
-  transition: flex-basis 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: flex-basis var(--pane-duration) var(--pane-ease);
 }
 
 .topbar.is-dragging .topbar-reader {
@@ -76,6 +76,9 @@
   gap: 4px;
   padding: 0 8px 0 18px;
   border-left: var(--line);
+  transition:
+    padding-left var(--pane-duration) var(--pane-ease),
+    border-color var(--pane-duration) var(--pane-ease);
 
   & h2 {
     margin: 0;
@@ -91,16 +94,17 @@
 }
 
 .topbar--expanded-left .topbar-reader {
-  transition-duration: 0.3s;
+  flex-basis: 100%;
 }
 
 .topbar--expanded-left .topbar-club {
-  flex-grow: 0;
   padding-left: 0;
-  border-left: 0;
+  border-color: transparent;
 }
 
+/* Without the book, the titles take the room they need. */
 .topbar--expanded-right .topbar-reader {
+  flex-basis: auto;
   max-width: 60%;
 }
 
