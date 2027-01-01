@@ -61,7 +61,7 @@ const inClub = <A>(
   Effect.runPromise(
     Effect.scoped(
       Effect.flatMap(
-        acquireNoteAgent({ groupId: "club-alpha", author, isOwner: false }),
+        acquireNoteAgent({ groupId: "club-alpha", author, role: "member" }),
         ({ enqueue, events }) =>
           Effect.promise(async () => {
             await vi.waitFor(() => expect(sockets).not.toHaveLength(0));

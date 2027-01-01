@@ -394,6 +394,15 @@
 }
 
 @media (max-width: 720px) {
+  .modal-tabs {
+    gap: 0;
+
+    & button {
+      padding-inline: 6px;
+      white-space: nowrap;
+    }
+  }
+
   .modal-backdrop:has(.modal--panel) {
     place-items: end stretch;
     padding: 0;

@@ -5,8 +5,10 @@ import { createKeyedLazy, type Html, type HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { afterPaint } from "foldkit/render";
 import { UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
+import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import { noteImageIds } from "../../shared/notes/images.ts";
 import { isReservedTag, normalizeTag, processNoteHashtags } from "../../shared/notes/tags.ts";
+import { GroupRole } from "../../shared/types/groups.ts";
 import {
   HIGHLIGHT_TAG,
   HideAudience,
@@ -95,9 +97,8 @@ export const NotesModel = Schema.Struct({
    *  null again once that connection is released. */
   connectionKey: Schema.NullOr(Schema.String),
   notes: Schema.Array(Note),
-  /** Kept out of `notes`, so nothing but the list of hidden notes shows them. */
+  /** Kept out of `notes`, so only the club dialog lists them. */
   hiddenNotes: Schema.Array(Note),
-  showHidden: Schema.Boolean,
   pendingNoteIds: Schema.Array(Schema.String),
   failedNoteIds: Schema.Array(Schema.String),
   peers: OnlinePeer,
@@ -164,7 +165,6 @@ export const ChoseNoteHiding = m("ChoseNoteHiding", {
   audience: HideAudience,
   hidden: Schema.Boolean,
 });
-export const ToggledHiddenNotes = m("ToggledHiddenNotes");
 /** A `[[n]]` reference in a posted note, followed to the note it names. */
 export const FollowedNoteReference = m("FollowedNoteReference", { seq: Schema.Number });
 export const ChangedNotesScope = m("ChangedNotesScope", { scope: NotesScope });
@@ -196,7 +196,6 @@ export const NotesMessage = Schema.Union([
   MeasuredNotesDock,
   ConfirmedNoteDelete,
   ChoseNoteHiding,
-  ToggledHiddenNotes,
   FollowedNoteReference,
   ChangedNotesScope,
   ChangedNoteFilterInput,
@@ -221,7 +220,7 @@ export type NotesMessage = typeof NotesMessage.Type;
 
 /** The filter row outlasts its icon while it is narrowing or widening the list. */
 const isFiltering = (model: NotesModel): boolean =>
-  model.filterTerms.length > 0 || model.scope === "all-books" || model.showHidden;
+  model.filterTerms.length > 0 || model.scope === "all-books";
 
 export const isNoteFilterOpen = (model: NotesModel): boolean =>
   model.filterOpen || isFiltering(model);
@@ -439,7 +438,6 @@ export const initialNotesModel = (): NotesModel => ({
   connectionKey: null,
   notes: [],
   hiddenNotes: [],
-  showHidden: false,
   pendingNoteIds: [],
   failedNoteIds: [],
   peers: [],
@@ -608,8 +606,6 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
           }),
         ],
       ];
-    case "ToggledHiddenNotes":
-      return [{ ...model, showHidden: !model.showHidden }, []];
     case "FollowedNoteReference": {
       const target = model.notes.find((note) => note.seq === message.seq);
       return target === undefined
@@ -757,7 +753,6 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
           ready: true,
           notes: shown,
           hiddenNotes,
-          showHidden: model.showHidden && hiddenNotes.length > 0,
           pendingNoteIds: message.pendingNoteIds,
           failedNoteIds: message.failedNoteIds,
         },
@@ -826,7 +821,7 @@ export interface NotesViewContext<Message> {
   readonly groupRef: string;
   /** What "show me this passage" means to the workspace around the panel. */
   readonly jumpToHighlight: (highlight: Highlight) => Message;
-  readonly viewer: NoteAuthor & { readonly isOwner: boolean };
+  readonly viewer: NoteAuthor & { readonly role: GroupRole };
   readonly canWrite: boolean;
   /** Absent when the reader has turned avatars off. */
   readonly avatarFor?: (author: NoteAuthor) => AuthorAvatar;
@@ -936,18 +931,17 @@ const avatarHtml = <Message>(
   );
 
 const noteMenuHtml = <Message>(
-  { id: noteId, seq, hiddenBy, hiddenForClub = false }: Note,
+  { id: noteId, seq }: Note,
   canEdit: boolean,
   canDelete: boolean,
   canWrite: boolean,
-  isOwner: boolean,
+  moderates: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
-  const hiding = (audience: HideAudience, isHiddenNow: boolean, text: string) => ({
+  const hide = (audience: HideAudience, text: string) => ({
     text,
-    onClick: ChoseNoteHiding({ noteId, audience, hidden: !isHiddenNow }),
+    onClick: ChoseNoteHiding({ noteId, audience, hidden: true }),
   });
-  const isHiddenByMe = hiddenBy !== undefined;
   return h.div(
     [h.Class("popover")],
     [
@@ -958,16 +952,8 @@ const noteMenuHtml = <Message>(
         [
           [
             canEdit ? { text: "Edit", onClick: StartedNoteEdit({ noteId }) } : null,
-            canEdit || hiddenForClub
-              ? null
-              : hiding("me", isHiddenByMe, isHiddenByMe ? "Unhide" : "Hide"),
-            canEdit || !isOwner
-              ? null
-              : hiding(
-                  "club",
-                  hiddenForClub,
-                  hiddenForClub ? "Unhide for everyone" : "Hide for everyone",
-                ),
+            canEdit ? null : hide("me", "Hide"),
+            canEdit || !moderates ? null : hide("club", "Hide for everyone"),
             canDelete
               ? {
                   text: "Delete note",
@@ -1004,7 +990,7 @@ const noteRowHtml = <Message>(
   sync: NoteSyncMark,
   canEdit: boolean,
   canDelete: boolean,
-  isOwner: boolean,
+  moderates: boolean,
   menu: "actions" | "delete" | null,
   canWrite: boolean,
   showTags: boolean,
@@ -1054,13 +1040,11 @@ const noteRowHtml = <Message>(
             : h.div(
                 [h.Class("note-actions")],
                 [
-                  isHidden(note)
-                    ? null
-                    : buttonView(
-                        h,
-                        { className: "note-reply", onClick: StartedNoteReply({ noteId }) },
-                        ["Reply"],
-                      ),
+                  buttonView(
+                    h,
+                    { className: "note-reply", onClick: StartedNoteReply({ noteId }) },
+                    ["Reply"],
+                  ),
                   h.div(
                     [h.Class("note-more")],
                     [
@@ -1074,7 +1058,7 @@ const noteRowHtml = <Message>(
                         ["⋯"],
                       ),
                       menu === "actions"
-                        ? noteMenuHtml(note, canEdit, canDelete, canWrite, isOwner, h)
+                        ? noteMenuHtml(note, canEdit, canDelete, canWrite, moderates, h)
                         : null,
                       menu === "delete"
                         ? confirmView<Message | NotesMessage>(h, {
@@ -1150,8 +1134,8 @@ const conversationRows = <Message>(
       note,
       failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null,
       isMine,
-      isMine || viewer.isOwner,
-      viewer.isOwner,
+      isMine || viewer.role === GroupRole.Owner,
+      permits(viewer.role, GroupAction.ModerateNotes),
       model.noteMenu?.noteId === note.id ? model.noteMenu.showing : null,
       canWrite,
       showTags,
@@ -1368,34 +1352,21 @@ const filterRowView = <Message>(
     [
       h.div(
         [h.Class("note-scope"), h.Role("group"), h.AriaLabel("Notes scope")],
-        [
-          ...(
-            [
-              ["current-book", "This book"],
-              ["all-books", "All books"],
-            ] as const
-          ).map(([scope, label]) =>
-            buttonView(
-              h,
-              {
-                onClick: ChangedNotesScope({ scope }),
-                attributes: [h.AriaPressed(String(model.scope === scope))],
-              },
-              [label],
-            ),
+        (
+          [
+            ["current-book", "This book"],
+            ["all-books", "All books"],
+          ] as const
+        ).map(([scope, label]) =>
+          buttonView(
+            h,
+            {
+              onClick: ChangedNotesScope({ scope }),
+              attributes: [h.AriaPressed(String(model.scope === scope))],
+            },
+            [label],
           ),
-          model.hiddenNotes.length === 0
-            ? null
-            : buttonView(
-                h,
-                {
-                  className: "note-scope-hidden",
-                  onClick: ToggledHiddenNotes(),
-                  attributes: [h.AriaPressed(String(model.showHidden))],
-                },
-                ["Hidden"],
-              ),
-        ],
+        ),
       ),
       h.div(
         [h.Class("note-filter-entry")],
@@ -1459,11 +1430,10 @@ export const notesView = <Message>(
 ): Html => {
   const { sourceId, jumpToHighlight, bookTitles } = context;
   const allBooks = model.scope === "all-books";
-  const { conversation, contextIds } = filterConversation(
-    model.showHidden ? model.hiddenNotes : model.notes,
-    allBooks ? null : sourceId,
-    { terms: model.filterTerms, mode: model.filterMode },
-  );
+  const { conversation, contextIds } = filterConversation(model.notes, allBooks ? null : sourceId, {
+    terms: model.filterTerms,
+    mode: model.filterMode,
+  });
   const { composer } = model;
   const draftsNew = composer?.kind === "new";
   // A filter can hide the note being edited or answered, but not the words being written.
@@ -1654,3 +1624,61 @@ export const notesDockView = <Message>(
     ],
   );
 };
+
+/** What the viewer no longer sees among the club's notes, each with a way back. */
+export const hiddenNotesView = <Message>(
+  { hiddenNotes }: NotesModel,
+  { groupRef, bookTitles }: { groupRef: string; bookTitles: ReadonlyMap<string, string> },
+  h: HtmlBuilder<Message | NotesMessage>,
+): Html =>
+  hiddenNotes.length === 0
+    ? h.p([h.Class("club-empty")], ["No hidden notes"])
+    : h.ul(
+        [h.Class("club-rows")],
+        hiddenNotes.map((note) => {
+          const passage = notePassage(note);
+          const text = noteText(note);
+          const audience = note.hiddenForClub ? "club" : "me";
+          const title = bookTitles.get(note.sourceId) ?? "Untitled book";
+          return h.li(
+            [h.Key(note.id), h.Class("hidden-note")],
+            [
+              h.div(
+                [h.Class("hidden-note-head")],
+                [
+                  h.div(
+                    [h.Class("group-image-info")],
+                    [
+                      h.span([h.Class("club-row-name")], [note.author.name]),
+                      h.span(
+                        [h.Class("club-row-detail truncate")],
+                        [`${title} · ${formatNoteTimestamp(note.createdAt)}`],
+                      ),
+                    ],
+                  ),
+                  buttonView(
+                    h,
+                    {
+                      className: "text-button",
+                      onClick: ChoseNoteHiding({ noteId: note.id, audience, hidden: false }),
+                    },
+                    [audience === "club" ? "Unhide for everyone" : "Unhide"],
+                  ),
+                ],
+              ),
+              passage === "" ? null : h.p([h.Class("hidden-note-passage")], [passage]),
+              text === ""
+                ? null
+                : noteBodyView(
+                    text,
+                    {
+                      refs: NO_REFERENCES,
+                      onReference: (seq: number) => FollowedNoteReference({ seq }),
+                      imageUrlBase: `/groups/${groupRef}/images`,
+                    },
+                    h,
+                  ),
+            ],
+          );
+        }),
+      );

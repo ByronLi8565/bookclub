@@ -18,6 +18,7 @@ import {
 import {
   changesSeenBy,
   diffNotes,
+  epochSeenBy,
   NOTES_CHANGED,
   type NoteChanges,
   type NoteCursor,
@@ -239,15 +240,13 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   @callable()
   syncNotes(cursor: NoteCursor | null): NoteChanges {
     const { userId: id, role } = this.requireAdmitted();
-    return changesSeenBy(this.changesSince(cursor), { id, role });
+    const isCurrent = cursor?.epoch === epochSeenBy(this.load().epoch, role);
+    return changesSeenBy(this.changesSince(isCurrent ? cursor.rev : null), { id, role });
   }
 
-  private changesSince(cursor: NoteCursor | null): NoteChanges {
+  private changesSince(since: number | null): NoteChanges {
     const book = this.load();
-    if (cursor === null || cursor.epoch !== book.epoch || cursor.rev > book.rev) {
-      return this.everything(book);
-    }
-    const since = cursor.rev;
+    if (since === null || since > book.rev) return this.everything(book);
     return {
       epoch: book.epoch,
       baseRev: since,

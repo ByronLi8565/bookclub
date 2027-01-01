@@ -182,7 +182,7 @@ export async function openClub(page: Page, book: Book = books.pdf) {
 /** The club's own dialog, on one of its pages. */
 export async function openClubDialog(
   page: Page,
-  tab: "People" | "Books" | "Images",
+  tab: "People" | "Books" | "Images" | "Hidden notes",
 ): Promise<Locator> {
   if (page.viewportSize()!.width > 720) await page.getByTitle("Club", { exact: true }).click();
   else {
@@ -311,7 +311,7 @@ export const composer = (page: Page): Locator => page.locator(".note-composer");
 
 export async function chooseNoteAction(
   note: Locator,
-  name: "Edit" | "Delete note" | "Hide" | "Unhide" | "Hide for everyone" | "Unhide for everyone",
+  name: "Edit" | "Delete note" | "Hide" | "Hide for everyone",
 ): Promise<void> {
   await note.getByRole("button", { name: /^More for note/u }).click();
   await note.getByRole("menuitem", { name, exact: true }).click();

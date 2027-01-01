@@ -174,7 +174,7 @@ function applyOp(state: NoteState, op: NoteOp, { author, role }: ApplyContext): 
     }
     case "hide":
       if (!note) return state;
-      if (isAuthor || (op.audience === "club" && !permits(role, GroupAction.HideNoteForClub))) {
+      if (isAuthor || (op.audience === "club" && !moderates)) {
         return NoteRejectionReason.Forbidden;
       }
       return replaceNote(state, hideNote(note, author.id, op));

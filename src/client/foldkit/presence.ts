@@ -49,7 +49,7 @@ const Deletion = Schema.Struct({
   typedTitle: Schema.String,
 });
 
-const PresencePage = Schema.Literals(["people", "books", "images"]);
+const PresencePage = Schema.Literals(["people", "books", "images", "hidden"]);
 
 export const PresenceModel = Schema.Struct({
   groupRef: Schema.String,
@@ -450,6 +450,7 @@ interface PresenceViewContext<Message> {
   /** Null for someone who keeps no marks here. */
   readonly readBooks: ReadonlySet<string> | null;
   readonly hiddenBooks: ReadonlySet<string>;
+  readonly hiddenNotes: Html;
   readonly onMarkBook: (sourceId: string, read: boolean) => Message;
   readonly onOpenBook: (sourceId: string) => Message;
   readonly onAddBook: Message;
@@ -837,6 +838,7 @@ const PRESENCE_TABS = [
   { id: "people", label: "People" },
   { id: "books", label: "Books" },
   { id: "images", label: "Images" },
+  { id: "hidden", label: "Hidden notes" },
 ] as const;
 
 export const presenceView = <Message>(
@@ -850,6 +852,7 @@ export const presenceView = <Message>(
   const body = (): readonly (Html | null)[] => {
     if (page === "people") return [presencePeopleView(model, context, h)];
     if (page === "images") return imagesView(model, context, h);
+    if (page === "hidden") return [context.hiddenNotes];
     return [
       h.ul(
         [h.Class("club-rows")],
@@ -866,7 +869,7 @@ export const presenceView = <Message>(
       return permits(viewerRole, GroupAction.InviteMember) && invite.to.groupRef === model.groupRef
         ? inviteControlsView(invite, h)
         : [];
-    if (page === "images" || !permits(viewerRole, GroupAction.UploadBook)) return [];
+    if (page !== "books" || !permits(viewerRole, GroupAction.UploadBook)) return [];
     return [
       buttonView(h, { className: "primary-button", onClick: context.onAddBook }, ["Add a book"]),
       permits(viewerRole, GroupAction.ManageBackups)

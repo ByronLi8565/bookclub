@@ -13,6 +13,8 @@ div.modal-backdrop[role=presentation]
             "Books"
           button[type=button role=tab aria-selected=false]
             "Images"
+          button[type=button role=tab aria-selected=false]
+            "Hidden notes"
       div.modal-body[role=tabpanel aria-labelledby=modal-tab-books]
         ul.club-rows
           li

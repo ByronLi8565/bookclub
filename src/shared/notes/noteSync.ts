@@ -30,20 +30,26 @@ export const NoteChanges = Schema.Struct({
 });
 export interface NoteChanges extends Schema.Schema.Type<typeof NoteChanges> {}
 
+/** Moderators are sent notes that others are not, so theirs is a history of its
+ *  own: a reader whose role changes starts over instead of keeping the old view. */
+export const epochSeenBy = (epoch: string, role: GroupRole): string =>
+  permits(role, GroupAction.ModerateNotes) ? `${epoch}:moderator` : epoch;
+
 /**
  * `changes` as one reader may see them. A note hidden for the club arrives as
- * removed by everyone but its author and the owner, who can bring it back.
+ * removed by everyone but its author and the moderators, who can bring it back.
  */
 export function changesSeenBy(
   changes: NoteChanges,
   reader: { readonly id: string; readonly role: GroupRole },
 ): NoteChanges {
-  const seesHidden = permits(reader.role, GroupAction.HideNoteForClub);
+  const seesHidden = permits(reader.role, GroupAction.ModerateNotes);
   const withheld = changes.notes.filter(
     (note) => note.hiddenForClub && note.author.id !== reader.id && !seesHidden,
   );
   return {
     ...changes,
+    epoch: epochSeenBy(changes.epoch, reader.role),
     notes: changes.notes
       .filter((note) => !withheld.includes(note))
       .map((note) => noteSeenBy(note, reader.id)),

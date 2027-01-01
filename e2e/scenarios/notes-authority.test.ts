@@ -90,11 +90,6 @@ scenario("Notes · hiding a note changes who is sent it", {}, async (ctx) => {
   const { owner, member: author, group, ref } = await api.clubWithMember("Hiding Club");
   const reader = await api.newIdentity();
   await api.join(reader, ref, await api.inviteLink(owner, ref));
-  const promoted = await api.request(owner, `/groups/${ref}/members/${reader.user.id}/role`, {
-    method: "PUT",
-    body: JSON.stringify({ role: "admin" }),
-  });
-  expect(promoted.status, "the owner makes the reader an admin").toBe(200);
 
   const connect = async (who: typeof owner) => {
     const session = await notes.connect(group.groupId, who);
@@ -133,7 +128,7 @@ scenario("Notes · hiding a note changes who is sent it", {}, async (ctx) => {
 
   for (const session of [readerNotes, authorNotes]) {
     const refused = await hide(session, "club");
-    expect(refused.rejectedOps, "only the owner hides for everyone").toMatchObject([
+    expect(refused.rejectedOps, "members hide only for themselves").toMatchObject([
       { reason: "forbidden" },
     ]);
   }
@@ -146,10 +141,22 @@ scenario("Notes · hiding a note changes who is sent it", {}, async (ctx) => {
   expect(own, "its author still has it").toMatchObject({ body: "spoilers" });
   expect(own, "and is not told").not.toHaveProperty("hiddenForClub");
 
-  await hide(ownerNotes, "club", false);
-  await readerNotes.waitForNote(noteId, { label: "the note comes back" });
+  const promoted = await api.request(owner, `/groups/${ref}/members/${reader.user.id}/role`, {
+    method: "PUT",
+    body: JSON.stringify({ role: "admin" }),
+  });
+  expect(promoted.status, "the owner makes the reader an admin").toBe(200);
+  // Any commit tells an open reader that theirs is now another view of the notes.
+  await authorNotes.addNote("book", "later");
+  const hiddenNote = await readerNotes.waitForNote(noteId, { label: "admins see what is hidden" });
+  expect(hiddenNote.hiddenForClub).toBe(true);
+  expect((await hide(readerNotes, "club", false)).rejectedOps, "admins may unhide").toEqual([]);
+  await readerNotes.waitForNote(noteId, {
+    label: "the note comes back",
+    until: (note) => !note.hiddenForClub,
+  });
   expect(
     readerNotes.notes().map((note) => note.id),
     "in its old place",
-  ).toEqual([noteId, replyId]);
+  ).toEqual([noteId, replyId, expect.any(String)]);
 });

@@ -4,7 +4,12 @@ import { createLazy, type Html, type HtmlBuilder } from "foldkit/html";
 import type { Highlight as NoteHighlight } from "../../shared/types/notes.ts";
 import { m } from "foldkit/message";
 import { ts } from "foldkit/schema";
-import { GroupSummary, Membership, RosterEntry } from "../../shared/types/groups.ts";
+import {
+  type GroupRole,
+  GroupSummary,
+  Membership,
+  RosterEntry,
+} from "../../shared/types/groups.ts";
 import { PublicUser } from "../../shared/http/compatibility.ts";
 import { groupUrlName, publicIdFromGroupUrl } from "../../shared/groupUrls.ts";
 import {
@@ -148,6 +153,7 @@ import {
   makeNotesSubscriptions,
   notesDockView,
   isNoteFilterOpen,
+  hiddenNotesView,
   notesHighlights,
   notesInScope,
   notesView,
@@ -1809,7 +1815,7 @@ const modelToNoteAgentRequirements = (model: Model): Option.Option<NoteAgentRequ
     : Option.some({
         groupId: model.currentGroup.groupId,
         author: { id: model.session.user.id, name: model.session.user.name },
-        isOwner: model.currentGroup.ownerId === model.session.user.id,
+        role: model.membership.role ?? "visitor",
       });
 
 const noteAgentResources = makeNoteAgentResources(modelToNoteAgentRequirements);
@@ -1969,6 +1975,7 @@ const notesContext = (
   groupRef: string,
   viewerId: string,
   group: GroupSummary | null,
+  role: GroupRole,
   canWrite: boolean,
   prefs: Model["settings"]["prefs"]["notes"],
   members: Model["members"],
@@ -1979,11 +1986,7 @@ const notesContext = (
     sourceId,
     groupRef,
     jumpToHighlight,
-    viewer: {
-      id: viewerId,
-      name: membersById.get(viewerId)?.name ?? "You",
-      isOwner: group?.ownerId === viewerId,
-    },
+    viewer: { id: viewerId, name: membersById.get(viewerId)?.name ?? "You", role },
     canWrite,
     showTags: prefs.showHashtags,
     extractTags: prefs.hashtagsAddTags,
@@ -2000,12 +2003,13 @@ const notesContext = (
           };
         }
       : undefined,
-    bookTitles: new Map(
-      (group ? books(group) : []).map(({ id, title }) => [id, title ?? "Untitled book"]),
-    ),
+    bookTitles: bookTitles(group),
     narrow,
   };
 };
+
+const bookTitles = (group: GroupSummary | null): ReadonlyMap<string, string> =>
+  new Map((group ? books(group) : []).map(({ id, title }) => [id, title ?? "Untitled book"]));
 
 const notesPanelView = (
   notes: Model["notes"],
@@ -2055,6 +2059,7 @@ const workspaceLayoutView = (
     groupRef,
     viewerId,
     model.currentGroup,
+    model.membership?.role ?? "visitor",
     model.membership?.isMember === true,
     model.settings.prefs.notes,
     model.members,
@@ -2189,6 +2194,11 @@ const overlayView = (model: Model, h: HtmlBuilder<Message>): Html | null => {
                   ? readBooks(model)
                   : null,
               hiddenBooks: hiddenBooks(model),
+              hiddenNotes: hiddenNotesView(
+                model.notes,
+                { groupRef: groupUrlName(group), bookTitles: bookTitles(group) },
+                h,
+              ),
               onMarkBook: (sourceId, read) => MarkedBook({ sourceId, read }),
               onOpenBook: (sourceId) => SelectedBook({ sourceId }),
               onAddBook: InvokedUserCommand({ id: "club.upload" }),

@@ -59,6 +59,7 @@
 }
 
 .club-row-name {
+  overflow-wrap: anywhere;
   font-size: var(--font-md);
   font-weight: 700;
 }
@@ -77,7 +78,8 @@
 }
 
 .person-row,
-.group-image-row {
+.group-image-row,
+.hidden-note-head {
   position: relative;
   display: flex;
   align-items: center;
@@ -226,6 +228,14 @@
   position: relative;
   display: flex;
   gap: 16px;
+}
+
+.hidden-note-passage {
+  margin: 8px 0;
+  border-left: var(--line-thin);
+  padding-left: 9px;
+  color: var(--color-quiet);
+  font-size: var(--font-sm);
 }
 
 .group-image-preview {

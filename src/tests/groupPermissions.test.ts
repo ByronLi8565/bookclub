@@ -16,7 +16,6 @@ const OWNER = Object.values(GroupAction);
 const OWNER_ONLY = new Set<GroupAction>([
   GroupAction.ChangeAdminRole,
   GroupAction.ManageBackups,
-  GroupAction.HideNoteForClub,
   GroupAction.DeleteClub,
 ]);
 const ADMIN = OWNER.filter((action) => !OWNER_ONLY.has(action));

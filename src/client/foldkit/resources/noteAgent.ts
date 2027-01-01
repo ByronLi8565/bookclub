@@ -11,7 +11,7 @@ import { m } from "foldkit/message";
 import type { NoteAgent, OnlinePeer } from "../../../server/state/NoteAgent.ts";
 import type { NoteState } from "../../../shared/notes/noteState.ts";
 import { NOTES_CHANGED, NoteChanges } from "../../../shared/notes/noteSync.ts";
-import { GroupRole, GroupRoleSchema } from "../../../shared/types/groups.ts";
+import { GroupRoleSchema } from "../../../shared/types/groups.ts";
 import { NoteAuthor, type Note, type NoteOp } from "../../../shared/types/notes.ts";
 import { apiOrigin, isNative, loadSessionToken } from "../../logic/net/api.ts";
 import { NoteStore } from "../../logic/notes/noteStore.ts";
@@ -20,7 +20,7 @@ import { NoteStore } from "../../logic/notes/noteStore.ts";
 export const NoteAgentRequirements = Schema.Struct({
   groupId: Schema.String,
   author: NoteAuthor,
-  isOwner: Schema.Boolean,
+  role: GroupRoleSchema,
 });
 export type NoteAgentRequirements = typeof NoteAgentRequirements.Type;
 
@@ -111,7 +111,7 @@ const scopedQueue = <A>(capacity: number) =>
 export const acquireNoteAgent = ({
   groupId,
   author,
-  isOwner,
+  role,
 }: NoteAgentRequirements): Effect.Effect<NoteAgentConnection, never, Scope.Scope> =>
   Effect.gen(function* () {
     const events = yield* scopedQueue<NoteAgentMessage>(EVENT_BUFFER);
@@ -125,11 +125,7 @@ export const acquireNoteAgent = ({
     };
 
     const store = yield* Effect.acquireRelease(
-      NoteStore.open(
-        groupId,
-        { author, role: isOwner ? GroupRole.Owner : GroupRole.Member },
-        (view) => publish(ChangedNotes(view)),
-      ),
+      NoteStore.open(groupId, { author, role }, (view) => publish(ChangedNotes(view))),
       (opened) => opened.release(),
     );
     const socket = yield* Effect.acquireRelease(

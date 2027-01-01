@@ -8,7 +8,6 @@ import {
   connectNotes,
   eventually,
   openClubDialog,
-  openNoteFilter,
   openWorkspace,
   seedWorkspace,
   switchBook,
@@ -197,11 +196,11 @@ test("Collaboration · a note hidden by a reader or by the owner leaves the righ
   await expect(ownersNote, "it stays hidden").toHaveCount(0);
   await expect(noteOn(page, "Written by the owner")).toBeVisible();
 
-  await openNoteFilter(readerPage);
-  const hiddenNotes = readerPage.getByRole("button", { name: "Hidden", exact: true });
-  await hiddenNotes.click();
-  await chooseNoteAction(ownersNote, "Unhide");
-  await expect(hiddenNotes, "with nothing hidden the list goes back").toHaveCount(0);
+  const readerDialog = await openClubDialog(readerPage, "Hidden notes");
+  await expect(readerDialog).toContainText("Written by the owner");
+  await readerDialog.getByRole("button", { name: "Unhide", exact: true }).click();
+  await expect(readerDialog).toContainText("No hidden notes");
+  await readerDialog.getByLabel("close").click();
   await expect(ownersNote).toBeVisible();
 
   const readersNote = noteOn(page, "Written by the reader");
@@ -209,9 +208,8 @@ test("Collaboration · a note hidden by a reader or by the owner leaves the righ
   await expect(readersNote).toHaveCount(0);
   await expect(noteOn(readerPage, "Written by the reader"), "its author keeps it").toBeVisible();
 
-  await openNoteFilter(page);
-  await page.getByRole("button", { name: "Hidden", exact: true }).click();
-  await chooseNoteAction(readersNote, "Unhide for everyone");
-  await expect(noteOn(page, "Written by the owner")).toBeVisible();
+  const dialog = await openClubDialog(page, "Hidden notes");
+  await dialog.getByRole("button", { name: "Unhide for everyone" }).click();
+  await dialog.getByLabel("close").click();
   await expect(readersNote).toBeVisible();
 });
