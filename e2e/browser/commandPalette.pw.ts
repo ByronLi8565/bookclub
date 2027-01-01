@@ -185,7 +185,7 @@ test("Commands · usage ranking survives reload while a search still finds the r
 }) => {
   await authenticateContext(page.context(), "command-history");
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   const assertHealthy = watchForUnexpectedBrowserFailures(page);
   for (let count = 0; count < 2; count += 1) {
     await runCommand(page, "settings", "Settings");
@@ -195,7 +195,7 @@ test("Commands · usage ranking survives reload while a search still finds the r
   await runCommand(page, "release log", "About and release log");
   await page.keyboard.press("Escape");
   await page.reload();
-  await expect(page.getByRole("button", { name: "settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await page.keyboard.press("Meta+k");
   await expect(palette(page).getByRole("option").first()).toHaveAccessibleName("Settings");
   await search(page).fill("release log");

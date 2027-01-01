@@ -11,11 +11,15 @@ export const ReadingPositionOpenPolicy = Schema.Literals(["prefer-local", "prefe
 // (wide enough viewport); otherwise it falls back to a single page.
 export const PdfPageLayout = Schema.Union([Schema.Literal("single"), Schema.Literal("auto")]);
 
+/** The room left around the words, in either kind of book. */
+export const Margins = Schema.Literals(["narrow", "medium", "wide"]);
+
 const ReaderPrefs = Schema.Struct({
   smartArrows: SmartArrows,
   readingPositionOpenPolicy: ReadingPositionOpenPolicy,
   pdfPageLayout: PdfPageLayout,
   showProgress: Schema.Boolean,
+  margins: Margins,
 });
 
 const NotesPrefs = Schema.Struct({
@@ -25,10 +29,11 @@ const NotesPrefs = Schema.Struct({
 });
 
 export const UserPrefs = Schema.Struct({
-  // An installed app from before this preference still saves without it.
+  // An installed app from before these preferences still saves without them.
   reader: ReaderPrefs.mapFields((fields) => ({
     ...fields,
     showProgress: fields.showProgress.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    margins: fields.margins.pipe(Schema.withDecodingDefaultKey(Effect.succeed("medium" as const))),
   })),
   notes: NotesPrefs,
   appearance: Appearance,
@@ -45,6 +50,7 @@ export const SetUserPrefsRequest = Schema.Struct({ prefs: UserPrefs });
 
 export type SmartArrows = typeof SmartArrows.Type;
 export type ReadingPositionOpenPolicy = typeof ReadingPositionOpenPolicy.Type;
+export type Margins = typeof Margins.Type;
 export type PdfPageLayout = typeof PdfPageLayout.Type;
 export interface UserPrefs extends Schema.Schema.Type<typeof UserPrefs> {}
 export interface UserPrefsPatch extends Schema.Schema.Type<typeof UserPrefsPatch> {}
@@ -55,6 +61,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
     readingPositionOpenPolicy: "prefer-sync",
     pdfPageLayout: "single",
     showProgress: false,
+    margins: "medium",
   },
   notes: { showAvatars: true, hashtagsAddTags: true, showHashtags: true },
   appearance: DEFAULT_APPEARANCE,

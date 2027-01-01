@@ -18,14 +18,14 @@ import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts
 import { downloadFile } from "../logic/files/browserDownload.ts";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import { isNative } from "../logic/net/api.ts";
-import { buttonView } from "./button.ts";
-import { confirmRowView } from "./confirmRow.ts";
+import { buttonView, named } from "./button.ts";
+import { confirmView } from "./confirm.ts";
 import { peopleIconView } from "./icons.ts";
 import { type InviteMessage, type InviteModel, inviteControlsView } from "./invite.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalTabsView, modalView, tabPanelAttributes } from "./modal.ts";
-import { radioMenuView } from "./radioMenu.ts";
+import { menuView } from "./menu.ts";
 import { sessionImageView } from "./sessionImage.ts";
 import { type SettingsMessage, type SettingsModel, backupControlsView } from "./settings.ts";
 import { type RaisedToast, errorToast } from "./toast.ts";
@@ -61,7 +61,9 @@ export const PresenceModel = Schema.Struct({
   deletingId: Schema.NullOr(Schema.String),
   downloadingSourceIds: Schema.Array(Schema.String),
   images: Schema.NullOr(Schema.Array(GroupImage)),
-  imageError: Schema.NullOr(Schema.String),
+  imagesFailed: Schema.Boolean,
+  /** The image whose delete is being asked about. */
+  imageDelete: Schema.NullOr(Schema.String),
   visibleImages: Schema.Array(Schema.String),
 });
 export type PresenceModel = typeof PresenceModel.Type;
@@ -77,7 +79,8 @@ export const initialPresenceModel = (groupRef = ""): PresenceModel => ({
   deletingId: null,
   downloadingSourceIds: [],
   images: null,
-  imageError: null,
+  imagesFailed: false,
+  imageDelete: null,
   visibleImages: [],
 });
 
@@ -110,11 +113,12 @@ const FAILURES = {
   role: ["Role change failed", "Couldn't change that member's role."],
   details: ["Save failed", "Couldn't save that book."],
   delete: ["Delete failed", "Couldn't delete that book."],
+  image: ["Delete failed", "Couldn't delete that image."],
   download: ["Download failed", "Couldn't download that book."],
 } as const;
 export const FailedClubChange = m("FailedClubChange", {
   ...OfClub,
-  change: Schema.Literals(["role", "details", "delete", "download"]),
+  change: Schema.Literals(["role", "details", "delete", "image", "download"]),
   sourceId: Schema.NullOr(Schema.String),
 });
 
@@ -123,15 +127,9 @@ export const LoadedGroupImages = m("LoadedGroupImages", {
   images: Schema.NullOr(Schema.Array(GroupImage)),
 });
 const ToggledImagePreview = m("ToggledImagePreview", { imageId: Schema.String });
-const RequestedImageDelete = m("RequestedImageDelete", {
-  imageId: Schema.String,
-  index: Schema.Number,
-});
+const AskedImageDelete = m("AskedImageDelete", { imageId: Schema.NullOr(Schema.String) });
+const ConfirmedImageDelete = m("ConfirmedImageDelete", { imageId: Schema.String });
 export const DeletedGroupImage = m("DeletedGroupImage", { ...OfClub, imageId: Schema.String });
-export const KeptGroupImage = m("KeptGroupImage", {
-  ...OfClub,
-  error: Schema.NullOr(Schema.String),
-});
 
 const PresenceMessage = Schema.Union([
   OpenedPresence,
@@ -152,9 +150,9 @@ const PresenceMessage = Schema.Union([
   FailedClubChange,
   LoadedGroupImages,
   ToggledImagePreview,
-  RequestedImageDelete,
+  AskedImageDelete,
+  ConfirmedImageDelete,
   DeletedGroupImage,
-  KeptGroupImage,
 ]);
 export type PresenceMessage = typeof PresenceMessage.Type;
 
@@ -184,17 +182,13 @@ const LoadGroupImages = Command.define("LoadGroupImages", {
 });
 
 const DeleteGroupImage = Command.define("DeleteGroupImage", {
-  args: { ...OfClub, imageId: Schema.String, index: Schema.Number },
-  messages: [DeletedGroupImage, KeptGroupImage],
-  execute: ({ groupRef, imageId, index }) =>
-    Effect.suspend(() =>
-      globalThis.confirm(`Delete image ${index + 1} from this club and all notes?`)
-        ? requestApi(
-            (client) => client.groups.deleteImage({ params: { groupRef, imageId } }),
-            () => DeletedGroupImage({ groupRef, imageId }),
-            () => KeptGroupImage({ groupRef, error: "Could not delete image." }),
-          )
-        : Effect.succeed(KeptGroupImage({ groupRef, error: null })),
+  args: { ...OfClub, imageId: Schema.String },
+  messages: [DeletedGroupImage, FailedClubChange],
+  execute: ({ groupRef, imageId }) =>
+    requestApi(
+      (client) => client.groups.deleteImage({ params: { groupRef, imageId } }),
+      () => DeletedGroupImage({ groupRef, imageId }),
+      () => FailedClubChange({ groupRef, change: "image", sourceId: null }),
     ),
 });
 
@@ -269,6 +263,7 @@ const settledFailure = (
         ? { ...model, tools: { ...model.tools, saving: false } }
         : model;
     case "delete":
+    case "image":
       return { ...model, deletingId: null };
     case "download":
       return withoutDownload(model, sourceId);
@@ -356,14 +351,7 @@ export const updatePresence = (model: PresenceModel, message: PresenceMessage): 
     case "DeletedBook":
       return [{ ...model, deletingId: null, bookDelete: null }, []];
     case "LoadedGroupImages":
-      return [
-        {
-          ...model,
-          images: message.images,
-          imageError: message.images === null ? "Could not load images." : null,
-        },
-        [],
-      ];
+      return [{ ...model, images: message.images, imagesFailed: message.images === null }, []];
     case "ToggledImagePreview":
       return [
         {
@@ -374,11 +362,13 @@ export const updatePresence = (model: PresenceModel, message: PresenceMessage): 
         },
         [],
       ];
-    case "RequestedImageDelete": {
-      const { imageId, index } = message;
+    case "AskedImageDelete":
+      return [{ ...model, imageDelete: message.imageId }, []];
+    case "ConfirmedImageDelete": {
+      const { imageId } = message;
       return [
         { ...model, deletingId: imageId },
-        [DeleteGroupImage({ groupRef: model.groupRef, imageId, index })],
+        [DeleteGroupImage({ groupRef: model.groupRef, imageId })],
       ];
     }
     case "DeletedGroupImage":
@@ -386,13 +376,11 @@ export const updatePresence = (model: PresenceModel, message: PresenceMessage): 
         {
           ...model,
           deletingId: null,
+          imageDelete: null,
           images: model.images?.filter((image) => image.id !== message.imageId) ?? null,
-          imageError: null,
         },
         [],
       ];
-    case "KeptGroupImage":
-      return [{ ...model, deletingId: null, imageError: message.error }, []];
   }
 };
 
@@ -477,28 +465,34 @@ const roleControlView = <Message>(
   return h.div(
     [h.Class("invite-person-role-control")],
     [
-      radioMenuView(h, {
-        value: person.role,
-        options: roles.map((role) => ({ value: role, label: ROLE_LABELS[role] })),
-        open: model.openRoleMenuId === person.id,
-        label: `Change role for ${person.name}`,
-        triggerClassName: "invite-person-role",
-        disabled: model.savingRole,
-        onToggle: ToggledRoleMenu({ memberId: person.id }),
-        onSelect: (role) => ChoseRoleChange({ roleChange: { memberId: person.id, role } }),
-      }),
+      buttonView(
+        h,
+        {
+          className: "invite-person-role",
+          ...named(`Change role for ${person.name}`),
+          disabled: model.savingRole,
+          onClick: ToggledRoleMenu({ memberId: person.id }),
+          attributes: [h.AriaHasPopup("menu"), h.AriaExpanded(model.openRoleMenuId === person.id)],
+        },
+        [ROLE_LABELS[person.role], h.span([h.AriaHidden(true)], [" \u25BE"])],
+      ),
+      model.openRoleMenuId === person.id
+        ? menuView<Message | PanelMessage>(h, `Role for ${person.name}`, [
+            roles.map((role) => ({
+              text: ROLE_LABELS[role],
+              checked: role === person.role,
+              onClick: ChoseRoleChange({ roleChange: { memberId: person.id, role } }),
+            })),
+          ])
+        : null,
       pending === null || pending === person.role
         ? null
-        : confirmRowView(h, {
-            className: "delete-confirm",
-            ariaLabel: "Confirm role change",
-            prompt: [`Make ${person.name} ${pending === GroupRole.Admin ? "an" : "a"} ${pending}?`],
-            cancel: { title: "Cancel", message: ChoseRoleChange({ roleChange: null }) },
-            confirm: {
-              title: `Make ${pending}`,
-              message: ConfirmedRoleChange(),
-              disabled: model.savingRole,
-            },
+        : confirmView<Message | PanelMessage>(h, {
+            prompt: `Make ${person.name} ${pending === GroupRole.Admin ? "an" : "a"} ${pending}?`,
+            action: `Make ${pending}`,
+            disabled: model.savingRole,
+            onConfirm: ConfirmedRoleChange(),
+            onCancel: ChoseRoleChange({ roleChange: null }),
           }),
     ],
   );
@@ -682,6 +676,29 @@ const bookRowView = <Message>(
             download,
             h,
           ),
+      model.bookDelete?.sourceId === sourceId
+        ? confirmView<Message | PanelMessage>(
+            h,
+            {
+              prompt: "Type the title to delete this book and all its notes.",
+              action: "Delete book",
+              disabled: model.bookDelete.typedTitle !== title || model.deletingId !== null,
+              onConfirm: SubmittedBookDelete(),
+              onCancel: ChangedBookDelete({ bookDelete: null }),
+            },
+            [
+              h.input([
+                h.AriaLabel("Title"),
+                h.Placeholder(title),
+                h.Value(model.bookDelete.typedTitle),
+                h.Autocomplete("off"),
+                h.OnInput((typedTitle) =>
+                  ChangedBookDelete({ bookDelete: { sourceId, title, typedTitle } }),
+                ),
+              ]),
+            ],
+          )
+        : null,
     ],
   );
 };
@@ -691,13 +708,10 @@ const imagesView = <Message>(
   context: PresenceViewContext<Message>,
   h: HtmlBuilder<Message | PanelMessage>,
 ): readonly (Html | null)[] => [
-  model.imageError === null
-    ? null
-    : h.p([h.Class("club-empty"), h.Role("status")], [model.imageError]),
   model.images === null
-    ? model.imageError === null
-      ? loadingView(h, "loading--settings-detail")
-      : null
+    ? model.imagesFailed
+      ? h.p([h.Class("club-empty"), h.Role("status")], ["Couldn't load images."])
+      : loadingView(h, "loading--settings-detail")
     : model.images.length === 0
       ? h.p([h.Class("club-empty")], ["No images yet"])
       : h.ul(
@@ -736,10 +750,19 @@ const imagesView = <Message>(
                             className: "text-button text-button--danger",
                             ariaLabel: `Delete image ${index + 1}`,
                             disabled: model.deletingId !== null,
-                            onClick: RequestedImageDelete({ imageId: image.id, index }),
+                            onClick: AskedImageDelete({ imageId: image.id }),
                           },
                           ["Delete"],
                         )
+                      : null,
+                    model.imageDelete === image.id
+                      ? confirmView<Message | PanelMessage>(h, {
+                          prompt: "Delete this image from every note?",
+                          action: "Delete image",
+                          disabled: model.deletingId !== null,
+                          onConfirm: ConfirmedImageDelete({ imageId: image.id }),
+                          onCancel: AskedImageDelete({ imageId: null }),
+                        })
                       : null,
                   ],
                 ),
@@ -759,52 +782,6 @@ const imagesView = <Message>(
         ),
 ];
 
-const bookDeleteModalView = <Message>(
-  model: PresenceModel,
-  pending: typeof BookDelete.Type,
-  h: HtmlBuilder<Message | PanelMessage>,
-): Html => {
-  const deleting = model.deletingId === pending.sourceId;
-  const cancel = ChangedBookDelete({ bookDelete: null });
-
-  return modalView({ title: "Delete book", onClose: cancel }, h, [
-    h.form(
-      [h.Class("modal-body book-delete"), h.OnSubmit(SubmittedBookDelete())],
-      [
-        h.p(
-          [],
-          [
-            h.strong([], [pending.title]),
-            " and all of its notes will be deleted for everyone. This cannot be undone.",
-          ],
-        ),
-        h.label([h.For("book-delete-title")], ["Type the title to confirm"]),
-        h.input([
-          h.Id("book-delete-title"),
-          h.Value(pending.typedTitle),
-          h.Autocomplete("off"),
-          h.Autofocus(true),
-          h.OnInput((typedTitle) => ChangedBookDelete({ bookDelete: { ...pending, typedTitle } })),
-        ]),
-        h.div(
-          [h.Class("delete-confirm-actions")],
-          [
-            buttonView(h, { disabled: deleting, onClick: cancel }, ["Cancel"]),
-            h.button(
-              [
-                h.Type("submit"),
-                h.Class("primary-button"),
-                h.Disabled(pending.typedTitle !== pending.title || deleting),
-              ],
-              [deleting ? "Deleting…" : "Delete book and notes"],
-            ),
-          ],
-        ),
-      ],
-    ),
-  ]);
-};
-
 const PRESENCE_TABS = [
   { id: "people", label: "People" },
   { id: "books", label: "Books" },
@@ -816,8 +793,7 @@ export const presenceView = <Message>(
   context: PresenceViewContext<Message>,
   h: HtmlBuilder<Message | PanelMessage>,
 ): Html => {
-  const { bookDelete, page } = model;
-  if (bookDelete !== null) return bookDeleteModalView(model, bookDelete, h);
+  const { page } = model;
   const { group, invite, viewerRole } = context;
 
   const body = (): readonly (Html | null)[] => {

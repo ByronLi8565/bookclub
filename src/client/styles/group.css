@@ -49,6 +49,7 @@
   padding: 0;
 
   & > li {
+    position: relative;
     padding: 12px 0;
   }
 
@@ -77,6 +78,7 @@
 
 .person-row,
 .group-image-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -90,40 +92,13 @@
 .invite-person-role-control {
   position: relative;
 
-  & .book-menu {
-    max-width: none;
-  }
-
   & .invite-person-role {
-    display: flex;
-    align-items: center;
-    gap: 6px;
     min-height: 36px;
     border: var(--line-thin);
     padding: 4px 10px;
 
     &:not(:hover) {
       color: var(--color-text);
-    }
-  }
-
-  & .book-menu-arrow {
-    padding: 0;
-  }
-
-  & .book-menu-list {
-    right: 0;
-    left: auto;
-    min-width: 140px;
-    box-shadow: var(--shadow-sm);
-  }
-
-  & .book-menu-item {
-    min-height: 36px;
-    font-size: var(--font-sm);
-
-    &.is-active::after {
-      content: " ✓";
     }
   }
 }
@@ -146,9 +121,8 @@
   margin-top: 12px;
 }
 
-/* Upwards, since it is asked from the foot of a dialog. */
-.invite-confirm {
-  inset: auto auto calc(100% + 6px) 0;
+.invite-share .confirm {
+  inset-inline: 0 auto;
 }
 
 .book-row {
@@ -243,37 +217,9 @@
 }
 
 .backup-actions {
+  position: relative;
   display: flex;
   gap: 16px;
-}
-
-.backup-question {
-  display: grid;
-  order: -1;
-  gap: 6px;
-  width: 100%;
-  border-bottom: var(--line-hair);
-  padding-bottom: 14px;
-
-  & span {
-    font-size: 13px;
-    color: var(--color-quiet);
-  }
-}
-
-.modal-body.book-delete {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-
-  & p {
-    margin: 0;
-    line-height: 1.5;
-  }
-
-  & label {
-    font-weight: 700;
-  }
 }
 
 .group-image-preview {
@@ -299,8 +245,7 @@
   }
 
   .presence-indicator,
-  .invite-person-role-control .invite-person-role,
-  .invite-person-role-control .book-menu-item {
+  .invite-person-role-control .invite-person-role {
     min-height: var(--control-min);
   }
 }

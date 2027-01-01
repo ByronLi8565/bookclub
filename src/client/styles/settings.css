@@ -1,4 +1,5 @@
 .settings-item {
+  position: relative;
   padding: 16px 0;
 
   & + .settings-item {

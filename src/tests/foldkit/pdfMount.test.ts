@@ -81,6 +81,7 @@ function openReader(openDocument: () => Promise<PDFDocumentProxy>) {
     groupRef: "club-abc123",
     initialPage: 1,
     layout: "single",
+    margins: "medium",
     colors: { background: "#ffffff", text: "#000000" },
   });
   const { dispose } = Runtime.embed(

@@ -12,7 +12,7 @@ import {
   quoteForRange,
   type SearchMatch,
 } from "../../logic/notes/highlights.ts";
-import { PdfPageLayout } from "../../../shared/types/userPrefs.ts";
+import { Margins, PdfPageLayout } from "../../../shared/types/userPrefs.ts";
 import { QuoteSelector, type HighlightAnchor } from "../../../shared/types/notes.ts";
 import {
   epubPageCount,
@@ -127,6 +127,7 @@ const OpenEpub = Schema.Struct({
   groupRef: Schema.String,
   initialCfi: Schema.NullOr(Schema.String),
   layout: PdfPageLayout,
+  margins: Margins,
   fontSizePoints: Schema.Number,
   colors: EpubColors,
 });
@@ -134,8 +135,17 @@ type OpenEpub = typeof OpenEpub.Type;
 
 const spreadOf = (layout: PdfPageLayout): string => (layout === "auto" ? "auto" : "none");
 
+/** Beyond the 20px epub.js keeps above and below the text. */
+const MARGIN_ABOVE_PX = { narrow: 0, medium: 12, wide: 44 } as const;
+const GAP_SHARE = { narrow: 1 / 24, medium: 1 / 12, wide: 1 / 6 } as const;
+
+/** The room between two pages, half of which stands at either edge. */
+const gapOf = (margins: Margins, width: number): number =>
+  2 * Math.floor((width * GAP_SHARE[margins]) / 2);
+
 const sameLayout = (a: EpubLayout, b: EpubLayout): boolean =>
   a.spread === b.spread &&
+  a.gap === b.gap &&
   a.fontSize === b.fontSize &&
   a.width === b.width &&
   a.height === b.height;
@@ -223,10 +233,11 @@ function applyEpubTheme(rendition: Rendition, colors: EpubColors): void {
 /** One open book: its epub.js Book and Rendition, until `destroy`. */
 export function openEpub(
   createBook: typeof ePub,
-  element: Element,
+  host: Element,
   {
     sourceId,
     layout: firstLayout,
+    margins: firstMargins,
     fontSizePoints,
     colors,
   }: Omit<OpenEpub, "groupRef" | "initialCfi">,
@@ -237,17 +248,24 @@ export function openEpub(
   const emit = (message: EpubMountMessage): void => {
     if (!destroyed) publish(message);
   };
+  // epub.js sizes its pages to the element it is given, so the margins above and
+  // below them are the space around that.
+  const element = document.createElement("div");
+  element.style.cssText = `position:absolute;inset:${MARGIN_ABOVE_PX[firstMargins]}px 0;`;
+  host.appendChild(element);
   const book = createBook();
   // epub.js leaves `loaded.navigation` pending for good when the contents file is
   // missing, and opening waits for it. The contents only suggest where to start.
   const loadNavigation = book.loadNavigation.bind(book);
   book.loadNavigation = (packaging) => loadNavigation(packaging).catch(() => book.navigation);
+  // SAFETY: epub.js hands every setting to its manager, which reads `gap`; its declaration omits it.
   const rendition = book.renderTo(element, {
     width: "100%",
     height: "100%",
     flow: "paginated",
     spread,
-  });
+    gap: gapOf(firstMargins, element.clientWidth),
+  } as Parameters<Book["renderTo"]>[1]);
   // epub.js already waits for a frame before reporting the final location.
   // Its command queue can advance as soon as the preceding task completes.
   rendition.q.tick = queueMicrotask;
@@ -357,6 +375,8 @@ export function openEpub(
       on(event: "resize", listener: () => void): void;
       container: HTMLElement;
       layout: { delta: number };
+      settings: { gap: number };
+      _stageSize?: unknown;
       scrollBy(x: number, y: number, silent: boolean): void;
     };
     reportLocation(): Promise<void>;
@@ -461,13 +481,14 @@ export function openEpub(
   // highlight: epub.js re-injects each registered annotation, from the reflowed
   // text's geometry, whenever it renders a view.
   let wantedSpread = spread;
+  let wantedMargins = firstMargins;
   let wantedFontSize = fontSizePoints;
   let drawnLayout: EpubLayout | null = null;
   let redrawRequired = false;
   let measureSeq = 0;
 
   const countPages = async (layout: EpubLayout, superseded: () => boolean) => {
-    const key = `${sourceId}:${Math.round(layout.width)}x${Math.round(layout.height)}:${layout.fontSize}:${layout.spread}`;
+    const key = `${sourceId}:${Math.round(layout.width)}x${Math.round(layout.height)}:${layout.fontSize}:${layout.spread}:${layout.gap}`;
     const counted =
       getCachedEpubPagination(key) ?? (await measureEpubPagination(book, layout, superseded));
     if (counted === null || superseded()) return;
@@ -487,12 +508,14 @@ export function openEpub(
     // A layout change can also move the reader pane's width, and the real
     // workspace animates it: let Foldkit patch the DOM and the pane settle
     // before epub.js measures its stage.
+    element.style.inset = `${MARGIN_ABOVE_PX[wantedMargins]}px 0`;
     await nextFrames();
     const pane = element.closest(".split-pane");
     if (pane) await Promise.allSettled(pane.getAnimations().map((animation) => animation.finished));
     if (!(await ready) || destroyed || !renditionState.manager) return;
     const next = {
       spread: wantedSpread,
+      gap: gapOf(wantedMargins, element.clientWidth),
       fontSize: wantedFontSize,
       width: element.clientWidth,
       height: element.clientHeight,
@@ -500,7 +523,10 @@ export function openEpub(
     if (next.width <= 0 || next.height <= 0) return;
     if (!redrawRequired && drawnLayout !== null && sameLayout(drawnLayout, next)) return;
     const target = focus ?? placeNow()?.cfi ?? lastTarget;
+    renditionState.manager.settings.gap = next.gap;
     if (next.spread !== drawnLayout?.spread) rendition.spread(next.spread);
+    // epub.js lays nothing out again at a size it has already seen.
+    if (next.gap !== drawnLayout?.gap) delete renditionState.manager._stageSize;
     if (next.fontSize !== drawnLayout?.fontSize) fontSize.set(next.fontSize);
     rendition.resize(next.width, next.height);
     if (target) await display(target);
@@ -565,6 +591,7 @@ export function openEpub(
             lastTarget = placeNow()?.cfi ?? target;
             drawnLayout = {
               spread,
+              gap: gapOf(firstMargins, element.clientWidth),
               fontSize: fontSizePoints,
               width: element.clientWidth,
               height: element.clientHeight,
@@ -665,8 +692,9 @@ export function openEpub(
     },
     syncHighlights,
     setSearchHighlight,
-    setLayout(next: PdfPageLayout): Promise<void> {
+    setLayout(next: PdfPageLayout, margins: Margins): Promise<void> {
       wantedSpread = spreadOf(next);
+      wantedMargins = margins;
       return relayout();
     },
     destroy(): void {
@@ -678,7 +706,7 @@ export function openEpub(
       // The replacement Mount may acquire before epub.js is safe to destroy.
       // Release the old session's visible DOM immediately so two renditions
       // can never share the reader while its handles finish asynchronously.
-      element.replaceChildren();
+      element.remove();
       // Neither half of epub.js can be torn down while the book is still
       // opening.
       //
@@ -781,7 +809,8 @@ export function makeEpubMount(
     goToPage: (page: number) => onLiveSession((session) => session.goToPage(page)),
     chapters: Effect.sync(() => live.get()?.chapters() ?? []),
     setFontSize: (points: number) => onLiveSession((session) => session.setFontSize(points)),
-    setLayout: (layout: PdfPageLayout) => onLiveSession((session) => session.setLayout(layout)),
+    setLayout: (layout: PdfPageLayout, margins: Margins) =>
+      onLiveSession((session) => session.setLayout(layout, margins)),
     setColors: (colors: EpubColors) => withLiveSession((session) => session.setColors(colors)),
     dismissSelection: withLiveSession((session) => session.clearSelection()),
     syncHighlights: (highlights: readonly { id: string; anchor: HighlightAnchor }[]) =>

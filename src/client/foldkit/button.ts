@@ -22,3 +22,6 @@ export const buttonView = <Message>(
   if (disabled !== undefined) own.push(h.Disabled(disabled));
   return h.button([...own, ...attributes], children);
 };
+
+/** For a button that shows a sign instead of words. */
+export const named = (text: string) => ({ title: text, ariaLabel: text });

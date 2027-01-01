@@ -28,16 +28,8 @@ const infoCardView = <Message>(
     [h.Class("note")],
     [
       h.div(
-        [h.Class("note-header")],
-        [
-          h.div(
-            [h.Class("note-head")],
-            [
-              h.span([h.Class("note-seq")], [String(seq)]),
-              h.div([h.Class("quote truncate")], [title]),
-            ],
-          ),
-        ],
+        [h.Class("note-head")],
+        [h.span([h.Class("note-seq")], [String(seq)]), h.strong([h.Class("truncate")], [title])],
       ),
       body === "" ? null : noteBodyView(body, { refs: NO_REFS }, h),
     ],

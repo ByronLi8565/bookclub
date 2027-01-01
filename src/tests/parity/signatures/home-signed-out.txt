@@ -1,7 +1,9 @@
 div.home
   div.home-top-buttons
-    button.home-info-button[type=button aria-label=open info title=About & release log]
-      "i"
+    button.tool[type=button aria-label=About title=About]
+      svg[aria-hidden]
+        path
+        path
   div.home-card
     section.home-leaf
       h1.home-title

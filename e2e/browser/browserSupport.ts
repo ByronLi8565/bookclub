@@ -196,7 +196,9 @@ export async function openClubDialog(
 
 /** A club keeps settings in its menu; home shows the button itself. */
 export async function clickSettings(page: Page): Promise<void> {
-  const opener = page.locator('.topbar [title="More"], .home-settings-button').first();
+  const opener = page
+    .locator('.topbar [title="More"], .home-top-buttons [title="Settings"]')
+    .first();
   await opener.click();
   const item = page.getByRole("menuitem", { name: "Settings" });
   if ((await opener.getAttribute("title")) === "More") await item.click();
@@ -309,7 +311,7 @@ export const composer = (page: Page): Locator => page.locator(".note-composer");
 
 export async function chooseNoteAction(note: Locator, name: "Edit" | "Delete note"): Promise<void> {
   await note.getByRole("button", { name: /^More for note/u }).click();
-  await note.getByRole("button", { name, exact: true }).click();
+  await note.getByRole("menuitem", { name, exact: true }).click();
 }
 
 export async function openNoteFilter(page: Page): Promise<Locator> {

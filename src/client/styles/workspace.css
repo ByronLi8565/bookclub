@@ -5,33 +5,6 @@
   display: flex;
 }
 
-.home-info-button {
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.home-settings-button {
-  width: 32px;
-  height: 32px;
-
-  & svg {
-    width: 16px;
-    height: 16px;
-    display: block;
-  }
-}
-
-.home-info-button {
-  width: 32px;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1;
-}
-
 .account-passkey-list {
   gap: 6px;
 }
@@ -41,7 +14,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border: var(--line);
+  position: relative;
+  border: var(--line-thin);
   padding: 6px 10px;
 }
 
@@ -55,11 +29,6 @@
   & input {
     flex: 1;
     min-width: 140px;
-  }
-
-  & .settings-action {
-    width: auto;
-    flex: 0 0 auto;
   }
 }
 
@@ -92,6 +61,7 @@
 
 .topbar-reader {
   flex: 0 1 auto;
+  gap: 4px;
   min-width: 0;
   padding: 0 8px 0 4px;
   transition: flex-basis 0.22s cubic-bezier(0.22, 1, 0.36, 1);
@@ -135,6 +105,9 @@
 }
 
 .topbar-titles {
+  /* The "/" and the space on either side of it. */
+  --title-lead: calc(1ch + 18px);
+
   display: flex;
   align-items: center;
   min-width: 0;
@@ -150,7 +123,9 @@
 
   & h1 + *::before {
     content: "/";
-    margin-left: 10px;
+    flex: none;
+    width: 1ch;
+    margin-inline: 10px 8px;
     color: var(--color-quiet);
   }
 
@@ -159,7 +134,7 @@
   }
 
   & > .reader-title::before {
-    margin-right: 10px;
+    margin-right: 14px;
     font-weight: 400;
   }
 }
@@ -194,8 +169,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: var(--control-min);
-  height: var(--control-min);
+  width: var(--bar-control);
+  height: var(--bar-control);
   padding: 0;
   border: 0;
   font-weight: 700;
@@ -235,33 +210,8 @@
   position: relative;
 }
 
-.popover {
-  position: absolute;
+.topbar .popover {
   top: calc(100% + 11px);
-  right: 0;
-  z-index: 8;
-  width: max-content;
-  min-width: 220px;
-  border: var(--line);
-  background: var(--color-background);
-  box-shadow: var(--shadow-popover);
-  font-size: var(--font-sm);
-
-  & ul {
-    list-style: none;
-    margin: 0;
-    padding: 4px;
-  }
-
-  & kbd {
-    float: right;
-    font: inherit;
-    color: var(--color-quiet);
-  }
-
-  & .book-menu-item:is(:hover, :focus) kbd {
-    color: inherit;
-  }
 }
 
 .more-menu .view-controls {
@@ -279,30 +229,6 @@
   }
 }
 
-.segments {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  border: var(--line-thin);
-
-  & > * {
-    display: grid;
-    place-items: center;
-    min-height: 40px;
-    padding: 0 10px;
-    border: 0;
-  }
-
-  & > * + * {
-    border-left: var(--line-thin);
-  }
-
-  & [aria-pressed="true"] {
-    background: var(--color-text);
-    color: var(--color-background);
-  }
-}
-
 @media (max-width: 720px) {
   .topbar-reader {
     flex: 1;
@@ -311,6 +237,8 @@
 
   /* The club sits under the book, inside the button that opens the menu for both. */
   .topbar-titles {
+    --title-lead: 0px;
+
     position: relative;
     align-self: stretch;
 
@@ -327,7 +255,7 @@
 
     & h1:not(:only-child) {
       position: absolute;
-      left: 8px;
+      left: 6px;
       right: 0;
       bottom: 9px;
       z-index: 1;
@@ -345,16 +273,7 @@
     }
   }
 
-  .popover {
+  .more-menu .popover {
     right: 8px;
-  }
-
-  .topbar .book-menu-list,
-  .popover {
-    top: calc(100% + 10px);
-  }
-
-  .book-menu-item {
-    min-height: var(--control-min);
   }
 }

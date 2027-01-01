@@ -117,7 +117,8 @@ const stepFrom = <Item>(items: readonly Item[], current: number, step: number): 
 
 /** Moved by hand because Safari's own Tab order skips buttons. */
 const keepTabInside = (event: KeyboardEvent): void => {
-  const dialog = document.querySelector(".modal-backdrop .modal");
+  const dialog =
+    document.querySelector(".confirm") ?? document.querySelector(".modal-backdrop .modal");
   if (dialog === null) return;
   event.preventDefault();
   const controls = [

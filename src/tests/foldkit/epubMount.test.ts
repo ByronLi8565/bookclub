@@ -28,6 +28,7 @@ const dorianRenaming = (from: string, to: string): ArrayBuffer => {
 const opening = {
   sourceId: "a",
   layout: "auto",
+  margins: "medium",
   fontSizePoints: 16,
   colors: { background: "#fff", text: "#000", link: "#00e" },
 } as const;

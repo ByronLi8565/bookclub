@@ -14,7 +14,6 @@ import {
   ChangedPrefs,
   LoadUserPrefs,
   PreviewedBackup,
-  RequestedBackupDownload,
   SaveUserPrefs,
   SelectedBackupFile,
   SettingsModel,
@@ -237,7 +236,7 @@ it("answers a backup file the browser cannot read with a notice", async () => {
   expect(model.restorePreview).toBeNull();
 });
 
-it("offers a prepared backup and a previewed restore only in their own club", async () => {
+it("offers a previewed restore only in its own club", async () => {
   const here: SettingsGroupRef = { groupId: "group-1", slug: "here", publicId: "abc123" };
   const elsewhere: SettingsGroupRef = { groupId: "group-2", slug: "else", publicId: "def456" };
   const { groupId } = here;
@@ -250,21 +249,12 @@ it("offers a prepared backup and a previewed restore only in their own club", as
       })
     ).textContent;
 
-  respond = () => Promise.resolve(new Response("archive"));
-  const prepared = await settle(
-    initialSettingsModel(),
-    RequestedBackupDownload({ groupId, groupRef: "here-abc123" }),
-  );
   const nothing = await controls(initialSettingsModel(), here);
-  expect(await controls(prepared, here)).not.toBe(nothing);
-  expect(await controls(prepared, elsewhere)).toBe(nothing);
-
   const previewed = await settle(
     initialSettingsModel(),
     PreviewedBackup({
       groupId,
       file: new File(["zip"], "notes.bookclub"),
-      clubName: "Here",
       notes: 3,
       images: 1,
       createdAt: "2026-08-15T00:00:00.000Z",
@@ -274,8 +264,8 @@ it("offers a prepared backup and a previewed restore only in their own club", as
   expect(await controls(previewed, elsewhere)).toBe(nothing);
 });
 
-it("accepts preferences saved by an app from before the progress bar could be shown", () => {
-  const { showProgress: _, ...older } = DEFAULT_USER_PREFS.reader;
+it("accepts preferences saved by an app from before these could be chosen", () => {
+  const { showProgress: _, margins: __, ...older } = DEFAULT_USER_PREFS.reader;
   const saved = { ...DEFAULT_USER_PREFS, reader: older };
   expect(Schema.decodeUnknownSync(UserPrefs)(saved)).toEqual(DEFAULT_USER_PREFS);
 });

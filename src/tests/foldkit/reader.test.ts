@@ -219,9 +219,8 @@ describe("reader bookmarks", () => {
           ),
         ),
     });
-    const button = root.querySelector<HTMLButtonElement>(".reader-bookmark-button");
+    const button = root.querySelector<HTMLButtonElement>('[title="Bookmark this location"]');
     expect(button?.disabled).toBe(true);
-    expect(button?.title).toBe("Bookmark this location");
   });
 });
 

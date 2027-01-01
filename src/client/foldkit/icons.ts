@@ -2,7 +2,7 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 
 /** Inlined, not `<img>`: an external SVG resolves `currentColor` against its own
  *  document, so the icon would ignore the theme. */
-export const strokeIcon = <Message>(
+const strokeIcon = <Message>(
   h: HtmlBuilder<Message>,
   strokeWidth: string,
   children: readonly Html[],
@@ -24,7 +24,7 @@ export const strokeIcon = <Message>(
   );
 
 export const settingsIconView = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(h, "3", [
+  strokeIcon(h, "2.4", [
     h.circle([h.Cx("12"), h.Cy("12"), h.R("3")], []),
     h.path(
       [
@@ -49,29 +49,6 @@ export const peopleIconView = <Message>(h: HtmlBuilder<Message>): Html =>
     ],
     "20",
   );
-
-export const toolIconView = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(h, "2.3", [
-    h.path(
-      [
-        h.D(
-          "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
-        ),
-      ],
-      [],
-    ),
-  ]);
-
-export const trashIconView = <Message>(h: HtmlBuilder<Message>): Html =>
-  strokeIcon(h, "2.3", [
-    h.polyline([h.Points("3 6 5 6 21 6")], []),
-    h.path(
-      [h.D("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2")],
-      [],
-    ),
-    h.line([h.X1("10"), h.Y1("11"), h.X2("10"), h.Y2("17")], []),
-    h.line([h.X1("14"), h.Y1("11"), h.X2("14"), h.Y2("17")], []),
-  ]);
 
 const pathIconView = <Message>(
   h: HtmlBuilder<Message>,
@@ -109,6 +86,9 @@ export const filterIconView = <Message>(h: HtmlBuilder<Message>): Html =>
 
 export const listIconView = <Message>(h: HtmlBuilder<Message>): Html =>
   pathIconView(h, "2.4", ["M9 6h12M9 12h12M9 18h12", "M3.5 6h.01M3.5 12h.01M3.5 18h.01"]);
+
+export const infoIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  pathIconView(h, "2.2", ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z", "M12 11v6M12 7h.01"]);
 
 export const moreIconView = <Message>(h: HtmlBuilder<Message>): Html =>
   pathIconView(h, "3.4", ["M5 12h.01M12 12h.01M19 12h.01"]);

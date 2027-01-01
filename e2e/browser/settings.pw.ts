@@ -1,5 +1,13 @@
 import { expect } from "@playwright/test";
-import { books, currentPage, openClub, openSettings, turnForward, test } from "./browserSupport.ts";
+import {
+  books,
+  currentPage,
+  eventually,
+  openClub,
+  openSettings,
+  turnForward,
+  test,
+} from "./browserSupport.ts";
 
 test("Settings · beside the book, from the keyboard, a theme shows as it is chosen", async ({
   page,
@@ -97,3 +105,40 @@ test("Notices · one being read outlives a later one", async ({ page }) => {
   await notice("Annabel").getByLabel("dismiss toast").click();
   await expect(notice("Annabel")).toHaveCount(0);
 });
+
+for (const kind of ["pdf", "epub"] as const) {
+  test(`Settings · margins leave the words of an open ${kind} more or less room, all of it in sight`, async ({
+    page,
+  }) => {
+    await openClub(page, books[kind]);
+    await turnForward(page);
+    await turnForward(page);
+    /** The room beside the words on the page, or null if any are cut off. */
+    const room = () =>
+      page.evaluate(() => {
+        const surface = document.querySelector(".reader-surface")!.getBoundingClientRect();
+        const frame = document.querySelector<HTMLIFrameElement>(".reader-surface iframe");
+        const origin = frame?.getBoundingClientRect().left ?? 0;
+        const words = [
+          ...(frame?.contentDocument ?? document).querySelectorAll(
+            frame ? "p" : ".pdf-pane .textLayer span",
+          ),
+        ]
+          .flatMap((element) => [...element.getClientRects()])
+          .filter(({ width }) => width > 0)
+          .map((rect) => ({ left: rect.left + origin, right: rect.right + origin }))
+          .filter(({ left, right }) => right > surface.left && left < surface.right);
+        if (words.length === 0) return null;
+        const left = Math.min(...words.map((rect) => rect.left)) - surface.left;
+        const right = surface.right - Math.max(...words.map((rect) => rect.right));
+        return left < 0 || right < 0 ? null : Math.round(left);
+      });
+    const settings = await openSettings(page, "Reading");
+    const choose = (name: string) => settings.getByRole("radio", { name }).click();
+    await choose("Narrow");
+    await eventually.poll(room).not.toBeNull();
+    const narrow = (await room())!;
+    await choose("Wide");
+    await eventually.poll(room).toBeGreaterThan(narrow + 10);
+  });
+}

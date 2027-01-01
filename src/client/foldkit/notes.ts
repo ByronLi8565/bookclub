@@ -41,8 +41,9 @@ import {
 } from "../logic/notes/noteQuery.ts";
 import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
 import { buttonView } from "./button.ts";
-import { confirmRowView } from "./confirmRow.ts";
+import { confirmView } from "./confirm.ts";
 import { loadingView } from "./loading.ts";
+import { menuView } from "./menu.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { dialogKeyStream, pressOutsideModalStream } from "./modal.ts";
 import type { UserCommand } from "./userCommands.ts";
@@ -330,7 +331,9 @@ export const ScrollToNote = Command.define("ScrollToNote", {
 
 const RevealNoteMenu = Command.define("RevealNoteMenu", {
   messages: [CompletedNoteAction],
-  execute: scrollList(".note-menu", (menu, list) => Math.max(0, menu.bottom + 12 - list.bottom)),
+  execute: scrollList(".note-more .popover", (menu, list) =>
+    Math.max(0, menu.bottom + 12 - list.bottom),
+  ),
 });
 
 const FocusNoteFilter = Command.define("FocusNoteFilter", {
@@ -865,40 +868,29 @@ const noteMenuHtml = <Message>(
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
   h.div(
-    [h.Class("note-menu")],
+    [h.Class("popover")],
     [
       h.span([h.Class("note-seq")], [`Cite as [[${seq}]]`]),
-      canEdit ? buttonView(h, { onClick: StartedNoteEdit({ noteId }) }, ["Edit"]) : null,
-      canDelete
-        ? buttonView(
-            h,
-            {
-              className: "note-menu-delete",
-              disabled: !canWrite,
-              onClick: AskedNoteDelete({ noteId }),
-            },
-            ["Delete note"],
-          )
-        : null,
+      menuView<Message | NotesMessage>(
+        h,
+        `Note ${seq}`,
+        [
+          [
+            canEdit ? { text: "Edit", onClick: StartedNoteEdit({ noteId }) } : null,
+            canDelete
+              ? {
+                  text: "Delete note",
+                  danger: true,
+                  disabled: !canWrite,
+                  onClick: AskedNoteDelete({ noteId }),
+                }
+              : null,
+          ],
+        ],
+        "menu",
+      ),
     ],
   );
-
-const deleteConfirmHtml = <Message>(
-  noteId: string,
-  canWrite: boolean,
-  h: HtmlBuilder<Message | NotesMessage>,
-): Html =>
-  confirmRowView<Message | NotesMessage>(h, {
-    className: "delete-confirm",
-    ariaLabel: "Confirm delete",
-    prompt: ["Delete this note?"],
-    cancel: { title: "Cancel", message: ClosedNoteMenu() },
-    confirm: {
-      title: "Delete note",
-      message: ConfirmedNoteDelete({ noteId }),
-      disabled: !canWrite,
-    },
-  });
 
 const SYNC_MARKS = {
   pending: { title: "Not yet synced — will send when you reconnect", label: "• syncing" },
@@ -989,7 +981,15 @@ const noteRowHtml = <Message>(
                       menu === "actions"
                         ? noteMenuHtml(note, canEdit, canDelete, canWrite, h)
                         : null,
-                      menu === "delete" ? deleteConfirmHtml(noteId, canWrite, h) : null,
+                      menu === "delete"
+                        ? confirmView<Message | NotesMessage>(h, {
+                            prompt: "Delete this note?",
+                            action: "Delete note",
+                            disabled: !canWrite,
+                            onConfirm: ConfirmedNoteDelete({ noteId }),
+                            onCancel: ClosedNoteMenu(),
+                          })
+                        : null,
                     ],
                   ),
                 ],
@@ -1273,7 +1273,7 @@ const filterRowView = <Message>(
           suggestions.length === 0 && !offersNewTag
             ? null
             : h.div(
-                [h.Class("note-filter-suggestions")],
+                [h.Class("popover note-filter-suggestions")],
                 [
                   ...suggestions.map(({ group, term, label, count }) =>
                     buttonView(

@@ -317,10 +317,6 @@
     padding: 8px 10px;
     width: 100%;
   }
-
-  & .primary {
-    font-weight: 700;
-  }
 }
 
 .modal-foot {
@@ -339,7 +335,7 @@
 }
 
 .modal-foot,
-.delete-confirm-actions,
+.confirm-actions,
 .book-form,
 .settings-body {
   & button:where(:not(.text-button, .plain-button, .theme-choice)) {
@@ -363,45 +359,27 @@
   }
 }
 
-.delete-confirm {
-  inset: calc(100% + 6px) 0 auto auto;
-  z-index: 4;
-  width: max-content;
-  max-width: 300px;
-  padding: 12px;
-  box-shadow: var(--shadow-popover);
-  font-size: var(--font-sm);
-
-  & p {
-    margin: 0 0 12px;
-    font-weight: 700;
-  }
-}
-
-.delete-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .segments {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   border: var(--line-thin);
 
-  & button {
-    flex: 1;
+  & > * {
+    display: grid;
+    place-items: center;
+    min-height: 36px;
     border: 0;
-    padding: 4px;
+    padding: 4px 10px;
+  }
 
-    * + & {
-      border-left: var(--line-thin);
-    }
+  & > * + * {
+    border-left: var(--line-thin);
+  }
 
-    &[aria-checked="true"] {
-      background: var(--color-text);
-      color: var(--color-background);
-      font-weight: 700;
-    }
+  & :is([aria-checked="true"], [aria-pressed="true"]) {
+    background: var(--color-text);
+    color: var(--color-background);
   }
 }
 
@@ -424,12 +402,6 @@
   .modal .joined-field input {
     min-height: var(--control-min);
   }
-}
-
-.modal-note {
-  margin: 0;
-  font-size: var(--font-xs);
-  opacity: var(--subtle-opacity);
 }
 
 .modal-success {

@@ -4,7 +4,7 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
-import { confirmRowView } from "./confirmRow.ts";
+import { confirmView } from "./confirm.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { modalView } from "./modal.ts";
 import { RaisedToast, errorToast, infoToast } from "./toast.ts";
@@ -216,16 +216,13 @@ export const inviteControlsView = <Message>(
         ["Replace link"],
       ),
       model.confirmingRotation
-        ? confirmRowView<Message | InviteMessage>(h, {
-            className: "delete-confirm invite-confirm",
-            ariaLabel: "Confirm replacing the link",
-            prompt: ["The current link will stop working."],
-            cancel: { title: "Cancel", message: AskedLinkRotation({ asking: false }) },
-            confirm: {
-              title: "Replace link",
-              message: RotatedInviteLink(),
-              disabled: model.busy || model.rotating,
-            },
+        ? confirmView<Message | InviteMessage>(h, {
+            prompt: "The current link will stop working.",
+            action: "Replace link",
+            disabled: model.busy || model.rotating,
+            above: true,
+            onConfirm: RotatedInviteLink(),
+            onCancel: AskedLinkRotation({ asking: false }),
           })
         : null,
     ],

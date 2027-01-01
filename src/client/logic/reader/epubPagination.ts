@@ -13,6 +13,7 @@ export interface EpubPagination {
 /** Everything that decides where text falls on the page. */
 export interface EpubLayout {
   readonly spread: string;
+  readonly gap: number;
   readonly fontSize: number;
   readonly width: number;
   readonly height: number;
@@ -235,7 +236,7 @@ const countByDisplaying =
  */
 export async function measureEpubPagination(
   book: Book,
-  { width, height, spread, fontSize: points }: EpubLayout,
+  { width, height, spread, gap, fontSize: points }: EpubLayout,
   isCancelled: () => boolean,
 ): Promise<EpubPagination | null> {
   if (width <= 0 || height <= 0) return null;
@@ -250,7 +251,14 @@ export async function measureEpubPagination(
     host.setAttribute("aria-hidden", "true");
     host.style.cssText = `position:absolute;left:-99999px;top:0;width:${width}px;height:${height}px;visibility:hidden;pointer-events:none;`;
     document.body.appendChild(host);
-    const rendition = book.renderTo(host, { width, height, spread, flow: "paginated" });
+    // SAFETY: epub.js hands every setting to its manager, which reads `gap`; its declaration omits it.
+    const rendition = book.renderTo(host, {
+      width,
+      height,
+      spread,
+      gap,
+      flow: "paginated",
+    } as Parameters<Book["renderTo"]>[1]);
     // Its queue otherwise waits a frame between tasks.
     internalsOf(rendition).q.tick = queueMicrotask;
     const fontSize = makeEpubFontSize(rendition, points);

@@ -8,6 +8,7 @@ import { SourceReadingPosition } from "../../shared/types/readingPositions.ts";
 import { clamp } from "../../shared/format.ts";
 import { SourceKind, type SourceSummary } from "../../shared/types/sources.ts";
 import {
+  Margins,
   PdfPageLayout,
   ReadingPositionOpenPolicy,
   SmartArrows,
@@ -23,7 +24,7 @@ import {
   type ReaderRef,
 } from "../logic/settings/readingPositions.ts";
 import { anchorOf, pageOf, type NotePlace } from "../logic/reader/places.ts";
-import { buttonView } from "./button.ts";
+import { buttonView, named } from "./button.ts";
 import {
   arrowIconView,
   bookmarkIconView,
@@ -33,6 +34,7 @@ import {
 } from "./icons.ts";
 import { inlineEditView } from "./inlineEdit.ts";
 import { loadingView } from "./loading.ts";
+import { menuView } from "./menu.ts";
 import { tagGuard } from "./messageGuard.ts";
 import type { CommandBinding, UserCommand } from "./userCommands.ts";
 import {
@@ -121,6 +123,7 @@ export const ReaderWorkspace = Schema.Struct({
   atStart: Schema.Boolean,
   atEnd: Schema.Boolean,
   layout: PdfPageLayout,
+  margins: Margins,
   /** Once a spread needed a wider workspace, returning to one page keeps that
    *  room instead of making the notes jump back across the screen. */
   spreadPaneExpanded: Schema.Boolean,
@@ -169,7 +172,10 @@ export const SearchedReader = m("SearchedReader", {
 });
 export const FailedReaderSearch = m("FailedReaderSearch", { query: Schema.String });
 export const SelectedSearchMatch = m("SelectedSearchMatch", { index: Schema.Number });
-export const ChangedReaderLayout = m("ChangedReaderLayout", { layout: PdfPageLayout });
+export const ChangedReaderLayout = m("ChangedReaderLayout", {
+  layout: PdfPageLayout,
+  margins: Margins,
+});
 export const SteppedReaderZoom = m("SteppedReaderZoom", {
   direction: Schema.Literals(["in", "out"]),
 });
@@ -442,8 +448,6 @@ export interface ReaderViewContext<Message> {
 
 type ReaderBuilder<Message> = HtmlBuilder<Message | ReaderMessage>;
 
-const named = (text: string) => ({ title: text, ariaLabel: text });
-
 const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** A borderless icon in the header or the progress bar. */
@@ -453,9 +457,7 @@ export const toolView = <Message>(
     readonly title: string;
     readonly onClick: Message;
     readonly expanded?: boolean;
-    readonly pressed?: boolean;
     readonly disabled?: boolean;
-    readonly className?: string;
   },
   icon: Html | string,
 ): Html =>
@@ -463,13 +465,10 @@ export const toolView = <Message>(
     h,
     {
       ...named(tool.title),
-      className: tool.className === undefined ? "tool" : `tool ${tool.className}`,
+      className: "tool",
       disabled: tool.disabled,
       onClick: tool.onClick,
-      attributes: [
-        ...(tool.expanded === undefined ? [] : [h.AriaExpanded(tool.expanded)]),
-        ...(tool.pressed === undefined ? [] : [h.AriaPressed(String(tool.pressed))]),
-      ],
+      attributes: tool.expanded === undefined ? [] : [h.AriaExpanded(tool.expanded)],
     },
     [icon],
   );
@@ -502,11 +501,11 @@ export const bookMenuView = <Message>(
   const actions = [
     onRenameBook === null || label === ""
       ? null
-      : (["Rename book", StartedBookRename({ title: label })] as const),
-    onRenameClub === null ? null : (["Rename club", onRenameClub] as const),
-    onAddBook === null ? null : (["Add a book", onAddBook] as const),
-  ].filter((action) => action !== null);
-  if (books.length <= 1 && actions.length === 0) return title;
+      : { text: "Rename book", onClick: StartedBookRename({ title: label }) },
+    onRenameClub === null ? null : { text: "Rename club", onClick: onRenameClub },
+    onAddBook === null ? null : { text: "Add a book", onClick: onAddBook },
+  ];
+  if (books.length <= 1 && actions.every((action) => action === null)) return title;
   const open = reader.openMenu === "books";
   return h.div(
     [h.Class("book-menu reader-menu")],
@@ -522,47 +521,19 @@ export const bookMenuView = <Message>(
         [title, h.span([h.AriaHidden(true)], ["\u25BE"])],
       ),
       open
-        ? h.ul(
-            [h.Class("book-menu-list"), h.Role("menu")],
-            [
-              ...books.map((book) => {
-                const isActive = book.id === reader.sourceId;
-                const name = bookLabel(book, context.title, isActive);
-                return h.li(
-                  [h.Key(book.id), h.Role("none")],
-                  [
-                    buttonView(
-                      h,
-                      {
-                        className: isActive ? "book-menu-item is-active" : "book-menu-item",
-                        title: `Open ${name}`,
-                        onClick: context.onSelectBook(book.id),
-                        attributes: [h.Role("menuitemradio"), h.AriaChecked(isActive)],
-                      },
-                      [name],
-                    ),
-                  ],
-                );
-              }),
-              ...actions.map(([text, onClick]) =>
-                h.li(
-                  [h.Key(text), h.Role("none"), h.Class("book-menu-action")],
-                  [
-                    buttonView(
-                      h,
-                      {
-                        className: "book-menu-item",
-                        title: text,
-                        onClick,
-                        attributes: [h.Role("menuitem")],
-                      },
-                      [text],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          )
+        ? menuView<Message | ReaderMessage>(h, "Books", [
+            books.map((book) => {
+              const checked = book.id === reader.sourceId;
+              const text = bookLabel(book, context.title, checked);
+              return {
+                text,
+                title: `Open ${text}`,
+                checked,
+                onClick: context.onSelectBook(book.id),
+              };
+            }),
+            actions,
+          ])
         : null,
     ],
   );
@@ -791,32 +762,23 @@ const bookmarkMenuView = <Message>(reader: ReaderWorkspace, h: ReaderBuilder<Mes
     return saved.length < BOOKMARK_COLORS.length
       ? null
       : h.div(
-          [h.Class("bookmark-menu")],
+          [h.Class("popover")],
           [
             h.p([h.Role("alert")], ["All five bookmarks are in use."]),
             ...bookmarkPlacesView(reader, h),
           ],
         );
   const used = new Set(saved.map((bookmark) => bookmark.color));
-  return h.div(
-    [h.Class("bookmark-menu"), h.Role("menu"), h.AriaLabel("Edit bookmark")],
-    [
-      ...BOOKMARK_COLORS.map((color) =>
-        buttonView(
-          h,
-          {
-            disabled: used.has(color) && current.color !== color,
-            onClick: ChangedBookmarkColor({ color }),
-            attributes: [h.Role("menuitemradio"), h.AriaChecked(current.color === color)],
-          },
-          [bookmarkColorView(color, h), capitalized(color)],
-        ),
-      ),
-      buttonView(h, { onClick: RemovedBookmark(), attributes: [h.Role("menuitem")] }, [
-        "Remove bookmark",
-      ]),
-    ],
-  );
+  return menuView<Message | ReaderMessage>(h, "Edit bookmark", [
+    BOOKMARK_COLORS.map((color) => ({
+      text: capitalized(color),
+      mark: bookmarkColorView(color, h),
+      checked: current.color === color,
+      disabled: used.has(color) && current.color !== color,
+      onClick: ChangedBookmarkColor({ color }),
+    })),
+    [{ text: "Remove bookmark", onClick: RemovedBookmark() }],
+  ]);
 };
 
 const bookmarkControls = <Message>(
@@ -835,7 +797,6 @@ const bookmarkControls = <Message>(
         h,
         {
           title: ready ? place : "Loading bookmarks",
-          className: "reader-bookmark-button",
           disabled: !ready || reader.position === null,
           expanded: open,
           onClick: onCommand("reader.bookmark"),
@@ -1127,6 +1088,7 @@ export const openReader = (input: typeof SelectedReaderSource.Type): ReaderWorks
   atStart: true,
   atEnd: false,
   layout: "single",
+  margins: "medium",
   spreadPaneExpanded: false,
   smartArrows: "instant",
   fontSizePoints: 16,
@@ -1160,7 +1122,7 @@ export type ReaderUpdate = readonly [
 export interface ReaderBackend {
   search(query: string): Effect.Effect<readonly (typeof ReaderSearchMatch.Type)[], unknown>;
   turnPage(direction: "next" | "previous", smartArrows: SmartArrows): Effect.Effect<void, unknown>;
-  setLayout(layout: PdfPageLayout): Effect.Effect<void, unknown>;
+  setLayout(layout: PdfPageLayout, margins: Margins): Effect.Effect<void, unknown>;
   goTo(anchor: HighlightAnchor): Effect.Effect<void, unknown>;
   goToPage(page: number): Effect.Effect<void, unknown>;
   readonly chapters: Effect.Effect<readonly Chapter[], unknown>;
@@ -1504,8 +1466,8 @@ export const makeReaderSlice = () => {
   );
   const SetReaderLayout = readerAction(
     "SetReaderLayout",
-    { layout: PdfPageLayout, kind: SourceKind },
-    ({ layout, kind }) => backendFor(kind).setLayout(layout),
+    { layout: PdfPageLayout, margins: Margins, kind: SourceKind },
+    ({ layout, margins, kind }) => backendFor(kind).setLayout(layout, margins),
   );
 
   const RestoreReaderPosition = Command.define("RestoreReaderPosition", {
@@ -1674,10 +1636,13 @@ export const makeReaderSlice = () => {
           : set({ activeSearchMatch, searchMarked: true }, GoToSearchMatch({ match, kind }));
       }
       case "ChangedReaderLayout": {
-        const { layout } = message;
-        if (layout === reader.layout) return unchanged;
+        const { layout, margins } = message;
+        if (layout === reader.layout && margins === reader.margins) return unchanged;
         const spreadPaneExpanded = reader.spreadPaneExpanded || layout === "auto";
-        return set({ layout, spreadPaneExpanded }, SetReaderLayout({ layout, kind }));
+        return set(
+          { layout, margins, spreadPaneExpanded },
+          SetReaderLayout({ layout, margins, kind }),
+        );
       }
       case "SteppedReaderZoom": {
         const grows = message.direction === "in";
@@ -1881,7 +1846,7 @@ export const makeReaderSlice = () => {
     context: ReaderViewContext<Message>,
     h: ReaderBuilder<Message>,
   ): Html => {
-    const { sourceId, groupRef, position, layout, snapshot } = reader;
+    const { sourceId, groupRef, position, layout, margins, snapshot } = reader;
     const mount =
       reader.kind === "epub"
         ? epub.Mount({
@@ -1889,6 +1854,7 @@ export const makeReaderSlice = () => {
             groupRef,
             initialCfi: position?.kind === "epub" ? position.cfi : null,
             layout,
+            margins,
             fontSizePoints: reader.fontSizePoints,
             colors: context.colors,
           })
@@ -1897,6 +1863,7 @@ export const makeReaderSlice = () => {
             groupRef,
             initialPage: position?.kind === "pdf" ? position.page : reader.page || 1,
             layout,
+            margins,
             colors: { background: context.colors.background, text: context.colors.text },
           });
     const loadingSurface =

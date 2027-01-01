@@ -36,7 +36,9 @@ test("Collaboration · an invited reader joins and receives the owner's note liv
   };
   const previousLink = await copiedLink();
   await clubDialog.getByRole("button", { name: "Replace link" }).click();
-  const confirmation = clubDialog.getByRole("dialog", { name: "Confirm replacing the link" });
+  const confirmation = clubDialog.getByRole("dialog", {
+    name: "The current link will stop working.",
+  });
   expect(await copiedLink(), "asking to replace the link leaves it working").toBe(previousLink);
   await confirmation.getByRole("button", { name: "Replace link" }).click();
   await expect.poll(copiedLink).not.toBe(previousLink);
@@ -118,7 +120,7 @@ test("Collaboration · reply, edit, and delete converge across two open browsers
   ).toBeVisible();
   await chooseNoteAction(editedRoot, "Delete note");
   await editedRoot
-    .getByRole("dialog", { name: "Confirm delete" })
+    .getByRole("dialog", { name: "Delete this note?" })
     .getByRole("button", { name: "Delete note" })
     .click();
   await eventually(

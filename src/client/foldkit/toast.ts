@@ -24,7 +24,7 @@ const RaiseToast = Command.define("RaiseToast", {
   messages: [RaisedToast],
   execute: (toast) => Effect.succeed(RaisedToast(toast)),
 });
-export const infoToast = (title: string, message: string) =>
+export const infoToast = (title: string, message = "") =>
   RaiseToast({ type: "info", title, message });
 export const errorToast = (title: string, message: string) =>
   RaiseToast({ type: "error", title, message });

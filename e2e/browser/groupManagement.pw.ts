@@ -197,9 +197,10 @@ test("Library · deleting the open book requires its title and opens the remaini
   await clubDialog.getByRole("button", { name: `Edit ${books.pdf.title}` }).click();
   await clubDialog.getByRole("button", { name: "Delete book" }).click();
 
-  const deleteDialog = page.getByRole("dialog", { name: "delete book" });
-  const titleConfirmation = deleteDialog.getByLabel("Type the title to confirm");
-  const finalDelete = deleteDialog.getByRole("button", { name: "Delete book and notes" });
+  const confirmation = page.getByRole("dialog", { name: /^Type the title to delete/u });
+  const titleConfirmation = confirmation.getByLabel("Title");
+  await expect(titleConfirmation, "the question is ready for typing").toBeFocused();
+  const finalDelete = confirmation.getByRole("button", { name: "Delete book" });
   await titleConfirmation.fill("Moby");
   await expect(finalDelete, "a partial title cannot delete the shared book").toBeDisabled();
   await titleConfirmation.fill(books.pdf.title);

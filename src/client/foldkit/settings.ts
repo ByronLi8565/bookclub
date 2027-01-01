@@ -7,7 +7,6 @@ import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
   BOOKCLUB_ARCHIVE_EXTENSION,
 } from "../../shared/backups/bookclubArchive.ts";
-import { formatBytes } from "../../shared/format.ts";
 import { groupUrlName } from "../../shared/groupUrls.ts";
 import { IMAGE_CONTENT_TYPES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
 import {
@@ -39,6 +38,7 @@ import { isNative } from "../logic/net/api.ts";
 import { readLocal, readLocalText, removeLocal, writeLocal } from "../logic/storage.ts";
 import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
+import { confirmView } from "./confirm.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { type ModalTab, modalTabsView, modalView, tabPanelAttributes } from "./modal.ts";
 import { cachedSessionUser } from "./offlineCache.ts";
@@ -55,11 +55,10 @@ type SettingsCategory = typeof SettingsCategory.Type;
 
 const Failure = { title: Schema.String, body: Schema.String };
 
-/** Each names its club, because it outlives the modal it was made in. */
-const PreparedBackup = { groupId: Schema.String, file: FoldkitFile.File };
+/** It names its club, because it outlives the modal it was made in. */
+const PickedBackup = { groupId: Schema.String, file: FoldkitFile.File };
 const BackupRestorePreview = {
-  ...PreparedBackup,
-  clubName: Schema.String,
+  ...PickedBackup,
   notes: Schema.Number,
   images: Schema.Number,
   createdAt: Schema.String,
@@ -75,7 +74,6 @@ export const SettingsModel = Schema.Struct({
   displayName: Schema.NullOr(Schema.String),
   savingProfile: Schema.NullOr(Schema.Literals(["name", "avatar"])),
   backupBusy: Schema.NullOr(Schema.Literals(["download", "restore"])),
-  preparedDownload: Schema.NullOr(Schema.Struct(PreparedBackup)),
   restorePreview: Schema.NullOr(Schema.Struct(BackupRestorePreview)),
 });
 export type SettingsModel = typeof SettingsModel.Type;
@@ -97,7 +95,6 @@ export const initialSettingsModel = (prefs = cachedUserPrefs()): SettingsModel =
   displayName: null,
   savingProfile: null,
   backupBusy: null,
-  preparedDownload: null,
   restorePreview: null,
 });
 
@@ -119,15 +116,9 @@ export const SavedClubProfile = m("SavedClubProfile", { profile: ClubProfile });
 const SelectedAvatarImage = m("SelectedAvatarImage", { file: FoldkitFile.File });
 export const UploadedAvatar = m("UploadedAvatar", { imageId: Schema.String });
 const FailedProfileSave = m("FailedProfileSave", Failure);
-export const RequestedBackupDownload = m("RequestedBackupDownload", {
-  groupId: Schema.String,
-  groupRef: Schema.String,
-});
-const PreparedBackupDownload = m("PreparedBackupDownload", PreparedBackup);
-const CancelledBackupDownload = m("CancelledBackupDownload");
-const ConfirmedBackupDownload = m("ConfirmedBackupDownload");
+const RequestedBackupDownload = m("RequestedBackupDownload", { groupRef: Schema.String });
 const SavedBackupDownload = m("SavedBackupDownload", { name: Schema.String });
-export const SelectedBackupFile = m("SelectedBackupFile", PreparedBackup);
+export const SelectedBackupFile = m("SelectedBackupFile", PickedBackup);
 export const PreviewedBackup = m("PreviewedBackup", BackupRestorePreview);
 const CancelledBackupRestore = m("CancelledBackupRestore");
 const ConfirmedBackupRestore = m("ConfirmedBackupRestore", { groupRef: Schema.String });
@@ -150,9 +141,6 @@ const SettingsMessage = Schema.Union([
   UploadedAvatar,
   FailedProfileSave,
   RequestedBackupDownload,
-  PreparedBackupDownload,
-  CancelledBackupDownload,
-  ConfirmedBackupDownload,
   SavedBackupDownload,
   SelectedBackupFile,
   PreviewedBackup,
@@ -318,33 +306,21 @@ const OpenFilePicker = Command.define("OpenFilePicker", {
     }),
 });
 
-const PrepareGroupBackup = Command.define("PrepareGroupBackup", {
-  args: { groupId: Schema.String, groupRef: Schema.String },
-  messages: [PreparedBackupDownload, FailedBackup],
-  execute: ({ groupId, groupRef }) =>
-    requestApi(
-      (client) =>
-        client.groups
-          .exportBackup({ params: { groupRef } })
-          .pipe(Effect.flatMap((stream) => Stream.runCollect(stream))),
-      (chunks) => {
-        // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
-        const parts = [...chunks] as BlobPart[];
-        const file = new File(parts, `notes${BOOKCLUB_ARCHIVE_EXTENSION}`, {
-          type: BOOKCLUB_ARCHIVE_CONTENT_TYPE,
-        });
-        return PreparedBackupDownload({ groupId, file });
-      },
-      () => FailedBackup({ title: "Backup failed", body: "Couldn't create the notes backup." }),
-    ),
-});
-
-const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
-  args: { file: FoldkitFile.File },
+const DownloadGroupBackup = Command.define("DownloadGroupBackup", {
+  args: { groupRef: Schema.String },
   messages: [SavedBackupDownload, FailedBackup],
-  execute: ({ file }) =>
-    Effect.tryPromise(() => saveGroupBackup(file)).pipe(
-      Effect.as(SavedBackupDownload({ name: file.name })),
+  execute: ({ groupRef }) =>
+    Effect.gen(function* () {
+      const client = yield* bookclubClient;
+      const stream = yield* client.groups.exportBackup({ params: { groupRef } });
+      // SAFETY: the response stream yields Uint8Array chunks backed by ArrayBuffer, not SharedArrayBuffer.
+      const parts = [...(yield* Stream.runCollect(stream))] as BlobPart[];
+      const file = new File(parts, `notes${BOOKCLUB_ARCHIVE_EXTENSION}`, {
+        type: BOOKCLUB_ARCHIVE_CONTENT_TYPE,
+      });
+      yield* Effect.tryPromise(() => saveGroupBackup(file));
+      return SavedBackupDownload({ name: file.name });
+    }).pipe(
       Effect.orElseSucceed(() =>
         FailedBackup({ title: "Backup failed", body: "Couldn't save the notes backup." }),
       ),
@@ -352,7 +328,7 @@ const SaveGroupBackupFile = Command.define("SaveGroupBackupFile", {
 });
 
 const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
-  args: PreparedBackup,
+  args: PickedBackup,
   messages: [PreviewedBackup, RaisedToast],
   execute: ({ groupId, file }) => {
     const refused = (title: string, message: string) =>
@@ -366,7 +342,6 @@ const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
           ? PreviewedBackup({
               groupId,
               file,
-              clubName: club.name,
               notes: notes.length,
               images: images.length,
               createdAt,
@@ -473,30 +448,17 @@ export const updateSettings = (model: SettingsModel, message: SettingsMessage): 
     case "SelectedAvatarImage":
       return [{ ...model, savingProfile: "avatar" }, [UploadAvatarImage({ file: message.file })]];
     case "UploadedAvatar":
-      return [{ ...model, savingProfile: null }, [infoToast("Photo updated", "")]];
+      return [{ ...model, savingProfile: null }, [infoToast("Photo updated")]];
     case "FailedProfileSave":
       return [{ ...model, savingProfile: null }, [errorToast(message.title, message.body)]];
     case "RequestedBackupDownload":
       return [
         { ...model, backupBusy: "download" },
-        [PrepareGroupBackup({ groupId: message.groupId, groupRef: message.groupRef })],
+        [DownloadGroupBackup({ groupRef: message.groupRef })],
       ];
-    case "PreparedBackupDownload": {
-      const { groupId, file } = message;
-      return [{ ...model, backupBusy: null, preparedDownload: { groupId, file } }, []];
-    }
-    case "CancelledBackupDownload":
-      return [{ ...model, preparedDownload: null }, []];
-    case "ConfirmedBackupDownload":
-      return model.preparedDownload === null
-        ? [model, []]
-        : [
-            { ...model, backupBusy: "download" },
-            [SaveGroupBackupFile({ file: model.preparedDownload.file })],
-          ];
     case "SavedBackupDownload":
       return [
-        { ...model, backupBusy: null, preparedDownload: null },
+        { ...model, backupBusy: null },
         [
           infoToast(
             "Backup created",
@@ -830,6 +792,16 @@ export const settingsView = <Message>(
             ],
             (pdfPageLayout) => ({ reader: { pdfPageLayout } }),
           ),
+          choice(
+            "Margins",
+            reader.margins,
+            [
+              { value: "narrow", label: "Narrow" },
+              { value: "medium", label: "Medium" },
+              { value: "wide", label: "Wide" },
+            ],
+            (margins) => ({ reader: { margins } }),
+          ),
           toggle("Show progress bar", reader.showProgress, {
             reader: { showProgress: !reader.showProgress },
           }),
@@ -876,7 +848,6 @@ export const settingsView = <Message>(
   );
 };
 
-/** Asks in place of its buttons once there is something to confirm. */
 export const backupControlsView = <Message>(
   model: SettingsModel,
   group: SettingsGroupRef,
@@ -884,62 +855,18 @@ export const backupControlsView = <Message>(
 ): Html => {
   const groupRef = groupUrlName(group);
   const { groupId } = group;
-  const prepared = model.preparedDownload?.groupId === groupId ? model.preparedDownload.file : null;
   const preview = model.restorePreview?.groupId === groupId ? model.restorePreview : null;
   const busy = model.backupBusy !== null;
 
-  const action = (className: string | undefined, label: string, onClick: SettingsMessage): Html =>
-    buttonView(h, { className, disabled: busy, onClick }, [label]);
+  const action = (label: string, onClick: SettingsMessage): Html =>
+    buttonView(h, { className: "text-button", disabled: busy, onClick }, [label]);
 
-  const question = (label: string, text: readonly Html[], actions: readonly Html[]): Html =>
-    h.div(
-      [h.Class("backup-question"), h.Role("group"), h.AriaLabel(label)],
-      [...text, h.div([h.Class("delete-confirm-actions")], actions)],
-    );
-
-  if (preview !== null)
-    return question(
-      "Confirm restoring notes",
-      [
-        h.strong([], ["Replace all current notes? This cannot be undone."]),
-        h.span(
-          [],
-          [
-            `${preview.clubName} · ${counted(preview.notes, "note")} · ${counted(preview.images, "image")} · ${new Date(
-              preview.createdAt,
-            ).toLocaleString()}`,
-          ],
-        ),
-      ],
-      [
-        action(undefined, "Cancel", CancelledBackupRestore()),
-        action(
-          "primary-button",
-          model.backupBusy === "restore" ? "Restoring…" : "Replace notes",
-          ConfirmedBackupRestore({ groupRef }),
-        ),
-      ],
-    );
-  if (prepared !== null)
-    return question(
-      "Confirm notes backup",
-      [h.strong([], [`Notes backup, ${formatBytes(prepared.size)}`])],
-      [
-        action(undefined, "Cancel", CancelledBackupDownload()),
-        action(
-          "primary-button",
-          model.backupBusy === "download" ? "Downloading…" : "Download",
-          ConfirmedBackupDownload(),
-        ),
-      ],
-    );
   return h.div(
     [h.Class("backup-actions")],
     [
       action(
-        "text-button",
-        model.backupBusy === "download" ? "Creating…" : "Back up notes",
-        RequestedBackupDownload({ groupId, groupRef }),
+        model.backupBusy === "download" ? "Backing up…" : "Back up notes",
+        RequestedBackupDownload({ groupRef }),
       ),
       filePickerView(
         h,
@@ -947,7 +874,30 @@ export const backupControlsView = <Message>(
         `${BOOKCLUB_ARCHIVE_EXTENSION},${BOOKCLUB_ARCHIVE_CONTENT_TYPE}`,
         (file) => SelectedBackupFile({ groupId, file }),
       ),
-      action("text-button", "Restore", RequestedFilePicker({ inputId: BACKUP_INPUT_ID })),
+      action("Restore", RequestedFilePicker({ inputId: BACKUP_INPUT_ID })),
+      preview === null
+        ? null
+        : confirmView<Message | SettingsMessage>(
+            h,
+            {
+              prompt: "Replace all current notes?",
+              action: model.backupBusy === "restore" ? "Restoring…" : "Replace notes",
+              disabled: busy,
+              above: true,
+              onConfirm: ConfirmedBackupRestore({ groupRef }),
+              onCancel: CancelledBackupRestore(),
+            },
+            [
+              h.p(
+                [h.Class("club-row-detail")],
+                [
+                  `${counted(preview.notes, "note")} · ${counted(preview.images, "image")} · ${new Date(
+                    preview.createdAt,
+                  ).toLocaleString()}`,
+                ],
+              ),
+            ],
+          ),
     ],
   );
 };

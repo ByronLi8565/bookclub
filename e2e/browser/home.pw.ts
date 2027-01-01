@@ -105,7 +105,10 @@ test("First book · a new club asks for its book, and an expired session keeps t
 
   const card = page.locator(".home-card");
   await expect(card.getByRole("heading", { name: "Sea Stories" })).toBeVisible();
-  await expect(card.getByRole("textbox", { name: "invite link" })).toHaveValue(/invite=/u);
+  await card.getByRole("button", { name: "invite" }).click();
+  const invite = page.getByRole("dialog", { name: "Invite to Sea Stories" });
+  await expect(invite.getByRole("button", { name: "Copy link" })).toBeEnabled();
+  await invite.getByLabel("close").click();
 
   await card.locator('input[type="file"]').setInputFiles(fileURLToPath(books.epub.file));
   await eventually(addBookButton(card)).toBeVisible();

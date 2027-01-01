@@ -10,7 +10,7 @@ import {
   pdfAnchor,
   type PdfRect,
 } from "../../../shared/types/notes.ts";
-import { PdfPageLayout, type SmartArrows } from "../../../shared/types/userPrefs.ts";
+import { Margins, PdfPageLayout, type SmartArrows } from "../../../shared/types/userPrefs.ts";
 import {
   expandToWordBoundaries,
   popupPoint,
@@ -44,13 +44,18 @@ const MAX_RENDER_DPR = 2;
 const MAX_RASTER_DIMENSION = 4096;
 /** Beyond this, three spreads of pixels are more than a phone browser will hold. */
 const MAX_DRAWN_AHEAD_PIXELS = 12_000_000;
-const SPREAD_CROP_PAD_PX = 16;
+/** Around the text on screen, around each page of a spread, and around a page cropped to its text. */
+const MARGINS_PX = {
+  narrow: { view: 8, spread: 8, cropped: 6 },
+  medium: { view: 24, spread: 16, cropped: 12 },
+  wide: { view: 64, spread: 36, cropped: 30 },
+} as const;
+/** How long the page must keep its height before it is fitted again, since bars slide away. */
+const HEIGHT_SETTLE_MS = 120;
 /** Narrower than this, a page's own margins cost more than they are worth. */
 const CROPPED_PAGE_BELOW_PX = 600;
-const CROPPED_PAGE_PAD_PX = 12;
 /** The least of a page's width a crop keeps, so a lone short title or caption is not blown up. */
 const MIN_CROP_SHARE = 0.6;
-const TEXT_TOP_MARGIN_PX = 24;
 const SCROLL_EDGE_EPSILON_PX = 20;
 
 const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number });
@@ -191,6 +196,7 @@ interface Pane {
 interface Wanted {
   readonly page: number;
   readonly layout: PdfPageLayout;
+  readonly margins: Margins;
   readonly zoom: number | "fit";
   readonly colors: PdfColors;
   /** Raised to draw again what may be on screen already. */
@@ -392,13 +398,14 @@ function cropOf({ bounds }: Pick<MeasuredPage, "bounds">, spread: boolean, viewW
 /** The zoom at which the spread's *text* fills the view, or null for pages
  *  without any (a scan). */
 function fitZoom(
-  { scroller }: Session,
+  { scroller, wanted }: Session,
   pages: readonly MeasuredPage[],
   vertical: Pick<Bounds, "minY" | "maxY"> | null,
   spread: boolean,
   fullWidthScale: number,
 ): number | null {
   if (vertical === null) return null;
+  const margins = MARGINS_PX[wanted.margins];
   const crops = pages.map((page) => cropOf(page, spread, scroller.clientWidth));
   const textWidth = pages.reduce((total, { base }, index) => {
     const crop = crops[index];
@@ -407,17 +414,17 @@ function fitZoom(
   // Words that fill a narrow view are worth scrolling for.
   if (!spread && crops[0])
     return Math.floor(
-      ((scroller.clientWidth - 2 * CROPPED_PAGE_PAD_PX) / textWidth / fullWidthScale) * 100,
+      ((scroller.clientWidth - 2 * margins.cropped) / textWidth / fullWidthScale) * 100,
     );
   const textHeight =
     (vertical.maxY - vertical.minY) * Math.max(...pages.map(({ base }) => base.height));
-  const pad = spread ? SPREAD_CROP_PAD_PX : 0;
+  const pad = spread ? margins.spread : 0;
   const width =
     scroller.clientWidth -
     (pages.length > 1 ? SPREAD_GUTTER_PX : 0) -
-    2 * TEXT_TOP_MARGIN_PX -
+    2 * margins.view -
     pages.length * 2 * pad;
-  const height = scroller.clientHeight - 2 * TEXT_TOP_MARGIN_PX - 2 * pad;
+  const height = scroller.clientHeight - 2 * margins.view - 2 * pad;
   const scale = Math.min(Math.max(1, width) / textWidth, Math.max(1, height) / textHeight);
   const zoom = (scale / fullWidthScale) * 100;
   // Rounding up would leave a sliver to scroll in a page that is meant to fit.
@@ -515,6 +522,7 @@ function createPane(
   vertical: SpreadLayout["vertical"],
   spread: boolean,
   viewWidth: number,
+  margins: Margins,
   { canvas }: Raster,
 ): Pane {
   // In a spread each page is cropped to its text: horizontally to its own
@@ -524,7 +532,7 @@ function createPane(
     spread ? vertical : null,
     viewport.width,
     viewport.height,
-    spread ? SPREAD_CROP_PAD_PX : CROPPED_PAGE_PAD_PX,
+    MARGINS_PX[margins][spread ? "spread" : "cropped"],
   );
   const highlight = layer("pdf-highlights");
   const underline = layer("pdf-underlines");
@@ -570,13 +578,16 @@ async function addTextLayer(session: Session, pane: Pane, page: PDFPageProxy, sc
 }
 
 /** Where arrow keys may scroll: from just above the text to just below it. */
-function scrollBounds({ scroller, panes }: Session) {
+function scrollBounds({ scroller, panes, wanted }: Session) {
   const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
   const texts = panes.flatMap(({ text }) => text ?? []);
   if (texts.length === 0) return { floor: 0, ceil: maxScroll };
-  const top = Math.min(...texts.map((text) => text.top)) - TEXT_TOP_MARGIN_PX;
-  const bottom = Math.max(...texts.map((text) => text.bottom)) + TEXT_TOP_MARGIN_PX;
-  const floor = clamp(top, 0, maxScroll);
+  const margin = MARGINS_PX[wanted.margins].view;
+  const top = Math.min(...texts.map((text) => text.top)) - margin;
+  const bottom = Math.max(...texts.map((text) => text.bottom)) + margin;
+  // Text shorter than the view rests in the middle of it.
+  const spare = Math.max(0, scroller.clientHeight - (bottom - top));
+  const floor = clamp(top - spare / 2, 0, maxScroll);
   return { floor, ceil: clamp(bottom - scroller.clientHeight, floor, maxScroll) };
 }
 
@@ -596,12 +607,19 @@ function showSpread(
   for (const pane of session.panes) pane.textLayer?.cancel();
   session.zoom = zoom;
   session.panes = pages.map((page, index) =>
-    createPane(page, vertical, session.spread, scroller.clientWidth, rasters[index]!),
+    createPane(
+      page,
+      vertical,
+      session.spread,
+      scroller.clientWidth,
+      session.wanted.margins,
+      rasters[index]!,
+    ),
   );
   const gutter = pages.length > 1 ? SPREAD_GUTTER_PX : 0;
   const width = gutter + session.panes.reduce((total, pane) => total + pane.width, 0);
   const height = Math.max(...session.panes.map((pane) => pane.height));
-  wrap.style.cssText = `position:relative;margin:0 auto;width:${width}px;height:${height}px;--pdf-spread-gutter:${gutter}px;--total-scale-factor:${scale};--scale-factor:${scale};`;
+  wrap.style.cssText = `position:relative;flex:none;margin:auto;width:${width}px;height:${height}px;--pdf-spread-gutter:${gutter}px;--total-scale-factor:${scale};--scale-factor:${scale};`;
   wrap.replaceChildren(...session.panes.map(({ el }) => el));
 
   if (session.reframe) {
@@ -709,7 +727,7 @@ function showPage(session: Session, page: number): Promise<void> {
 
 function openSession(
   element: Element,
-  { sourceId, groupRef, initialPage, layout, colors }: OpenPdf,
+  { sourceId, groupRef, initialPage, layout, margins, colors }: OpenPdf,
   emit: (message: PdfMountMessage) => void,
 ): Session {
   const wrap = layer("pdf-page");
@@ -727,7 +745,14 @@ function openSession(
     geometry: new Map(),
     rasters: new Map(),
     document: null,
-    wanted: { page: Math.max(1, Math.round(initialPage)), layout, zoom: "fit", colors, redraw: 0 },
+    wanted: {
+      page: Math.max(1, Math.round(initialPage)),
+      layout,
+      margins,
+      zoom: "fit",
+      colors,
+      redraw: 0,
+    },
     drawing: [],
     panes: [],
     spread: false,
@@ -754,15 +779,31 @@ function openSession(
 
   // Absent in jsdom.
   if (typeof ResizeObserver === "function") {
-    let lastWidth = scroller.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (scroller.clientWidth === lastWidth) return;
-      lastWidth = scroller.clientWidth;
+    let { clientWidth: width, clientHeight: height } = scroller;
+    let settling: number | undefined;
+    const refit = () => {
       session.reframe ||= session.wanted.zoom === "fit";
       redraw({});
+    };
+    const observer = new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = scroller;
+      const wider = clientWidth !== width;
+      const taller = clientHeight !== height;
+      width = clientWidth;
+      height = clientHeight;
+      // Words that fill a narrow view are fitted to its width alone.
+      const fitsHeight =
+        session.wanted.zoom === "fit" && (session.spread || width >= CROPPED_PAGE_BELOW_PX);
+      if (!wider && !(taller && fitsHeight)) return;
+      clearTimeout(settling);
+      if (wider) refit();
+      else settling = window.setTimeout(refit, HEIGHT_SETTLE_MS);
     });
     observer.observe(scroller);
-    session.teardown.push(() => observer.disconnect());
+    session.teardown.push(() => {
+      observer.disconnect();
+      clearTimeout(settling);
+    });
   }
 
   // WebKit can discard a backgrounded page's pixels.
@@ -945,6 +986,7 @@ const OpenPdf = Schema.Struct({
   groupRef: Schema.String,
   initialPage: Schema.Number,
   layout: PdfPageLayout,
+  margins: Margins,
   colors: Schema.Struct({ background: Schema.String, text: Schema.String }),
 });
 type OpenPdf = typeof OpenPdf.Type;
@@ -1045,7 +1087,12 @@ export const makePdfMount = (loaders: PdfLoaders) => {
       globalThis.getSelection?.()?.removeAllRanges();
     }),
     setColors: (colors: PdfColors) => onLiveSession((session) => want(session, { colors })),
-    setLayout: (layout: PdfPageLayout) => onLiveSession((session) => want(session, { layout })),
+    setLayout: (layout: PdfPageLayout, margins: Margins) =>
+      onLiveSession((session) => {
+        if (margins === session.wanted.margins) return want(session, { layout });
+        session.reframe = true;
+        return want(session, { layout, margins, zoom: "fit" });
+      }),
     setZoom: (zoom: number) => onLiveSession((session) => want(session, { zoom })),
   };
 };

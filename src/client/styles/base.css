@@ -23,6 +23,7 @@
   --font-md: 16px;
   --letter-label: 1px;
   --control-min: 44px;
+  --bar-control: 34px;
   --muted-opacity: 0.6;
   --subtle-opacity: 0.7;
   --highlight-opacity: 0.4;
@@ -168,25 +169,12 @@ button:disabled:hover {
   white-space: nowrap;
 }
 
-.icon-button {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  padding: 0;
-}
-
-.icon-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .truncate {
   min-width: 0;
 }
 
 .truncate,
 .reader-title,
-.book-menu-item,
 .toast-head strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -213,15 +201,100 @@ button:disabled:hover {
   flex-direction: column;
 }
 
-/* Small menus and confirmations that hang off the control that opened them. */
-.book-menu-list,
-.bookmark-menu,
-.delete-confirm,
-.note-filter-suggestions,
-.note-menu {
+/* Hangs off the control that opened it. */
+.popover {
   position: absolute;
+  inset: calc(100% + 6px) 0 auto auto;
+  z-index: 8;
+  width: max-content;
   border: var(--line);
   background: var(--color-background);
+  color: var(--color-text);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-sm);
+}
+
+.popover--above {
+  inset: auto 0 calc(100% + 6px) auto;
+}
+
+.menu {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  min-width: 168px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+
+  &:is(:hover, :focus-visible):not(:disabled) {
+    outline: none;
+    background: var(--color-text);
+    color: var(--color-background);
+  }
+
+  &[aria-checked="true"] {
+    font-weight: 700;
+  }
+
+  & kbd {
+    margin-left: auto;
+    font: inherit;
+    opacity: var(--subtle-opacity);
+  }
+}
+
+.menu-item--danger:not(:disabled) {
+  color: var(--color-danger);
+
+  &:is(:hover, :focus-visible) {
+    background: var(--color-danger);
+  }
+}
+
+.menu-break {
+  border-top: var(--line-hair);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.confirm {
+  max-width: min(320px, calc(100vw - 48px));
+  margin: 0;
+  padding: 12px;
+  outline: none;
+
+  & p {
+    margin: 0 0 12px;
+    font-weight: 700;
+  }
+
+  & input {
+    margin-bottom: 12px;
+    border: var(--line-thin);
+  }
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .menu-item {
+    min-height: var(--control-min);
+  }
 }
 
 .label,
@@ -253,5 +326,11 @@ button:disabled:hover {
   :root {
     --chrome-collapse-duration: 1ms;
     --chrome-fade-duration: 1ms;
+  }
+}
+
+@media (max-width: 720px) {
+  :root {
+    --bar-control: var(--control-min);
   }
 }

@@ -25,42 +25,9 @@
   user-select: none;
 }
 
-.bookmark-menu {
-  top: calc(100% + 11px);
-  right: 0;
-  z-index: 8;
-  display: grid;
-  min-width: 190px;
-  padding: 4px;
-  box-shadow: var(--shadow-popover);
-
-  & p {
-    width: max-content;
-    margin: 0;
-    padding: 9px;
-    font-size: var(--font-sm);
-  }
-
-  & button:not(.place) {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 7px 9px;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-
-    &:hover:not(:disabled),
-    &:focus-visible {
-      background: color-mix(in srgb, var(--color-text) 10%, transparent);
-    }
-
-    &:disabled {
-      opacity: var(--muted-opacity);
-    }
-  }
+.reader-menu > .popover > p {
+  margin: 0;
+  padding: 12px;
 }
 
 .bookmark-color {
@@ -82,8 +49,8 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  height: var(--control-min);
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 6px;
   border: 0;
 
   &[aria-expanded="true"] {
@@ -92,61 +59,13 @@
   }
 }
 
-/* The dropdowns in settings are drawn with the same parts. */
-.book-menu-arrow {
-  flex: none;
-  line-height: 1;
-  padding: 2px 4px;
-  opacity: var(--subtle-opacity);
-}
-
-.book-menu-list {
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 5;
-  margin: 0;
-  padding: 4px;
-  min-width: max(220px, 100%);
-  list-style: none;
-}
-
-.topbar .book-menu-list {
-  top: calc(100% + 11px);
+.book-menu .popover {
+  inset-inline: var(--title-lead) auto;
+  min-width: max(220px, 100% - var(--title-lead));
   max-width: min(420px, calc(100vw - 24px));
   max-height: min(420px, calc(100dvh - 120px));
   overflow-y: auto;
   overscroll-behavior: contain;
-  box-shadow: var(--shadow-popover);
-}
-
-.book-menu-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 6px 8px;
-  border: none;
-  background: none;
-  color: inherit;
-
-  &:hover,
-  &:focus {
-    background: var(--color-text);
-    color: var(--color-background);
-  }
-
-  &:focus {
-    outline: none;
-  }
-
-  &.is-active {
-    font-weight: 700;
-  }
-}
-
-li:not(.book-menu-action) + .book-menu-action {
-  border-top: var(--line-hair);
-  margin-top: 4px;
-  padding-top: 4px;
 }
 
 .reader-search-input {
@@ -449,11 +368,6 @@ li:not(.book-menu-action) + .book-menu-action {
     padding: 12px 12px 4px;
     font-size: var(--font-xs);
   }
-
-  & p {
-    margin: 0;
-    padding: 12px;
-  }
 }
 
 .place {
@@ -545,6 +459,7 @@ li:not(.book-menu-action) + .book-menu-action {
 .pdf-scroller {
   position: absolute;
   inset: 0;
+  display: flex;
   overflow: auto;
   overscroll-behavior: contain;
   touch-action: pan-x pan-y;

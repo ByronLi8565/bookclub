@@ -76,7 +76,14 @@ import {
   pressOutsideModalStream,
   returnFocusStream,
 } from "./modal.ts";
-import { filterIconView, moreIconView, notesPaneIconView, settingsIconView } from "./icons.ts";
+import {
+  filterIconView,
+  infoIconView,
+  moreIconView,
+  notesPaneIconView,
+  settingsIconView,
+} from "./icons.ts";
+import { menuView } from "./menu.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { books, sourceById } from "../../shared/sources.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
@@ -108,7 +115,6 @@ import {
 import {
   InviteModel,
   OpenedInvite,
-  RequestedLinkCopy,
   initialInviteModel,
   inviteView,
   isInviteMessage,
@@ -1038,11 +1044,11 @@ const reconcileReaderIdentity: Step = (model) => {
 
 /** A book can open before the preferences load or stay open while they change. */
 const reconcileReaderPrefs: Step = (model) => {
-  const { pdfPageLayout, smartArrows } = model.settings.prefs.reader;
+  const { pdfPageLayout: layout, margins, smartArrows } = model.settings.prefs.reader;
   const [relaid, commands] =
-    model.reader === null || model.reader.layout === pdfPageLayout
+    model.reader === null || (model.reader.layout === layout && model.reader.margins === margins)
       ? [model, []]
-      : tellReader(model, ChangedReaderLayout({ layout: pdfPageLayout }));
+      : tellReader(model, ChangedReaderLayout({ layout, margins }));
   return relaid.reader === null || relaid.reader.smartArrows === smartArrows
     ? [relaid, commands]
     : [{ ...relaid, reader: { ...relaid.reader, smartArrows } }, commands];
@@ -1620,18 +1626,6 @@ const updateSlices = (model: Model, message: Message): Next => {
         },
         [
           (current) => {
-            const groupRef = groupUrlName(group);
-            const { link, to } = current.invite;
-            if (
-              group.sources.length > 0 ||
-              !can(current, GroupAction.InviteMember) ||
-              (link !== null && to.groupRef === groupRef)
-            )
-              return [current, []];
-            const [invite, commands] = updateInvite(current.invite, OpenedInvite({ groupRef }));
-            return [{ ...current, invite }, commands];
-          },
-          (current) => {
             const opening = [linkedBook, message.lastSourceId, group.sources[0]].find(
               (sourceId) => sourceId && group.sources.includes(sourceId),
             );
@@ -1747,12 +1741,8 @@ const isCovered = (model: Model): boolean =>
   model.palette.open || (model.overlay !== null && !settingsDocked(model));
 
 /** Named so that one dialog taking another's place is a change. */
-const openDialog = ({ palette, overlay, presence }: Model): string | null =>
-  palette.open
-    ? "palette"
-    : overlay === "presence" && presence.bookDelete !== null
-      ? "book-delete"
-      : overlay;
+const openDialog = ({ palette, overlay }: Model): string | null =>
+  palette.open ? "palette" : overlay;
 
 const readerSubscriptions = makeReaderSubscriptions<Model>(
   (model) => model.reader,
@@ -2168,42 +2158,8 @@ const clubTitleView = (model: Model, h: HtmlBuilder<Message>): Html =>
 const backToClubs = (className: string, h: HtmlBuilder<Message>): Html =>
   h.a([h.Class(className), h.Href(hrefFor(Home())), h.AriaLabel("back to your clubs")], ["\u2039"]);
 
-const settingsButton = (className: string, h: HtmlBuilder<Message>): Html =>
-  buttonView(
-    h,
-    {
-      className: `${className} icon-button`,
-      ariaLabel: "settings",
-      title: "Settings",
-      onClick: InvokedUserCommand({ id: "app.settings" }),
-    },
-    [settingsIconView(h)],
-  );
-
-const infoButton = (className: string, h: HtmlBuilder<Message>): Html =>
-  buttonView(
-    h,
-    {
-      className,
-      ariaLabel: "open info",
-      title: "About & release log",
-      onClick: InvokedUserCommand({ id: "app.info" }),
-    },
-    ["i"],
-  );
-
 const moreMenuView = (model: Model, view: Html, narrow: boolean, h: HtmlBuilder<Message>): Html => {
-  const item = (text: string, onClick: Message, detail: string | null = null): Html =>
-    h.li(
-      [h.Key(text), h.Role("none")],
-      [
-        buttonView(
-          h,
-          { className: "book-menu-item", title: text, onClick, attributes: [h.Role("menuitem")] },
-          [text, detail === null ? null : h.kbd([], [detail])],
-        ),
-      ],
-    );
+  const item = (text: string, id: string) => ({ text, onClick: InvokedUserCommand({ id }) });
   return h.div(
     [h.Class("more-menu reader-menu")],
     [
@@ -2221,17 +2177,23 @@ const moreMenuView = (model: Model, view: Html, narrow: boolean, h: HtmlBuilder<
             [h.Class("popover")],
             [
               view,
-              h.ul(
-                [h.Role("menu"), h.AriaLabel("More")],
+              menuView<Message>(
+                h,
+                "More",
                 [
-                  narrow ? item("People", InvokedUserCommand({ id: "club.people" })) : null,
-                  view === null
-                    ? null
-                    : item("Hide bars", InvokedUserCommand({ id: "reader.chrome-hide" })),
-                  item("Commands", ToggledCommandPalette(), narrow ? null : "\u2318K"),
-                  item("Settings", InvokedUserCommand({ id: "app.settings" })),
-                  item("About", InvokedUserCommand({ id: "app.info" })),
+                  [
+                    narrow ? item("People", "club.people") : null,
+                    view === null ? null : item("Hide bars", "reader.chrome-hide"),
+                    {
+                      text: "Commands",
+                      onClick: ToggledCommandPalette(),
+                      shortcut: narrow ? undefined : "\u2318K",
+                    },
+                    item("Settings", "app.settings"),
+                    item("About", "app.info"),
+                  ],
                 ],
+                "menu",
               ),
             ],
           )
@@ -2375,8 +2337,18 @@ const homeTopButtons = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(
     [h.Class("home-top-buttons")],
     [
-      viewerOf(model) === null ? null : settingsButton("home-settings-button", h),
-      infoButton("home-info-button", h),
+      viewerOf(model) === null
+        ? null
+        : toolView<Message>(
+            h,
+            { title: "Settings", onClick: InvokedUserCommand({ id: "app.settings" }) },
+            settingsIconView(h),
+          ),
+      toolView<Message>(
+        h,
+        { title: "About", onClick: InvokedUserCommand({ id: "app.info" }) },
+        infoIconView(h),
+      ),
     ],
   );
 
@@ -2500,37 +2472,6 @@ const clubMessageView = (
     null,
   );
 
-const inviteLinkView = ({ invite }: Model, groupRef: string, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class("home-invite")],
-    [
-      h.div(
-        [h.Class("invite-link")],
-        [
-          h.input([
-            h.Type("text"),
-            h.Readonly(true),
-            h.AriaLabel("invite link"),
-            h.Value(invite.link?.replace(/^https?:\/\//u, "") ?? ""),
-          ]),
-          buttonView(
-            h,
-            {
-              className: "primary-button",
-              ariaLabel: "copy invite link",
-              disabled: invite.link === null,
-              onClick: RequestedLinkCopy(),
-            },
-            [invite.copied ? "copied" : "copy"],
-          ),
-        ],
-      ),
-      buttonView(h, { className: "login-link plain-button", onClick: OpenedInvite({ groupRef }) }, [
-        "invite by email",
-      ]),
-    ],
-  );
-
 const firstBookView = (model: Model, group: GroupSummary, h: HtmlBuilder<Message>): Html => {
   const groupRef = groupUrlName(group);
   return spreadView(
@@ -2542,7 +2483,11 @@ const firstBookView = (model: Model, group: GroupSummary, h: HtmlBuilder<Message
       model.membership !== null && !can(model, GroupAction.UploadBook)
         ? h.p([h.Class("home-status")], ["no book"])
         : null,
-      can(model, GroupAction.InviteMember) ? inviteLinkView(model, groupRef, h) : null,
+      can(model, GroupAction.InviteMember)
+        ? buttonView(h, { className: "home-action", onClick: OpenedInvite({ groupRef }) }, [
+            "invite",
+          ])
+        : null,
     ],
     model.membership === null
       ? loadingView(h, "loading--page")
@@ -2604,20 +2549,10 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
     return clubMessageView(model, h, "No such club", `"${groupRef}" doesn't exist.`);
   }
   if (model.clubError === "offline") {
-    return clubMessageView(
-      model,
-      h,
-      "You're offline",
-      "Can't reach the server, and this club isn't cached on this device yet. Reconnect and try again.",
-    );
+    return clubMessageView(model, h, "You're offline", "This club isn't saved on this device.");
   }
   if (model.clubError === "failed") {
-    return clubMessageView(
-      model,
-      h,
-      "Couldn't open this club",
-      "The server had a problem. Reload the page to try again.",
-    );
+    return clubMessageView(model, h, "Couldn't open this club", "Reload the page to try again.");
   }
   const group = model.currentGroup;
   if (group === null || !routeShowsClub(model, group.publicId)) {
@@ -2633,10 +2568,7 @@ const clubPageView = (model: Model, groupRef: string, h: HtmlBuilder<Message>): 
 };
 
 const offlineBannerView = (h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class("offline-banner"), h.Role("status"), h.AriaLive("polite")],
-    ["You're offline — you can keep reading and taking notes; changes sync when you reconnect."],
-  );
+  h.div([h.Class("offline-banner"), h.Role("status"), h.AriaLive("polite")], ["Offline"]);
 
 export const shellView = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.div(

@@ -99,8 +99,15 @@ test("Notes · a pasted image uploads on a second try, resizes, and publishes at
   ).toBeHidden();
 
   const club = await openClubDialog(page, "Images");
-  page.once("dialog", (asked) => asked.accept());
-  await club.getByRole("button", { name: "Delete image 1" }).click();
+  const remove = club.getByRole("button", { name: "Delete image 1" });
+  const confirmation = club.getByRole("dialog", { name: "Delete this image from every note?" });
+  await remove.click();
+  await expect(confirmation).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation, "Escape answers the question and leaves the club open").toHaveCount(0);
+  await expect(club.locator("li")).toHaveCount(1);
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Delete image" }).click();
   await expect(club.locator("li")).toHaveCount(0);
   await eventually(published, "deleting an image takes it out of its note").toHaveCount(0);
 });

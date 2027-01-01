@@ -22,6 +22,16 @@ div.modal-backdrop[role=presentation]
               "Single page"
             button[type=button role=radio aria-checked=false]
               "Two pages"
+        section.settings-item
+          h3.settings-item-head
+            "Margins"
+          div.segments[role=radiogroup aria-label=Margins]
+            button[type=button role=radio aria-checked=false]
+              "Narrow"
+            button[type=button role=radio aria-checked]
+              "Medium"
+            button[type=button role=radio aria-checked=false]
+              "Wide"
         label.settings-item.settings-item--switch
           span.settings-item-head
             "Show progress bar"

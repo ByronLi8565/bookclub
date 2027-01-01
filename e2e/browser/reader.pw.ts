@@ -30,13 +30,19 @@ async function openBook(page: Page, book: Book): Promise<void> {
  * as one wide document, so a page is one column measured against the part of the
  * book the reader can see. */
 function epubPageWidthShare(frame: FrameLocator): Promise<number> {
-  return frame.locator("body").evaluate((element) => {
-    const columnWidth = Number(getComputedStyle(element).columnWidth.replace(/px$/u, ""));
-    const visible = window.frameElement?.closest(".epub-container")?.clientWidth ?? 0;
-    return Number.isFinite(columnWidth) && visible > 0
-      ? Math.round((columnWidth / visible) * 100) / 100
-      : 1;
-  });
+  return (
+    frame
+      .locator("body")
+      .evaluate((element) => {
+        const columnWidth = Number(getComputedStyle(element).columnWidth.replace(/px$/u, ""));
+        const visible = window.frameElement?.closest(".epub-container")?.clientWidth ?? 0;
+        return Number.isFinite(columnWidth) && visible > 0
+          ? Math.round((columnWidth / visible) * 100) / 100
+          : 1;
+      })
+      // A layout change replaces the frame, which then has no page to measure.
+      .catch(() => Number.NaN)
+  );
 }
 
 async function selectText(page: Page, book: Book, passage: number): Promise<void> {
@@ -241,6 +247,30 @@ test("Reader · the bars hide and come back together, from the keyboard or the h
   await expect(bar).toBeHidden();
   await page.getByTitle("Show controls").click();
   await expect(bar).toBeVisible();
+});
+
+test("Reader · a fitted PDF grows into the height the bars leave, with even room above and below", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openBook(page, books.pdf);
+  for (let turn = 0; turn < 12; turn++) await turnForward(page);
+  const text = () =>
+    page.evaluate(() => {
+      const view = document.querySelector(".pdf-scroller")!.getBoundingClientRect();
+      const words = [...document.querySelectorAll(".textLayer span")]
+        .map((span) => span.getBoundingClientRect())
+        .filter(({ width }) => width > 0);
+      const top = Math.min(...words.map((rect) => rect.top)) - view.top;
+      const bottom = view.bottom - Math.max(...words.map((rect) => rect.bottom));
+      return { height: view.height - top - bottom, uneven: Math.abs(top - bottom) };
+    });
+  await expect(page.locator(".textLayer span").first()).toBeVisible();
+  const before = await text();
+  expect(before.uneven).toBeLessThan(16);
+  await page.keyboard.press("z");
+  await eventually.poll(async () => (await text()).height).toBeGreaterThan(before.height + 30);
+  expect((await text()).uneven).toBeLessThan(16);
 });
 
 test("Reader · the progress bar opens from its handle and goes to pages, chapters, notes and bookmarks", async ({
@@ -684,16 +714,19 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
   await openBook(page, books.pdf);
   const scroller = page.locator(".pdf-scroller");
   const zoom = page.locator(".font-size");
-  const distanceFromTextTop = () =>
+  /** How far the view is from resting on its text: just above it, or around it if it is short. */
+  const distanceFromFit = () =>
     page.evaluate(() => {
       const viewport = document.querySelector<HTMLElement>(".pdf-scroller");
       const spans = [...document.querySelectorAll<HTMLElement>(".textLayer span")];
       if (!viewport || spans.length === 0) return Infinity;
       const viewportTop = viewport.getBoundingClientRect().top;
       const textTop = Math.min(...spans.map((span) => span.getBoundingClientRect().top));
+      const textBottom = Math.max(...spans.map((span) => span.getBoundingClientRect().bottom));
+      const room = Math.max(24, (viewport.clientHeight - (textBottom - textTop)) / 2);
       const expected = Math.min(
         viewport.scrollHeight - viewport.clientHeight,
-        Math.max(0, viewport.scrollTop + textTop - viewportTop - 24),
+        Math.max(0, viewport.scrollTop + textTop - viewportTop - room),
       );
       return Math.round(Math.abs(viewport.scrollTop - expected));
     });
@@ -705,7 +738,7 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
 
   await eventually(page.locator(".textLayer span").first()).toBeVisible();
   await eventually
-    .poll(distanceFromTextTop, { message: "a newly opened PDF starts fitted" })
+    .poll(distanceFromFit, { message: "a newly opened PDF starts fitted" })
     .toBeLessThanOrEqual(10);
   const displaced = await scrollToBottom();
   expect(displaced, "the fitted page is taller than the viewport").toBeGreaterThan(0);
@@ -716,9 +749,7 @@ test("Reader · PDF fit and zoom hold across page turns, and a turn starts at th
 
   await turnForward(page);
   await eventually
-    .poll(distanceFromTextTop, {
-      message: "fit is a mode: the next page lands at its own text top",
-    })
+    .poll(distanceFromFit, { message: "fit is a mode: the next page lands at its own text top" })
     .toBeLessThanOrEqual(10);
 
   await openViewControls(page);

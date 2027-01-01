@@ -8,6 +8,7 @@ import { passkeysSupported, registerPasskey } from "../logic/auth/authClient.ts"
 import { apiErrorCode } from "../logic/net/failure.ts";
 import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
+import { confirmView } from "./confirm.ts";
 import { loadingView } from "./loading.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { type RaisedToast, errorToast, infoToast } from "./toast.ts";
@@ -17,12 +18,24 @@ const SignInMethods = Schema.Struct({
   hasPassword: Schema.Boolean,
 });
 
+const AddPasskey = ts("AddPasskey", { label: Schema.String });
+const RemovePasskey = ts("RemovePasskey", { id: Schema.String });
+const SetPassword = ts("SetPassword", {
+  password: Schema.String,
+  currentPassword: Schema.optionalKey(Schema.String),
+});
+const RemovePassword = ts("RemovePassword", { currentPassword: Schema.String });
+const Removal = Schema.Union([RemovePasskey, RemovePassword]);
+const AccountChange = Schema.Union([AddPasskey, SetPassword, Removal]);
+
 export const AccountModel = Schema.Struct({
   /** Read again on every visit and after every change, and null until then:
    *  acting on a stale list could remove the wrong one. */
   methods: Schema.NullOr(SignInMethods),
   failed: Schema.Boolean,
   busy: Schema.Boolean,
+  /** What is being asked about before it is removed. */
+  removing: Schema.NullOr(Removal),
   passkeyLabel: Schema.String,
   currentPassword: Schema.String,
   newPassword: Schema.String,
@@ -33,19 +46,11 @@ export const initialAccountModel = (): AccountModel => ({
   methods: null,
   failed: false,
   busy: false,
+  removing: null,
   passkeyLabel: "",
   currentPassword: "",
   newPassword: "",
 });
-
-const AddPasskey = ts("AddPasskey", { label: Schema.String });
-const RemovePasskey = ts("RemovePasskey", { id: Schema.String });
-const SetPassword = ts("SetPassword", {
-  password: Schema.String,
-  currentPassword: Schema.optionalKey(Schema.String),
-});
-const RemovePassword = ts("RemovePassword", { currentPassword: Schema.String });
-const AccountChange = Schema.Union([AddPasskey, RemovePasskey, SetPassword, RemovePassword]);
 
 export const LoadedSignInMethods = m("LoadedSignInMethods", {
   userId: Schema.String,
@@ -55,6 +60,7 @@ const ChangedAccountField = m("ChangedAccountField", {
   field: Schema.Literals(["passkeyLabel", "currentPassword", "newPassword"]),
   value: Schema.String,
 });
+const AskedRemoval = m("AskedRemoval", { removal: Schema.NullOr(Removal) });
 const RequestedAccountChange = m("RequestedAccountChange", { change: AccountChange });
 const SettledAccountChange = m("SettledAccountChange", {
   change: AccountChange,
@@ -64,6 +70,7 @@ const SettledAccountChange = m("SettledAccountChange", {
 const AccountMessage = Schema.Union([
   LoadedSignInMethods,
   ChangedAccountField,
+  AskedRemoval,
   RequestedAccountChange,
   SettledAccountChange,
 ]);
@@ -137,11 +144,11 @@ const settledToast = ({ change, error }: typeof SettledAccountChange.Type) => {
     case "AddPasskey":
       return null;
     case "RemovePasskey":
-      return infoToast("Passkey", "That passkey is gone.");
+      return infoToast("Passkey removed");
     case "SetPassword":
-      return infoToast("Password saved", "You can now sign in with your password.");
+      return infoToast("Password saved");
     case "RemovePassword":
-      return infoToast("Password removed", "You'll sign in with a code or passkey.");
+      return infoToast("Password removed");
   }
 };
 
@@ -161,10 +168,12 @@ export const updateAccount = (
         : [{ ...model, methods: message.methods }, []];
     case "ChangedAccountField":
       return [{ ...model, [message.field]: message.value }, []];
+    case "AskedRemoval":
+      return [{ ...model, removing: message.removal }, []];
     case "RequestedAccountChange":
       return model.busy
         ? [model, []]
-        : [{ ...model, busy: true }, [ChangeAccount({ change: message.change })]];
+        : [{ ...model, busy: true, removing: null }, [ChangeAccount({ change: message.change })]];
     case "SettledAccountChange": {
       const toast = settledToast(message);
       const toasts = toast === null ? [] : [toast];
@@ -181,9 +190,22 @@ const itemView = <Message>(
   h: HtmlBuilder<Message | AccountMessage>,
 ): Html =>
   h.section(
-    [h.Class("settings-item settings-item--stacked")],
+    [h.Class("settings-item")],
     [h.h2([h.Class("settings-item-head")], [heading]), ...controls],
   );
+
+const removalView = <Message>(
+  removal: typeof Removal.Type,
+  prompt: string,
+  action: string,
+  h: HtmlBuilder<Message | AccountMessage>,
+): Html =>
+  confirmView<Message | AccountMessage>(h, {
+    prompt,
+    action,
+    onConfirm: RequestedAccountChange({ change: removal }),
+    onCancel: AskedRemoval({ removal: null }),
+  });
 
 const passkeyControls = <Message>(
   model: AccountModel,
@@ -198,16 +220,20 @@ const passkeyControls = <Message>(
           h.li(
             [h.Key(id), h.Class("account-passkey")],
             [
-              h.span([h.Class("account-passkey-label truncate")], [label]),
+              h.span([h.Class("truncate")], [label]),
               buttonView(
                 h,
                 {
                   className: "login-link plain-button",
                   title: "Remove this passkey",
-                  onClick: RequestedAccountChange({ change: RemovePasskey({ id }) }),
+                  disabled: model.busy,
+                  onClick: AskedRemoval({ removal: RemovePasskey({ id }) }),
                 },
                 ["remove"],
               ),
+              model.removing?._tag === "RemovePasskey" && model.removing.id === id
+                ? removalView(model.removing, `Remove ${label}?`, "Remove passkey", h)
+                : null,
             ],
           ),
         ),
@@ -225,7 +251,6 @@ const passkeyControls = <Message>(
       buttonView(
         h,
         {
-          className: "settings-action",
           title: "Add a passkey",
           disabled: model.busy,
           onClick: RequestedAccountChange({
@@ -276,7 +301,6 @@ const passwordForm = <Message>(
       h.button(
         [
           h.Type("submit"),
-          h.Class("settings-action"),
           h.Title(hasPassword ? "Change password" : "Set password"),
           h.Disabled(busy || newPassword === "" || (hasPassword && currentPassword === "")),
         ],
@@ -289,7 +313,7 @@ const passwordForm = <Message>(
               className: "login-link plain-button",
               title: "Remove password",
               disabled: busy || currentPassword === "",
-              onClick: RequestedAccountChange({ change: RemovePassword({ currentPassword }) }),
+              onClick: AskedRemoval({ removal: RemovePassword({ currentPassword }) }),
             },
             ["remove"],
           )
@@ -318,6 +342,15 @@ export const accountView = <Message>(
         : [h.p([h.Class("settings-item-desc")], ["This browser doesn't support passkeys."])],
       h,
     ),
-    itemView("Password", [passwordForm(model, hasPassword, h)], h),
+    itemView(
+      "Password",
+      [
+        passwordForm(model, hasPassword, h),
+        model.removing?._tag === "RemovePassword"
+          ? removalView(model.removing, "Remove your password?", "Remove password", h)
+          : null,
+      ],
+      h,
+    ),
   ];
 };

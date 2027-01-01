@@ -199,38 +199,14 @@
   position: relative;
 }
 
-.note-menu {
-  inset: calc(100% + 4px) 0 auto auto;
-  z-index: 4;
-  width: 168px;
-  color: var(--color-text);
-  box-shadow: var(--shadow-popover);
+.note-seq {
+  display: block;
+  padding: 9px 13px 0;
+  color: var(--color-quiet);
+  font-size: var(--font-xs);
 
-  & > * {
-    display: block;
-    width: 100%;
-    padding: 9px 12px;
-    border: 0;
-    font-size: var(--font-sm);
-    text-align: left;
-  }
-
-  & > * + * {
-    border-top: var(--line-hair);
-  }
-
-  & .note-seq {
-    color: var(--color-quiet);
-    font-size: var(--font-xs);
-  }
-
-  & .note-menu-delete:not(:disabled) {
-    color: var(--color-danger);
-
-    &:hover {
-      background: var(--color-danger);
-      color: var(--color-background);
-    }
+  .note-head > & {
+    padding: 0;
   }
 }
 
@@ -327,14 +303,12 @@
 }
 
 .note-filter-suggestions {
-  z-index: 8;
-  inset: calc(100% + 4px) 0 auto auto;
   display: flex;
   min-width: max(210px, 100%);
   max-height: 240px;
   overflow-y: auto;
   flex-direction: column;
-  box-shadow: var(--shadow-popover);
+  font-size: inherit;
 
   & button {
     display: grid;
@@ -514,7 +488,6 @@
   }
 
   .note-byline,
-  .note-menu > button,
   .note-filter button,
   .note-filter input,
   .note-tag button,
