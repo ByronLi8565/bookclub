@@ -8,7 +8,7 @@ import {
   notesView,
   type NotesMessage,
 } from "../../client/foldkit/notes.ts";
-import { avatarFor, highlight, notes, rootNote, viewer } from "./notesFixture.ts";
+import { highlight, notes, rootNote, viewer } from "./notesFixture.ts";
 import { expectRecordedParity, renderFoldkit } from "./parity.ts";
 
 const sourceId = rootNote.sourceId;
@@ -29,7 +29,7 @@ const foldkitPanel = (model: NotesModel) =>
           sourceId,
           groupRef,
           viewer,
-          avatarFor,
+          avatarImageIds: new Map(),
           bookTitles,
           canWrite: true,
           showTags: true,

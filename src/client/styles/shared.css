@@ -429,13 +429,14 @@
   text-align: center;
 }
 
-.note-avatar,
-.invite-avatar,
-.settings-user-avatar {
+.avatar {
+  position: relative;
   display: grid;
   place-items: center;
-  flex: 0 0 auto;
-  border: var(--line);
+  flex: none;
+  width: var(--avatar-size, 40px);
+  height: var(--avatar-size, 40px);
+  font-size: max(10px, calc(var(--avatar-size, 40px) * 0.42));
   background: var(--color-text);
   color: var(--color-background);
   font-weight: 700;

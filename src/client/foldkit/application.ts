@@ -92,7 +92,6 @@ import { menuView } from "./menu.ts";
 import { type LoadedReadMarks, MarkedBook, SaveReadMark, SyncReadMarks } from "./readBooks.ts";
 import { ReadMark } from "../../shared/types/readBooks.ts";
 import { localReadMarks } from "../logic/settings/readBooks.ts";
-import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { clamp } from "../../shared/format.ts";
 import { books, sourceById, UNTITLED_BOOK } from "../../shared/sources.ts";
 import { GroupAction, permits } from "../../shared/groupPermissions.ts";
@@ -1979,19 +1978,9 @@ const notesContext = (
     canWrite,
     showTags: prefs.showHashtags,
     extractTags: prefs.hashtagsAddTags,
-    avatarFor: prefs.showAvatars
-      ? (author) => {
-          const member = membersById.get(author.id);
-          return {
-            url:
-              member?.avatarImageId === undefined
-                ? null
-                : avatarImagePath(author.id, member.avatarImageId),
-            initials: author.name.slice(0, 1).toUpperCase(),
-            name: author.name,
-          };
-        }
-      : undefined,
+    avatarImageIds: prefs.showAvatars
+      ? new Map(members.map(({ id, avatarImageId }) => [id, avatarImageId]))
+      : null,
     bookTitles: bookTitles(group),
     narrow,
   };

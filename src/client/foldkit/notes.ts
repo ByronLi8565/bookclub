@@ -51,6 +51,7 @@ import {
   hideNoteOp,
   removeNoteOp,
 } from "../logic/notes/noteOps.ts";
+import { avatarView } from "./avatar.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
 import { loadingView } from "./loading.ts";
@@ -59,7 +60,6 @@ import { tagGuard } from "./messageGuard.ts";
 import { dialogKeyStream, pressOutsideModalStream } from "./modal.ts";
 import type { UserCommand } from "./userCommands.ts";
 import { noteBodyView } from "./noteBody.ts";
-import { sessionImageView } from "./sessionImage.ts";
 import {
   ChangedNoteDraft,
   ExtractedNoteDraftTags,
@@ -810,13 +810,6 @@ export const notesInScope = ({ notes, scope }: NotesModel, sourceId: string): re
     (note) => note.deletedAt === null && (scope === "all-books" || note.sourceId === sourceId),
   );
 
-/** `initials` show in place of a missing picture. */
-export interface AuthorAvatar {
-  readonly url: string | null;
-  readonly initials: string;
-  readonly name: string;
-}
-
 export interface NotesViewContext<Message> {
   readonly sourceId: string;
   readonly groupRef: string;
@@ -824,8 +817,8 @@ export interface NotesViewContext<Message> {
   readonly jumpToHighlight: (highlight: Highlight) => Message;
   readonly viewer: NoteAuthor & { readonly role: GroupRole };
   readonly canWrite: boolean;
-  /** Absent when the reader has turned avatars off. */
-  readonly avatarFor?: (author: NoteAuthor) => AuthorAvatar;
+  /** Each member's picture, or null when the reader has turned avatars off. */
+  readonly avatarImageIds: ReadonlyMap<string, string | undefined> | null;
   /** Book titles for the ids notes carry. */
   readonly bookTitles: ReadonlyMap<string, string>;
   readonly showTags: boolean;
@@ -918,19 +911,6 @@ const noteTagsHtml = <Message>(
   );
 };
 
-const avatarHtml = <Message>(
-  { url, initials, name }: AuthorAvatar,
-  h: HtmlBuilder<Message | NotesMessage>,
-): Html =>
-  h.span(
-    [h.Class("note-avatar"), h.Title(name)],
-    [
-      url === null
-        ? h.span([h.AriaHidden(true)], [initials])
-        : sessionImageView({ src: url, alt: "" }, h),
-    ],
-  );
-
 const noteMenuHtml = <Message>(
   { id: noteId, seq }: Note,
   canEdit: boolean,
@@ -999,8 +979,8 @@ const noteRowHtml = <Message>(
   imageUrlBase: string,
   inContext: boolean,
   focused: boolean,
-  avatarUrl: string | null,
-  avatarInitials: string | null,
+  showAvatar: boolean,
+  avatarImageId: string | undefined,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
   const { id: noteId, author, createdAt, editedAt } = note;
@@ -1014,9 +994,7 @@ const noteRowHtml = <Message>(
       ...(focused ? [h.AriaCurrent("true")] : []),
     ],
     [
-      avatarInitials === null
-        ? null
-        : avatarHtml({ url: avatarUrl, initials: avatarInitials, name: author.name }, h),
+      showAvatar ? avatarView({ ...author, avatarImageId }, h) : null,
       h.div(
         [h.Class("note-head")],
         [
@@ -1119,7 +1097,7 @@ const conversationRows = <Message>(
   h: HtmlBuilder<Message | NotesMessage>,
   draft: Html = null,
 ): ((root: Note) => readonly Html[]) => {
-  const { groupRef, viewer, canWrite, avatarFor, showTags } = context;
+  const { groupRef, viewer, canWrite, avatarImageIds, showTags } = context;
   const moderates = permits(viewer.role, GroupAction.ModerateNotes);
   const imageUrlBase = `/groups/${groupRef}/images`;
   const pendingIds = new Set(model.pendingNoteIds);
@@ -1130,7 +1108,6 @@ const conversationRows = <Message>(
 
   const rowView = (note: Note): Html => {
     if (drafting("edit", note)) return draft;
-    const avatar = avatarFor?.(note.author) ?? null;
     const isMine = note.author.id === viewer.id;
     return noteRowLazy(`${place}:${note.id}`, noteRowHtml<Message>, [
       note,
@@ -1147,8 +1124,8 @@ const conversationRows = <Message>(
       imageUrlBase,
       contextIds.has(note.id),
       model.focusedNoteId === note.id,
-      avatar?.url ?? null,
-      avatar?.initials ?? null,
+      avatarImageIds !== null,
+      avatarImageIds?.get(note.author.id),
       h,
     ]);
   };
@@ -1209,7 +1186,7 @@ const composerView = <Message>(
   apart: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
-  const { sourceId, groupRef, viewer, canWrite, avatarFor, showTags, extractTags } = context;
+  const { sourceId, groupRef, viewer, canWrite, avatarImageIds, showTags, extractTags } = context;
   const composing = composition(model, sourceId);
   if (composing === null) return null;
   const { name, about, passage, action, untouched, operation } = composing;
@@ -1218,7 +1195,6 @@ const composerView = <Message>(
   const { body, tags } = extractTags
     ? processNoteHashtags(model.draft)
     : { body: model.draft, tags: [] };
-  const avatar = avatarFor?.(viewer) ?? null;
   const canPost = canWrite && body.trim() !== "" && model.unresolvedImages === 0;
   return h.section(
     [
@@ -1246,7 +1222,9 @@ const composerView = <Message>(
       h.div(
         [h.Key("draft"), h.Class("note-draft")],
         [
-          avatar === null ? null : avatarHtml(avatar, h),
+          avatarImageIds === null
+            ? null
+            : avatarView({ ...viewer, avatarImageId: avatarImageIds.get(viewer.id) }, h),
           h.div([h.Class("note-byline")], [h.strong([h.Class("truncate")], [viewer.name])]),
           h.div([
             h.Id("note-body"),

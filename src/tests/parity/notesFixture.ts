@@ -38,9 +38,3 @@ export const replyNote: Note = {
 export const notes: Note[] = [rootNote, replyNote];
 
 export const viewer = { ...rootNote.author, role: "member" } as const;
-
-export const avatarFor = (author: { id: string; name: string }) => ({
-  url: null,
-  initials: author.name.slice(0, 1),
-  name: author.name,
-});

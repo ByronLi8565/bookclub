@@ -97,30 +97,24 @@
 
 .note,
 .note-draft {
+  --avatar-size: 28px;
+
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   column-gap: 10px;
   padding: 8px 8px 12px 12px;
 
-  &:has(> .note-avatar) {
-    grid-template-columns: 28px minmax(0, 1fr);
+  &:has(> .avatar) {
+    grid-template-columns: var(--avatar-size) minmax(0, 1fr);
   }
 
-  & > .note-avatar {
+  & > .avatar {
     grid-row: 1 / span 3;
   }
 
-  & > :not(.note-avatar) {
+  & > :not(.avatar) {
     grid-column: -2;
   }
-}
-
-.note-avatar {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  font-size: 13px;
-  overflow: hidden;
 }
 
 /* A colour rather than an opacity, which the menu inside would share. */
@@ -500,7 +494,7 @@
     text-align: left;
   }
 
-  :is(.note, .note-draft) > .note-avatar {
+  :is(.note, .note-draft) > .avatar {
     margin-top: 8px;
   }
 

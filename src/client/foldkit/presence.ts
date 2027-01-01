@@ -14,12 +14,12 @@ import {
 } from "../../shared/types/groups.ts";
 import { sourceById, UNTITLED_BOOK } from "../../shared/sources.ts";
 import { BookReader } from "../../shared/types/readBooks.ts";
-import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { downloadFile } from "../logic/files/browserDownload.ts";
 import { requestApi } from "../logic/net/bookclubClient.ts";
 import { isNative } from "../logic/net/api.ts";
+import { avatarView } from "./avatar.ts";
 import { buttonView, named } from "./button.ts";
 import { confirmView } from "./confirm.ts";
 import { peopleIconView } from "./icons.ts";
@@ -495,17 +495,6 @@ interface PresenceViewContext<Message> {
   readonly onClose: Message;
 }
 
-const faceView = <Message>(person: PresencePerson, h: HtmlBuilder<Message>): Html =>
-  h.span(
-    [h.Key(person.id), h.Class("invite-avatar"), h.AriaHidden(true)],
-    [
-      person.avatarImageId === undefined
-        ? person.name.slice(0, 1).toUpperCase()
-        : sessionImageView({ src: avatarImagePath(person.id, person.avatarImageId), alt: "" }, h),
-      person.isOnline ? h.span([h.Class("presence-pip")], []) : null,
-    ],
-  );
-
 const ROLE_LABELS = {
   [GroupRole.Visitor]: "Visitor",
   [GroupRole.Member]: "Member",
@@ -572,7 +561,7 @@ const presencePeopleView = <Message>(
       h.li(
         [h.Key(person.id), h.Class("person-row")],
         [
-          faceView(person, h),
+          avatarView(person, h, person.isOnline),
           h.div(
             [h.Class("invite-person-text")],
             [
@@ -698,7 +687,7 @@ const readersView = <Message>(
       attributes: [h.AriaExpanded(named)],
     },
     [
-      ...readers.map((reader) => faceView({ ...reader, isOnline: false }, h)),
+      ...readers.map((reader) => avatarView(reader, h)),
       named ? h.span([h.Class("club-row-detail")], [names]) : null,
     ],
   );
@@ -1020,7 +1009,7 @@ export const presenceIndicatorView = <Message>(
     [
       ...(online.length === 0
         ? [peopleIconView(h)]
-        : online.slice(0, SHOWN_FACES).map((person) => faceView(person, h))),
+        : online.slice(0, SHOWN_FACES).map((person) => avatarView(person, h, person.isOnline))),
       hidden > 0 ? h.span([h.Class("presence-more"), h.AriaHidden(true)], [`+${hidden}`]) : "",
     ],
   );

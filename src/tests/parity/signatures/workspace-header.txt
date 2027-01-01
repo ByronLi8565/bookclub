@@ -11,10 +11,10 @@ header.topbar
       "Notes"
     span.spacer
     button.presence-indicator[type=button aria-label=Club, 2 online: Reader One, Reader Two title=Club]
-      span.invite-avatar[aria-hidden]
+      span.avatar[aria-hidden title=Reader One]
         "R"
         span.presence-pip
-      span.invite-avatar[aria-hidden]
+      span.avatar[aria-hidden title=Reader Two]
         "R"
         span.presence-pip
     div.more-menu.reader-menu

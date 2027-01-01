@@ -17,7 +17,7 @@ div.modal-backdrop[role=presentation]
             "Theme"
       div.modal-body.settings-body[role=tabpanel aria-labelledby=modal-tab-you]
         section.settings-item.settings-user-profile
-          div.settings-user-avatar[aria-hidden]
+          span.avatar[aria-hidden title=Reader One]
             "R"
           div
             h3.settings-item-head

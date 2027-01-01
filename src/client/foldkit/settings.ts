@@ -10,11 +10,7 @@ import {
 import { sixDigitHex } from "../../shared/color.ts";
 import { groupUrlName } from "../../shared/groupUrls.ts";
 import { IMAGE_CONTENT_TYPES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
-import {
-  avatarImagePath,
-  ClubProfile,
-  MAX_DISPLAY_NAME_LENGTH,
-} from "../../shared/types/profiles.ts";
+import { ClubProfile, MAX_DISPLAY_NAME_LENGTH } from "../../shared/types/profiles.ts";
 import { decode } from "../../shared/schema.ts";
 import {
   SmartArrows,
@@ -38,13 +34,13 @@ import { applyTheme } from "../logic/theme.ts";
 import { isNative } from "../logic/net/api.ts";
 import { readLocal, readLocalText, removeLocal, writeLocal } from "../logic/storage.ts";
 import { bookclubClient, requestApi } from "../logic/net/bookclubClient.ts";
+import { avatarView } from "./avatar.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
 import { tagGuard } from "./messageGuard.ts";
 import { type ModalTab, modalTabsView, modalView, tabPanelAttributes } from "./modal.ts";
 import { cachedSessionUser } from "./offlineCache.ts";
 import { radioAttributes, segmentsView } from "./segments.ts";
-import { sessionImageView } from "./sessionImage.ts";
 import { RaisedToast, errorToast, infoToast } from "./toast.ts";
 import type { UserCommand } from "./userCommands.ts";
 
@@ -568,17 +564,7 @@ const profileView = <Message>(
     h.section(
       [h.Class("settings-item settings-user-profile")],
       [
-        h.div(
-          [h.Class("settings-user-avatar"), h.AriaHidden(true)],
-          [
-            profile.avatarImageId === undefined
-              ? profile.displayName.slice(0, 1).toUpperCase()
-              : sessionImageView(
-                  { src: avatarImagePath(profile.id, profile.avatarImageId), alt: "" },
-                  h,
-                ),
-          ],
-        ),
+        avatarView({ ...profile, name: profile.displayName }, h),
         h.div(
           [],
           [

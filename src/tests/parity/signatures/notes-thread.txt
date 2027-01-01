@@ -6,9 +6,8 @@ aside.note-panel[aria-label=Notes]
           span.note-passage-text
             "a marked passage"
         div.note
-          span.note-avatar[title=Reader One]
-            span[aria-hidden]
-              "R"
+          span.avatar[aria-hidden title=Reader One]
+            "R"
           div.note-head
             div.note-byline
               strong.truncate
@@ -30,9 +29,8 @@ aside.note-panel[aria-label=Notes]
                 "theme"
         div.replies
           div.note
-            span.note-avatar[title=Reader Two]
-              span[aria-hidden]
-                "R"
+            span.avatar[aria-hidden title=Reader Two]
+              "R"
             div.note-head
               div.note-byline
                 strong.truncate

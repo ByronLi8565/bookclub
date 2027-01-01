@@ -86,6 +86,7 @@ test("Read books · the book menu ticks what I finished, and the club shows who 
   await expect(readers).toHaveAccessibleName(`Read by ${identity.name}`);
   await club.getByRole("button", { name: `Mark ${books.pdf.title} as read` }).click();
   await expect(readers).toHaveAccessibleName(/\(you\)/u);
+  await expect(readers.getByTitle(identity.name), "a face names itself on hover").toBeVisible();
   await readers.click();
   await expect(readers).toContainText(identity.name);
   await club.getByLabel("close").click();

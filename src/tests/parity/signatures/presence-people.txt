@@ -18,7 +18,7 @@ div.modal-backdrop[role=presentation]
       div.modal-body[role=tabpanel aria-labelledby=modal-tab-people]
         ul.club-rows
           li.person-row
-            span.invite-avatar[aria-hidden]
+            span.avatar[aria-hidden title=Reader Two]
               "R"
               span.presence-pip
             div.invite-person-text
@@ -34,7 +34,7 @@ div.modal-backdrop[role=presentation]
                 span[aria-hidden]
                   "▾"
           li.person-row
-            span.invite-avatar[aria-hidden]
+            span.avatar[aria-hidden title=Reader One]
               "R"
             div.invite-person-text
               span.club-row-name.truncate
