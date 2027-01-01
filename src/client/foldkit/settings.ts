@@ -337,12 +337,9 @@ const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
   execute: ({ groupId, file }) => {
     const refused = (title: string, message: string) =>
       RaisedToast({ type: "error", title, message });
-    const invalid = refused("Invalid backup", "This file isn't a supported Bookclub backup.");
-    return Effect.tryPromise(() => previewGroupBackup(file)).pipe(
-      Effect.map((result) => {
-        if (!result.ok) return invalid;
-        const { club, notes, images, createdAt } = result.value.manifest;
-        return club.id === groupId
+    return previewGroupBackup(file).pipe(
+      Effect.map(({ club, notes, images, createdAt }) =>
+        club.id === groupId
           ? PreviewedBackup({
               groupId,
               file,
@@ -350,10 +347,11 @@ const PreviewBackupArchive = Command.define("PreviewBackupArchive", {
               images: images.length,
               createdAt,
             })
-          : refused("Different club", "This backup belongs to a different club.");
-      }),
-      // A file moved or changed since it was picked cannot be read at all.
-      Effect.orElseSucceed(() => invalid),
+          : refused("Different club", "This backup belongs to a different club."),
+      ),
+      Effect.orElseSucceed(() =>
+        refused("Invalid backup", "This file isn't a supported Bookclub backup."),
+      ),
     );
   },
 });

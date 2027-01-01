@@ -1,6 +1,7 @@
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { decode } from "../schema.ts";
 import { noteImageIds } from "../notes/images.ts";
 import { sha256Hex } from "../crypto.ts";
 import { IMAGE_CONTENT_TYPES, MAX_ARCHIVE_UPLOAD_BYTES } from "../http/uploads.ts";
@@ -13,9 +14,8 @@ const MAX_EXPANDED_ARCHIVE_BYTES = 250 * 1024 * 1024;
 const MANIFEST_FILE = "manifest.json";
 export const MAX_BOOKCLUB_ARCHIVE_ENTRIES = 10_000;
 
-export const BookclubArchiveError = { Invalid: "invalid", TooLarge: "too_large" } as const;
-
-export type BookclubArchiveError = (typeof BookclubArchiveError)[keyof typeof BookclubArchiveError];
+export class InvalidArchive extends Data.TaggedError("InvalidArchive") {}
+export class ArchiveTooLarge extends Data.TaggedError("ArchiveTooLarge") {}
 
 export interface BookclubArchiveImage {
   id: string;
@@ -23,11 +23,6 @@ export interface BookclubArchiveImage {
   uploadedBy: string | null;
   bytes: Uint8Array;
 }
-
-type ArchiveResult<A, E = BookclubArchiveError> = { ok: true; value: A } | { ok: false; error: E };
-
-const INVALID = { ok: false, error: BookclubArchiveError.Invalid } as const;
-const TOO_LARGE = { ok: false, error: BookclubArchiveError.TooLarge } as const;
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const { body: _body, ...noteFields } = Note.fields;
@@ -95,6 +90,9 @@ function imageExtension(contentType: string): string {
   return "webp";
 }
 
+const sha256 = (bytes: Uint8Array) =>
+  Effect.promise(() => sha256Hex(Uint8Array.from(bytes).buffer));
+
 function notePath(note: Pick<Note, "id" | "seq">): string {
   return `notes/${String(note.seq).padStart(6, "0")}-${note.id}.md`;
 }
@@ -103,16 +101,16 @@ function imagePath(image: Pick<BookclubArchiveImage, "id" | "contentType">): str
   return `images/${image.id}.${imageExtension(image.contentType)}`;
 }
 
-export async function createBookclubArchive(
+export const createBookclubArchive = Effect.fn("createBookclubArchive")(function* (
   input: CreateBookclubArchiveInput,
-): Promise<ArchiveResult<Uint8Array, typeof BookclubArchiveError.TooLarge>> {
+) {
   if (input.notes.length + input.images.length + 1 > MAX_BOOKCLUB_ARCHIVE_ENTRIES) {
-    return TOO_LARGE;
+    return yield* new ArchiveTooLarge();
   }
 
   // Images are stored without compression and count towards both size limits.
   let expandedSize = input.images.reduce((size, image) => size + image.bytes.byteLength, 0);
-  if (expandedSize > MAX_ARCHIVE_UPLOAD_BYTES) return TOO_LARGE;
+  if (expandedSize > MAX_ARCHIVE_UPLOAD_BYTES) return yield* new ArchiveTooLarge();
 
   const entries: Zippable = {};
   const notes: Manifest["notes"] = [];
@@ -121,26 +119,17 @@ export async function createBookclubArchive(
     const { body, ...metadata } = note;
     const bodyBytes = strToU8(body);
     expandedSize += bodyBytes.byteLength;
-    if (expandedSize > MAX_EXPANDED_ARCHIVE_BYTES) return TOO_LARGE;
+    if (expandedSize > MAX_EXPANDED_ARCHIVE_BYTES) return yield* new ArchiveTooLarge();
     entries[file] = bodyBytes;
     notes.push({ ...metadata, file });
   }
-  const images = await Promise.all(
-    input.images
-      .toSorted((a, b) => a.id.localeCompare(b.id))
-      .map(async (image) => {
-        const file = imagePath(image);
-        entries[file] = [image.bytes, { level: 0 }];
-        return {
-          id: image.id,
-          file,
-          contentType: image.contentType,
-          size: image.bytes.byteLength,
-          sha256: await sha256Hex(Uint8Array.from(image.bytes).buffer),
-          uploadedBy: image.uploadedBy,
-        } satisfies Manifest["images"][number];
-      }),
-  );
+  const images: Manifest["images"] = [];
+  for (const image of input.images.toSorted((a, b) => a.id.localeCompare(b.id))) {
+    const { bytes, ...metadata } = image;
+    const file = imagePath(image);
+    entries[file] = [bytes, { level: 0 }];
+    images.push({ ...metadata, file, size: bytes.byteLength, sha256: yield* sha256(bytes) });
+  }
   const manifest: Manifest = {
     format: "bookclub-backup",
     version: 1,
@@ -152,19 +141,25 @@ export async function createBookclubArchive(
     images,
   };
   const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
-  if (expandedSize + manifestBytes.byteLength > MAX_EXPANDED_ARCHIVE_BYTES) return TOO_LARGE;
+  if (expandedSize + manifestBytes.byteLength > MAX_EXPANDED_ARCHIVE_BYTES)
+    return yield* new ArchiveTooLarge();
   entries[MANIFEST_FILE] = manifestBytes;
   const bytes = zipSync(entries, { level: 6 });
-  return bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES ? TOO_LARGE : { ok: true, value: bytes };
-}
+  if (bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES) return yield* new ArchiveTooLarge();
+  return bytes;
+});
 
-function utf8(bytes: Uint8Array): string | null {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
-}
+const utf8 = (bytes: Uint8Array) =>
+  Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    catch: () => new InvalidArchive(),
+  });
+
+const parseManifest = (json: string) =>
+  Effect.mapError(
+    Schema.decodeUnknownEffect(Schema.fromJsonString(Manifest))(json),
+    () => new InvalidArchive(),
+  );
 
 const unique = (values: unknown[]): boolean => new Set(values).size === values.length;
 
@@ -196,56 +191,57 @@ function consistent(
   );
 }
 
-export async function decodeBookclubArchive(
-  bytes: Uint8Array,
-): Promise<ArchiveResult<BookclubArchiveData>> {
-  if (bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES) return TOO_LARGE;
-
+/** The archive's files. Sizes are counted from the ZIP directory, so an oversized archive is
+ *  refused before it is inflated. */
+const unzipped = Effect.fn("unzipped")(function* (bytes: Uint8Array) {
   let entryCount = 0;
   let expandedSize = 0;
-  // Counted from the ZIP directory, so an oversized archive is refused before it is inflated.
   const isTooLarge = () =>
     entryCount > MAX_BOOKCLUB_ARCHIVE_ENTRIES || expandedSize > MAX_EXPANDED_ARCHIVE_BYTES;
-  let entries: Record<string, Uint8Array>;
-  try {
-    entries = unzipSync(bytes, {
-      filter: (entry) => {
-        entryCount += 1;
-        expandedSize += entry.originalSize;
-        return !isTooLarge();
-      },
-    });
-  } catch {
-    return INVALID;
-  }
-  if (isTooLarge()) return TOO_LARGE;
+  const entries = yield* Effect.try({
+    try: () =>
+      unzipSync(bytes, {
+        filter: (entry) => {
+          entryCount += 1;
+          expandedSize += entry.originalSize;
+          return !isTooLarge();
+        },
+      }),
+    catch: () => new InvalidArchive(),
+  });
+  return isTooLarge() ? yield* new ArchiveTooLarge() : entries;
+});
 
+export const decodeBookclubArchive = Effect.fn("decodeBookclubArchive")(function* (
+  bytes: Uint8Array,
+) {
+  if (bytes.byteLength > MAX_ARCHIVE_UPLOAD_BYTES) return yield* new ArchiveTooLarge();
+  const entries = yield* unzipped(bytes);
   const manifestBytes = entries[MANIFEST_FILE];
-  const manifest = manifestBytes && decode(Schema.fromJsonString(Manifest), utf8(manifestBytes));
-  if (!manifest || !consistent(manifest, entries)) return INVALID;
+  if (!manifestBytes) return yield* new InvalidArchive();
+  const manifest = yield* parseManifest(yield* utf8(manifestBytes));
+  if (!consistent(manifest, entries)) return yield* new InvalidArchive();
 
   const notes: Note[] = [];
   for (const { file, ...metadata } of manifest.notes) {
-    const body = utf8(entries[file]!);
-    if (body === null) return INVALID;
-    notes.push({ ...metadata, body });
+    notes.push({ ...metadata, body: yield* utf8(entries[file]!) });
   }
 
   // A note can outlive its image, as it can its book, and is still worth
   // restoring; an image no note refers to never came from an export.
   const referencedImages = new Set(notes.flatMap((note) => [...noteImageIds(note.body)]));
   const images: BookclubArchiveImage[] = [];
-  for (const { id, contentType, uploadedBy, file, size, sha256 } of manifest.images) {
+  for (const { file, size, sha256: expected, ...metadata } of manifest.images) {
     const imageBytes = entries[file]!;
     if (
-      !referencedImages.has(id) ||
+      !referencedImages.has(metadata.id) ||
       imageBytes.byteLength !== size ||
-      (await sha256Hex(Uint8Array.from(imageBytes).buffer)) !== sha256
+      (yield* sha256(imageBytes)) !== expected
     ) {
-      return INVALID;
+      return yield* new InvalidArchive();
     }
-    images.push({ id, contentType, uploadedBy, bytes: imageBytes });
+    images.push({ ...metadata, bytes: imageBytes });
   }
 
-  return { ok: true, value: { manifest, notes, images } };
-}
+  return { manifest, notes, images } satisfies BookclubArchiveData;
+});

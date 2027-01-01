@@ -1,24 +1,15 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { needsBoundarySpace } from "../text.ts";
 import {
-  healthOk,
-  healthWarn,
-  type SourceCapabilities,
-  type SourceHealthIssue,
-} from "../../../shared/types/sourceHealth.ts";
-import type { InspectionProgress, SourceInspectionResult, SourceMetadata } from "./checkHealth.ts";
-import { inspectionErrorDetail, unreadable } from "./inspectionError.ts";
+  inspectionErrorDetail,
+  type InspectionProgress,
+  type SourceInspection,
+  UnreadableSource,
+} from "./inspection.ts";
 
 import { loadPdfRuntime } from "./pdfRuntime.ts";
 
 export type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-
-const TEXT_CAPABILITIES: SourceCapabilities = {
-  selectableText: true,
-  textAnchors: true,
-  rectAnchors: true,
-  pageNavigation: true,
-};
 
 const LARGE_FILE_BYTES = 50 * 1024 * 1024;
 const LOW_COVERAGE = 0.8;
@@ -148,29 +139,23 @@ export async function pageGeometry(page: PDFPageProxy): Promise<PageGeometry> {
 export async function inspectPdf(
   file: File,
   onProgress?: InspectionProgress,
-): Promise<SourceInspectionResult> {
+): Promise<SourceInspection> {
   await loadPdfRuntime();
   let doc;
   try {
     doc = await loadPdf(file.arrayBuffer());
   } catch (error) {
-    return isPasswordException(error)
-      ? unreadable("encrypted", "This PDF is password-protected.")
-      : unreadable(
-          "parse_failed",
-          `This PDF could not be opened. ${inspectionErrorDetail(error) || "It may be damaged or incomplete."}`,
-        );
+    throw new UnreadableSource({
+      message: isPasswordException(error)
+        ? "This PDF is password-protected."
+        : `This PDF could not be opened. ${inspectionErrorDetail(error) || "It may be damaged or incomplete."}`,
+    });
   }
 
   try {
     const meta = await doc.getMetadata().catch(() => null);
     // SAFETY: pdf.js metadata info is the PdfInfo dictionary declared by this module.
     const info = meta?.info as PdfInfo | undefined;
-    const metadata: SourceMetadata = {
-      title: info?.Title?.trim() || null,
-      author: info?.Author?.trim() || null,
-      wordCount: null,
-    };
     const numPages = doc.numPages;
 
     let inspectedPages = 0;
@@ -207,43 +192,30 @@ export async function inspectPdf(
     const pagesWithText = sum((page) => Number(page.hasText));
     const totalChars = sum((page) => page.chars);
     const replacementChars = sum((page) => page.replacementChars);
-    metadata.wordCount = sum((page) => page.words);
 
     if (pagesWithText === 0)
-      return unreadable(
-        "no_text_layer",
-        "This PDF has no selectable text (it looks scanned).",
-        metadata,
-      );
+      throw new UnreadableSource({
+        message: "This PDF has no selectable text (it looks scanned).",
+      });
     if (!pageStats.some((page) => page.hasGeometry))
-      return unreadable(
-        "anchor_capture_failed",
-        "Text in this PDF has no position data.",
-        metadata,
-      );
+      throw new UnreadableSource({ message: "Text in this PDF has no position data." });
 
-    const warnings: SourceHealthIssue[] = [];
-    const warn = (code: SourceHealthIssue["code"], message: string) =>
-      warnings.push({ code, message });
+    const warnings: string[] = [];
     const coverage = pagesWithText / numPages;
     if (coverage < LOW_COVERAGE)
-      warn("low_text_coverage", "Many pages have no selectable text; highlights won't work there.");
+      warnings.push("Many pages have no selectable text; highlights won't work there.");
     else if (coverage < 1)
-      warn(
-        "mixed_page_support",
-        "Some pages have no selectable text; highlights won't work there.",
-      );
+      warnings.push("Some pages have no selectable text; highlights won't work there.");
     if (totalChars > 0 && replacementChars / totalChars > BAD_ENCODING)
-      warn(
-        "unusual_text_encoding",
-        "Text extraction looks unreliable; some highlights may not rebind.",
-      );
-    if (file.size > LARGE_FILE_BYTES)
-      warn("large_file", "This is a large PDF and may be slow to load.");
+      warnings.push("Text extraction looks unreliable; some highlights may not rebind.");
+    if (file.size > LARGE_FILE_BYTES) warnings.push("This is a large PDF and may be slow to load.");
 
-    const health =
-      warnings.length > 0 ? healthWarn(TEXT_CAPABILITIES, warnings) : healthOk(TEXT_CAPABILITIES);
-    return { health, metadata };
+    return {
+      title: info?.Title?.trim() || null,
+      author: info?.Author?.trim() || null,
+      wordCount: sum((page) => page.words),
+      warnings,
+    };
   } finally {
     void doc.loadingTask.destroy();
   }

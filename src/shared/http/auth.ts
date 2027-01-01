@@ -1,8 +1,13 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/unstable/httpapi";
 import { PasskeyInfo } from "../types/passkeys.ts";
-import { JsonObject, PublicUser, Session } from "./compatibility.ts";
-import { AuthenticationResponse, RegistrationResponse } from "./webauthn.ts";
+import { PublicUser, Session } from "./compatibility.ts";
+import {
+  AuthenticationOptions,
+  AuthenticationResponse,
+  RegistrationOptions,
+  RegistrationResponse,
+} from "./webauthn.ts";
 import { Authentication } from "./middleware.ts";
 import { Email, LoginCode, NewPassword, Required, emailField } from "./fields.ts";
 import {
@@ -62,7 +67,7 @@ export const AuthHttp = HttpApiGroup.make("auth").add(
     error: [BadRequest, Unauthenticated, Forbidden, RateLimited],
   }).middleware(Authentication),
   HttpApiEndpoint.post("passkeyRegistrationOptions", "/auth/passkey/register/options", {
-    success: JsonObject,
+    success: RegistrationOptions,
     error: Unauthenticated,
   }).middleware(Authentication),
   HttpApiEndpoint.post("verifyPasskeyRegistration", "/auth/passkey/register/verify", {
@@ -75,7 +80,7 @@ export const AuthHttp = HttpApiGroup.make("auth").add(
   }).middleware(Authentication),
   HttpApiEndpoint.post("passkeyLoginOptions", "/auth/passkey/login/options", {
     payload: Schema.Struct({ email: Email }),
-    success: JsonObject,
+    success: AuthenticationOptions,
     error: [BadRequest, NotFound, InternalError],
   }),
   HttpApiEndpoint.post("verifyPasskeyLogin", "/auth/passkey/login/verify", {

@@ -9,7 +9,6 @@ export const PublicUser = Schema.Struct({
 });
 
 export const Session = Schema.Struct({ user: PublicUser, token: Schema.String });
-export const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
 
 export const Created = <S extends Schema.Top>(schema: S) => schema.pipe(HttpApiSchema.status(201));
 

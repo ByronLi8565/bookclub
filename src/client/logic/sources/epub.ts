@@ -1,14 +1,5 @@
 import ePub from "epubjs";
-import { healthOk, type SourceCapabilities } from "../../../shared/types/sourceHealth.ts";
-import type { InspectionProgress, SourceInspectionResult, SourceMetadata } from "./checkHealth.ts";
-import { unreadable } from "./inspectionError.ts";
-
-const EPUB_CAPABILITIES: SourceCapabilities = {
-  selectableText: true,
-  textAnchors: true,
-  rectAnchors: false,
-  pageNavigation: true,
-};
+import { type InspectionProgress, type SourceInspection, UnreadableSource } from "./inspection.ts";
 
 interface SpineSection {
   load: (request: unknown) => Promise<{ textContent?: string | null } | null>;
@@ -40,7 +31,7 @@ async function countWords(
 export async function inspectEpub(
   file: File,
   onProgress?: InspectionProgress,
-): Promise<SourceInspectionResult> {
+): Promise<SourceInspection> {
   // Inspection reads package data directly and never renders a spine item.
   // Disabling replacements avoids creating every archived asset URL only to
   // discard it, and makes the `opened` boundary describe all startup work.
@@ -52,19 +43,22 @@ export async function inspectEpub(
     const bookSpine: unknown = book.spine;
     // SAFETY: epub.js populates spineItems after loaded.spine resolves, but its declaration omits it.
     const items = (bookSpine as { spineItems?: SpineSection[] }).spineItems ?? [];
-    if (items.length === 0) return unreadable("parse_failed", "The EPUB has no readable sections.");
+    if (items.length === 0)
+      throw new UnreadableSource({ message: "The EPUB has no readable sections." });
     const [meta, wordCount] = await Promise.all([
       book.loaded.metadata.catch(() => null),
       countWords(book, items, onProgress).catch(() => null),
     ]);
-    const metadata: SourceMetadata = {
+    return {
       title: meta?.title?.trim() || null,
       author: meta?.creator?.trim() || null,
       wordCount,
+      warnings: [],
     };
-    return { health: healthOk(EPUB_CAPABILITIES), metadata };
-  } catch {
-    return unreadable("parse_failed", "This EPUB could not be opened.");
+  } catch (error) {
+    throw error instanceof UnreadableSource
+      ? error
+      : new UnreadableSource({ message: "This EPUB could not be opened." });
   } finally {
     book.destroy();
   }

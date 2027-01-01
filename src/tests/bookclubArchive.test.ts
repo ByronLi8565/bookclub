@@ -1,7 +1,9 @@
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import {
-  BookclubArchiveError,
+  ArchiveTooLarge,
+  InvalidArchive,
   MAX_BOOKCLUB_ARCHIVE_ENTRIES,
   createBookclubArchive,
   decodeBookclubArchive,
@@ -70,16 +72,12 @@ function source(): CreateBookclubArchiveInput {
 }
 
 async function decodeExported(changes: Partial<CreateBookclubArchiveInput>) {
-  const decoded = await decodeBookclubArchive(await exportArchive({ ...source(), ...changes }));
-  if (!decoded.ok) throw new Error(decoded.error);
-  return decoded.value;
+  const archive = await exportArchive({ ...source(), ...changes });
+  return await Effect.runPromise(decodeBookclubArchive(archive));
 }
 
-async function exportArchive(input: CreateBookclubArchiveInput): Promise<Uint8Array> {
-  const archive = await createBookclubArchive(input);
-  if (!archive.ok) throw new Error(archive.error);
-  return archive.value;
-}
+const exportArchive = (input: CreateBookclubArchiveInput) =>
+  Effect.runPromise(createBookclubArchive(input));
 
 describe(".bookclub archives", () => {
   it("round-trips Markdown bodies, note metadata, and images", async () => {
@@ -109,10 +107,8 @@ describe(".bookclub archives", () => {
   ])("rejects an archive %s", async (_, tamper) => {
     const files = unzipSync(await exportArchive(source()));
     tamper(files);
-    expect(await decodeBookclubArchive(zipSync(files))).toEqual({
-      ok: false,
-      error: BookclubArchiveError.Invalid,
-    });
+    const refusal = await Effect.runPromise(Effect.flip(decodeBookclubArchive(zipSync(files))));
+    expect(refusal).toBeInstanceOf(InvalidArchive);
   });
 
   it("rejects an export whose notes, images, and manifest exceed the import entry limit", async () => {
@@ -124,12 +120,11 @@ describe(".bookclub archives", () => {
       seq: index + 1,
     }));
     input.nextSeq = input.notes.length + 2;
-    expect((await decodeBookclubArchive(await exportArchive(input))).ok).toBe(true);
+    const { notes } = await Effect.runPromise(decodeBookclubArchive(await exportArchive(input)));
+    expect(notes).toHaveLength(input.notes.length);
 
     input.notes.push({ ...note, id: "extra-note", seq: input.notes.length + 1 });
-    expect(await createBookclubArchive(input)).toEqual({
-      ok: false,
-      error: BookclubArchiveError.TooLarge,
-    });
+    const refusal = await Effect.runPromise(Effect.flip(createBookclubArchive(input)));
+    expect(refusal).toBeInstanceOf(ArchiveTooLarge);
   });
 });

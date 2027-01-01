@@ -5,7 +5,6 @@ import { BadRequest, Conflict, Forbidden, NotFound, TooLarge } from "../../share
 import {
   BOOKCLUB_ARCHIVE_CONTENT_TYPE,
   BOOKCLUB_ARCHIVE_EXTENSION,
-  BookclubArchiveError,
   type BookclubArchiveImage,
   createBookclubArchive,
   decodeBookclubArchive,
@@ -35,17 +34,12 @@ interface WithUpload extends InGroup {
 const requireAction = ({ params }: InGroup, action: GroupAction) =>
   onGroup(params.groupRef, (group, me) => group.dataAccess(me.id, action));
 
-const wordCountHeader = (raw: string | undefined): number | null => {
-  const count = raw === undefined ? Number.NaN : Number(raw);
-  return Number.isSafeInteger(count) && count >= 0 ? count : null;
-};
-
 export const uploadBook = Effect.fn("GroupData.uploadBook")(function* (
   request: WithUpload & {
     readonly headers: {
       readonly "x-source-title"?: string;
       readonly "x-source-author"?: string;
-      readonly "x-source-word-count"?: string;
+      readonly "x-source-word-count"?: number | null;
     };
   },
 ) {
@@ -65,7 +59,7 @@ export const uploadBook = Effect.fn("GroupData.uploadBook")(function* (
       size: upload.bytes.byteLength,
       title: headers["x-source-title"] || null,
       author: headers["x-source-author"] || null,
-      wordCount: wordCountHeader(headers["x-source-word-count"]),
+      wordCount: headers["x-source-word-count"] ?? null,
       addedBy: me.id,
     }),
   );
@@ -160,23 +154,20 @@ export const exportBackup = Effect.fn("GroupData.exportBackup")(function* (reque
     });
   }
   const createdAt = new Date().toISOString();
-  const archive = yield* io(() =>
-    createBookclubArchive({
-      createdAt,
-      club: { id: summary.groupId, name: summary.displayName, publicId: summary.publicId },
-      nextSeq: state.nextSeq,
-      books: books(summary).map(({ id, title }) => ({
-        sourceId: id,
-        title,
-        meta: summary.sourceMeta[id],
-      })),
-      notes: state.notes,
-      images: archived,
-    }),
-  );
-  if (!archive.ok) return yield* tooLarge;
+  const archive = yield* createBookclubArchive({
+    createdAt,
+    club: { id: summary.groupId, name: summary.displayName, publicId: summary.publicId },
+    nextSeq: state.nextSeq,
+    books: books(summary).map(({ id, title }) => ({
+      sourceId: id,
+      title,
+      meta: summary.sourceMeta[id],
+    })),
+    notes: state.notes,
+    images: archived,
+  }).pipe(Effect.mapError(() => tooLarge));
   const timestamp = createdAt.replaceAll(":", "-").replace(".", "-");
-  return HttpServerResponse.uint8Array(archive.value, {
+  return HttpServerResponse.uint8Array(archive, {
     contentType: BOOKCLUB_ARCHIVE_CONTENT_TYPE,
     headers: {
       "content-disposition": `attachment; filename="${summary.slug}-${timestamp}${BOOKCLUB_ARCHIVE_EXTENSION}"`,
@@ -190,13 +181,12 @@ export const restoreBackup = Effect.fn("GroupData.restoreBackup")(function* (req
   const env = yield* CloudflareEnv;
   const { summary } = yield* requireAction(request, GroupAction.ManageBackups);
   const upload = yield* uploadedFile(request.payload, MAX_ARCHIVE_UPLOAD_BYTES);
-  const decoded = yield* io(() => decodeBookclubArchive(new Uint8Array(upload.bytes)));
-  if (!decoded.ok) {
-    return yield* decoded.error === BookclubArchiveError.TooLarge
-      ? new TooLarge({ error: "too_large" })
-      : new BadRequest({ error: "invalid_backup" });
-  }
-  const backup = decoded.value;
+  const backup = yield* decodeBookclubArchive(new Uint8Array(upload.bytes)).pipe(
+    Effect.catchTags({
+      ArchiveTooLarge: () => Effect.fail(new TooLarge({ error: "too_large" })),
+      InvalidArchive: () => Effect.fail(new BadRequest({ error: "invalid_backup" })),
+    }),
+  );
   if (backup.manifest.club.id !== summary.groupId) {
     return yield* new Conflict({ error: "backup_club_mismatch" });
   }

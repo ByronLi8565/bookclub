@@ -1485,8 +1485,9 @@ const updateSlices = (model: Model, message: Message): Next => {
       ];
     }
     case "SessionExpired":
-      return viewerOf(model) !== null
-        ? [
+      return viewerOf(model) === null
+        ? [model, []]
+        : [
             {
               ...nobodySignedIn(model),
               // Anywhere but in a club the page itself becomes the form.
@@ -1501,8 +1502,7 @@ const updateSlices = (model: Model, message: Message): Next => {
                 "Please sign in again. Your session is no longer valid.",
               ),
             ],
-          ]
-        : [model, []];
+          ];
     case "NoSession":
       return [nobodySignedIn(model), []];
     case "OpenedOverlay":
@@ -1708,7 +1708,7 @@ const updateSlices = (model: Model, message: Message): Next => {
       }
       if (message.reason === "signedout") {
         // Refused before the reader signed in; that club has been asked for again.
-        return viewerOf(model) !== null ? [model, []] : [{ ...model, clubError: "signedout" }, []];
+        return viewerOf(model) === null ? [{ ...model, clubError: "signedout" }, []] : [model, []];
       }
       return [{ ...model, clubError: message.reason, currentGroup: null, reader: null }, []];
     case "SelectedBook":

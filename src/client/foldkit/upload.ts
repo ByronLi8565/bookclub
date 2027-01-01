@@ -5,8 +5,7 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import { m } from "foldkit/message";
 import { formatBytes } from "../../shared/format.ts";
 import { MAX_BOOK_UPLOAD_BYTES, UPLOAD_FILE_FIELD } from "../../shared/http/uploads.ts";
-import type { SourceHealth } from "../../shared/types/sourceHealth.ts";
-import { inspectSource } from "../logic/sources/checkHealth.ts";
+import { inspectSource } from "../logic/sources/inspectSource.ts";
 import { putCachedSource } from "../logic/groups/sourceCache.ts";
 import { bookclubClient } from "../logic/net/bookclubClient.ts";
 import { buttonView } from "./button.ts";
@@ -86,34 +85,15 @@ export type UploadMessage = typeof UploadMessage.Type;
 
 export const isUploadMessage = tagGuard(UploadMessage);
 
-const checksOf = (health: SourceHealth): readonly Check[] => {
-  if (health.status !== "warn") return [];
-  const { selectableText, textAnchors, rectAnchors, pageNavigation } = health.capabilities;
-  const capability = (label: string, passed: boolean): Check => ({
-    label,
-    value: passed ? "yes" : "no",
-    passed,
-  });
-  return [
-    capability("Selectable text", selectableText),
-    capability("Text anchors", textAnchors),
-    capability("Position anchors", rectAnchors),
-    capability("Page navigation", pageNavigation),
-    ...health.warnings.map(({ message }) => ({ label: "Warning", value: message, passed: false })),
-  ];
-};
+const CAPABILITIES = ["Selectable text", "Text anchors", "Position anchors", "Page navigation"];
 
-const inspected = async (
-  file: File,
-  onProgress: Parameters<typeof inspectSource>[1],
-): Promise<typeof CompletedBookInspection.Type | typeof FailedBookInspection.Type> => {
-  const inspection = await inspectSource(file, onProgress);
-  if (!inspection.ok) return FailedBookInspection({ file, message: inspection.message });
-  const { health, metadata } = inspection;
-  return health.status === "error"
-    ? FailedBookInspection({ file, message: health.errors.map(({ message }) => message).join(" ") })
-    : CompletedBookInspection({ file, book: { ...metadata, checks: checksOf(health) } });
-};
+const checksOf = (warnings: readonly string[]): readonly Check[] =>
+  warnings.length === 0
+    ? []
+    : [
+        ...CAPABILITIES.map((label) => ({ label, value: "yes", passed: true })),
+        ...warnings.map((value) => ({ label: "Warning", value, passed: false })),
+      ];
 
 type InspectionMessage =
   | typeof AdvancedBookInspection.Type
@@ -124,13 +104,16 @@ const inspectBook = (file: File) =>
   Stream.callback<InspectionMessage>((messages) =>
     Effect.gen(function* () {
       let announced = 0;
-      const settled = yield* Effect.promise(() =>
-        inspected(file, (fraction) => {
-          const percent = Math.round(fraction * 100);
-          if (percent === announced) return;
-          announced = percent;
-          Queue.offerUnsafe(messages, AdvancedBookInspection({ file, percent }));
-        }),
+      const settled = yield* inspectSource(file, (fraction) => {
+        const percent = Math.round(fraction * 100);
+        if (percent === announced) return;
+        announced = percent;
+        Queue.offerUnsafe(messages, AdvancedBookInspection({ file, percent }));
+      }).pipe(
+        Effect.map(({ warnings, ...metadata }) =>
+          CompletedBookInspection({ file, book: { ...metadata, checks: checksOf(warnings) } }),
+        ),
+        Effect.catch(({ message }) => Effect.succeed(FailedBookInspection({ file, message }))),
       );
       yield* Queue.offer(messages, settled);
     }),
@@ -210,10 +193,11 @@ const UploadBook = Command.define("UploadBook", {
     const failed = (message: string) => () => Effect.succeed(FailedBookUpload({ file, message }));
     const payload = new FormData();
     payload.append(UPLOAD_FILE_FIELD, file);
-    const headers: Record<string, string> = {};
-    if (title) headers["x-source-title"] = encodeURIComponent(title);
-    if (author) headers["x-source-author"] = encodeURIComponent(author);
-    if (wordCount !== null) headers["x-source-word-count"] = String(wordCount);
+    const headers = {
+      ...(title && { "x-source-title": title }),
+      ...(author && { "x-source-author": author }),
+      ...(wordCount !== null && { "x-source-word-count": wordCount }),
+    };
     return Effect.gen(function* () {
       const client = yield* bookclubClient;
       const { hash } = yield* client.groups.uploadBook({ params: { groupRef }, headers, payload });

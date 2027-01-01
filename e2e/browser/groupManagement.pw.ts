@@ -333,7 +333,7 @@ test("Library · a file dropped beside the drop area is taken instead of opened 
 test("Library · an open reader can add a PDF after inspection assets retire", async ({ page }) => {
   await openClub(page, books.epub);
   // A deployment removes the old inspector chunk while the reader stays open.
-  await page.route("**/assets/checkHealth-*.js", (route) => route.fulfill({ status: 404 }));
+  await page.route("**/assets/inspectSource-*.js", (route) => route.fulfill({ status: 404 }));
 
   const dialog = await chooseUpload(page, fileURLToPath(books.pdf.file));
   await eventually(

@@ -1,4 +1,9 @@
-import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+  RegistrationResponseJSON,
+} from "@simplewebauthn/server";
 import { Schema } from "effect";
 
 const credentialWith = (response: Record<string, typeof Schema.String>) =>
@@ -24,4 +29,21 @@ export const RegistrationResponse = Schema.declare<RegistrationResponseJSON>(
 );
 export const AuthenticationResponse = Schema.declare<AuthenticationResponseJSON>(
   (value): value is AuthenticationResponseJSON => isAuthentication(value),
+);
+
+const isCreationOptions = Schema.is(
+  Schema.Struct({
+    challenge: Schema.String,
+    rp: Schema.Struct({ name: Schema.String }),
+    user: Schema.Struct({ id: Schema.String, name: Schema.String }),
+    pubKeyCredParams: Schema.Array(Schema.Unknown),
+  }),
+);
+const isRequestOptions = Schema.is(Schema.Struct({ challenge: Schema.String }));
+
+export const RegistrationOptions = Schema.declare<PublicKeyCredentialCreationOptionsJSON>(
+  (value): value is PublicKeyCredentialCreationOptionsJSON => isCreationOptions(value),
+);
+export const AuthenticationOptions = Schema.declare<PublicKeyCredentialRequestOptionsJSON>(
+  (value): value is PublicKeyCredentialRequestOptionsJSON => isRequestOptions(value),
 );

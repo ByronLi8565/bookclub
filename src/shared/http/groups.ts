@@ -8,7 +8,7 @@ import {
   RosterEntry,
 } from "../types/groups.ts";
 import { Created, StreamBytes } from "./compatibility.ts";
-import { ClubName, Email, EncodedHeaderText, ImageId, Title } from "./fields.ts";
+import { ClubName, Email, EncodedHeaderText, ImageId, Title, WordCountHeader } from "./fields.ts";
 import { Authentication } from "./middleware.ts";
 import {
   FileUpload,
@@ -112,7 +112,7 @@ export const GroupsHttp = HttpApiGroup.make("groups")
       headers: {
         "x-source-title": Schema.optionalKey(EncodedHeaderText),
         "x-source-author": Schema.optionalKey(EncodedHeaderText),
-        "x-source-word-count": Schema.optionalKey(Schema.String),
+        "x-source-word-count": Schema.optionalKey(WordCountHeader),
       },
       payload: FileUpload(MAX_BOOK_UPLOAD_BYTES),
       success: Schema.Struct({ hash: Schema.String }),
