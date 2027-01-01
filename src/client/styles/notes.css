@@ -64,13 +64,7 @@
     "Hoefler Text",
     Georgia,
     serif;
-
-  .note-passage & {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
+  overflow-wrap: anywhere;
 }
 
 .note-passage-page {

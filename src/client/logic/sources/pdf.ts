@@ -44,6 +44,7 @@ export interface PdfTextItem {
   transform: number[];
   width: number;
   height: number;
+  hasEOL: boolean;
 }
 
 /** The parser is fetched while the book's bytes are still on their way. */
@@ -56,18 +57,29 @@ async function pageTextItems(page: PDFPageProxy): Promise<PdfTextItem[]> {
   const content = await page.getTextContent();
   return content.items.flatMap((item) =>
     "str" in item
-      ? [{ str: item.str, transform: item.transform, width: item.width, height: item.height }]
+      ? [
+          {
+            str: item.str,
+            transform: item.transform,
+            width: item.width,
+            height: item.height,
+            hasEOL: item.hasEOL,
+          },
+        ]
       : [],
   );
 }
 
+/** PDF.js puts in the spaces within a line, but only says where a line ends. */
 function joinPdfTextItems(items: PdfTextItem[]) {
   const starts: number[] = [];
   let text = "";
+  let lineEnded = false;
   for (const item of items) {
-    if (needsBoundarySpace(text, item.str)) text += " ";
+    if (lineEnded && needsBoundarySpace(text, item.str)) text += " ";
     starts.push(text.length);
     text += item.str;
+    lineEnded = item.hasEOL || (lineEnded && item.str === "");
   }
   return { text, starts };
 }
@@ -168,7 +180,7 @@ export async function inspectPdf(
         try {
           page = await doc.getPage(index + 1);
           const items = await pageTextItems(page);
-          const text = items.map((i) => i.str).join(" ");
+          const text = joinPdfTextItems(items).text;
           const trimmed = text.trim();
           return {
             hasText: trimmed !== "",

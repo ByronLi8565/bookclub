@@ -10,6 +10,7 @@ import {
   updateNotes,
   type NotesModel,
 } from "../../client/foldkit/notes.ts";
+import { notePassage, noteText } from "../../client/logic/notes/format.ts";
 import { addNoteOp } from "../../client/logic/notes/noteOps.ts";
 import type { Highlight } from "../../shared/types/notes.ts";
 import { makeHighlight, makeNote } from "../fixtures/notes.ts";
@@ -28,6 +29,24 @@ const replying = { composer: { kind: "reply", noteId: note.id } } as const;
 
 const attach = (model: NotesModel, added: Highlight) =>
   updateNotes(model, AttachedNoteHighlight({ highlight: added }))[0];
+
+describe("a note that opens with its own passage", () => {
+  const quoting = (body: string) =>
+    makeNote({
+      body,
+      highlights: [makeHighlight({ quote: { ...highlight.quote, exact: "H ENRY J AMES" } })],
+    });
+
+  it.each([
+    ["however the passage was spaced", "> HENRY JAMES\n\nmy goat", "HENRY JAMES", "my goat"],
+    ["as a bare highlight", "==HENRY JAMES==", "HENRY JAMES", ""],
+    ["but not a quote that goes on", "> HENRY JAMES wrote", "H ENRY J AMES", "> HENRY JAMES wrote"],
+    ["nor another quote", "> Henry", "H ENRY J AMES", "> Henry"],
+  ])("shows it once, %s", (_case, body, passage, text) => {
+    expect(notePassage(quoting(body))).toBe(passage);
+    expect(noteText(quoting(body))).toBe(text);
+  });
+});
 
 describe("a passage attached to the draft", () => {
   it("is known by where it points, since each selection of it has a new id", () => {

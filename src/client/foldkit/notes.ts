@@ -26,6 +26,7 @@ import {
   formatNoteTimestamp,
   highlightMark,
   noteSnippet,
+  notePassage,
   noteText,
 } from "../logic/notes/format.ts";
 import { requestApi } from "../logic/net/bookclubClient.ts";
@@ -1009,6 +1010,7 @@ const noteRowHtml = <Message>(
 };
 
 const passageHtml = <Message>(
+  passage: string,
   highlight: Highlight,
   jumpToHighlight: (highlight: Highlight) => Message,
   h: HtmlBuilder<Message | NotesMessage>,
@@ -1017,7 +1019,7 @@ const passageHtml = <Message>(
     h,
     { className: "note-passage", title: "Jump to highlight", onClick: jumpToHighlight(highlight) },
     [
-      h.span([h.Class("note-passage-text")], [highlight.quote.exact]),
+      h.span([h.Class("note-passage-text")], [passage]),
       highlight.anchor.kind === "pdf-text"
         ? h.span([h.Class("note-passage-page")], [`p. ${highlight.anchor.page}`])
         : null,
@@ -1347,7 +1349,12 @@ export const notesView = <Message>(
           : null,
         highlight === undefined
           ? null
-          : passageLazy(root.id, passageHtml<Message>, [highlight, jumpToHighlight, h]),
+          : passageLazy(root.id, passageHtml<Message>, [
+              notePassage(root),
+              highlight,
+              jumpToHighlight,
+              h,
+            ]),
         ...rowsOf(root),
       ],
     );

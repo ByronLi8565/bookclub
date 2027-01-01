@@ -59,27 +59,33 @@ function rangeText(range: Range): string {
     return (root.textContent ?? "").slice(range.startOffset, range.endOffset);
   }
 
-  const filter = range.startContainer.ownerDocument!.defaultView?.NodeFilter.SHOW_TEXT ?? 4;
-  const walker = range.startContainer.ownerDocument!.createTreeWalker(root, filter);
+  const walker = range.startContainer.ownerDocument!.createTreeWalker(root);
   let text = "";
+  let lineEnded = false;
 
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!range.intersectsNode(node)) continue;
+    if (node.nodeType !== node.TEXT_NODE) {
+      lineEnded ||= node.nodeName === "BR" || node.nodeName === "DIV";
+      continue;
+    }
 
     let str = node.textContent ?? "";
     if (node === range.startContainer) str = str.slice(range.startOffset);
     if (node === range.endContainer) str = str.slice(0, range.endOffset);
     if (str.length === 0) continue;
 
-    if (needsBoundarySpace(text, str)) text += " ";
+    if (lineEnded && needsBoundarySpace(text, str)) text += " ";
     text += str;
+    lineEnded = false;
   }
 
   return text;
 }
 
 /** Surrounding text lets a highlight be found again after reflow. PDF spans
- * need spaces inserted between positioned text runs. */
+ * need spaces inserted where a line ends: within one, PDF.js has put them in, and
+ * runs without any are one word whose letters change size, as small capitals do. */
 export function quoteForRange(range: Range, kind: HighlightAnchor["kind"]): QuoteSelector {
   const text = kind === "pdf-text" ? rangeText : (value: Range) => value.toString();
   const doc = range.startContainer.ownerDocument;

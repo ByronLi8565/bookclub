@@ -5,7 +5,7 @@ import { quoteForRange } from "../client/logic/notes/highlights.ts";
 import { pageGeometry } from "../client/logic/sources/pdf.ts";
 
 function textPage(
-  items: Array<{ str: string; x?: number; y?: number }>,
+  items: Array<{ str: string; x?: number; y?: number; hasEOL?: boolean }>,
   viewBox: [number, number, number, number] = [0, 0, 100, 100],
 ): PDFPageProxy {
   const [pageX, pageY, right, top] = viewBox;
@@ -20,6 +20,7 @@ function textPage(
           transform: [1, 0, 0, 1, item.x ?? 0, item.y ?? 0],
           width: item.str.length,
           height: 1,
+          hasEOL: item.hasEOL ?? false,
         })),
       }),
     getViewport: () => ({
@@ -42,21 +43,24 @@ const selectText = (html: string, selector: string, start: number, end: number):
 
 describe("PDF text extraction", () => {
   it("keeps geometry offsets aligned with inserted boundary spaces", async () => {
-    const geometry = await pageGeometry(textPage([{ str: "civilised" }, { str: "form" }]));
+    const geometry = await pageGeometry(
+      textPage([{ str: "C" }, { str: "IVILISED", hasEOL: true }, { str: "form" }]),
+    );
 
-    expect(geometry.text).toBe("civilised form");
-    expect(geometry.runs.map((run) => run.start)).toEqual([0, 10]);
+    expect(geometry.text).toBe("CIVILISED form");
+    expect(geometry.runs.map((run) => run.start)).toEqual([0, 1, 10]);
   });
 
   it.each([
-    [
-      "inserts spaces between selected PDF text layer spans",
-      "pdf-text",
-      "What is the chief element",
-    ],
-    ["keeps EPUB quote extraction unchanged", "epub-cfi", "What isthe chief element"],
+    ["parts PDF lines but not the letters of one word", "pdf-text", "What IS the chief element"],
+    ["keeps EPUB quote extraction unchanged", "epub-cfi", "What ISthe chief element"],
   ] as const)("%s", (_behavior, kind, exact) => {
-    const range = selectText("<span>What is</span><span>the chief element</span>", "span", 0, 17);
+    const range = selectText(
+      "<span>What I</span><span>S</span><br><span>the chief element</span>",
+      "span",
+      0,
+      17,
+    );
     expect(quoteForRange(range, kind).exact).toBe(exact);
   });
 
