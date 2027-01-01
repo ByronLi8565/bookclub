@@ -7,6 +7,7 @@ import {
   Membership,
   RosterEntry,
 } from "../types/groups.ts";
+import { BookReader } from "../types/readBooks.ts";
 import { Created, StreamBytes } from "./compatibility.ts";
 import { ClubName, Email, EncodedHeaderText, ImageId, Title, WordCountHeader } from "./fields.ts";
 import { Authentication } from "./middleware.ts";
@@ -68,6 +69,10 @@ export const GroupsHttp = HttpApiGroup.make("groups")
         membership: Membership,
         members: Schema.Array(RosterEntry),
       }),
+    }),
+    HttpApiEndpoint.get("readers", "/groups/:groupRef/readers", {
+      ...ForGroup,
+      success: Schema.Struct({ readers: Schema.Array(BookReader) }),
     }),
     HttpApiEndpoint.post("inviteLink", "/groups/:groupRef/invite-link", {
       ...ForGroup,

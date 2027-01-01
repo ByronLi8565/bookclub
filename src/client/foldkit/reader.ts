@@ -26,6 +26,7 @@ import {
 import { anchorOf, pageOf, type NotePlace } from "../logic/reader/places.ts";
 import { buttonView, named } from "./button.ts";
 import {
+  checkIconView,
   arrowIconView,
   bookmarkIconView,
   listIconView,
@@ -434,7 +435,7 @@ export interface ReaderViewContext<Message> {
   readonly books: readonly SourceSummary[];
   /** The listed books the reader has asked not to be shown. */
   readonly hiddenBooks: ReadonlySet<string>;
-  readonly openBookRead: boolean;
+  readonly readBooks: ReadonlySet<string>;
   readonly title: string | null;
   readonly onSelectBook: (sourceId: string) => Message;
   readonly onRenameBook: ((sourceId: string, title: string) => Message) | null;
@@ -514,6 +515,10 @@ export const bookMenuView = <Message>(
   ];
   if (books.length <= 1 && actions.every((action) => action === null)) return title;
   const open = reader.openMenu === "books";
+  const readMark = h.span(
+    [h.Class("menu-tick"), h.Role("img"), h.AriaLabel("Read")],
+    [checkIconView(h)],
+  );
   return h.div(
     [h.Class("book-menu reader-menu")],
     [
@@ -538,6 +543,7 @@ export const bookMenuView = <Message>(
                   text,
                   title: `Open ${text}`,
                   checked,
+                  ...(context.readBooks.has(book.id) ? { mark: readMark } : undefined),
                   onClick: context.onSelectBook(book.id),
                 };
               }),
@@ -1963,7 +1969,9 @@ export const makeReaderSlice = () => {
               ? null
               : pageTurn("reader.previous", "prev", "Previous page"),
             reader.loading || reader.atEnd ? null : pageTurn("reader.next", "next", "Next page"),
-            reader.readPrompt === "asking" && reader.userId !== null && !context.openBookRead
+            reader.readPrompt === "asking" &&
+            reader.userId !== null &&
+            !context.readBooks.has(reader.sourceId)
               ? readPromptView(context, h)
               : null,
           ],

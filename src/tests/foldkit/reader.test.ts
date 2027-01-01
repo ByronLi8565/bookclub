@@ -204,7 +204,7 @@ describe("reader bookmarks", () => {
             {
               books: [],
               hiddenBooks: new Set(),
-              openBookRead: false,
+              readBooks: new Set(),
               title: null,
               onSelectBook: () => ClosedReaderMenus(),
               onRenameBook: null,

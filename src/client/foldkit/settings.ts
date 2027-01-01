@@ -205,6 +205,11 @@ export const settingsUserCommands = ({
     setting("read-books", reader.hideReadBooks ? "Show read books" : "Hide read books", {
       reader: { hideReadBooks: !reader.hideReadBooks },
     }),
+    setting(
+      "share-read-books",
+      reader.shareReadBooks === false ? "Share books I've read" : "Stop sharing books I've read",
+      { reader: { shareReadBooks: reader.shareReadBooks === false } },
+    ),
     ...SmartArrows.literals
       .filter((value) => value !== reader.smartArrows)
       .map((value) =>
@@ -805,6 +810,9 @@ export const settingsView = <Message>(
           }),
           toggle("Hide read books", reader.hideReadBooks, {
             reader: { hideReadBooks: !reader.hideReadBooks },
+          }),
+          toggle("Share books I've read", reader.shareReadBooks !== false, {
+            reader: { shareReadBooks: reader.shareReadBooks === false },
           }),
           choice(
             "Arrow keys scroll before turning",

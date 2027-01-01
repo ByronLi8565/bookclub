@@ -98,3 +98,6 @@ export const arrowIconView = <Message>(
   direction: "left" | "right",
 ): Html =>
   pathIconView(h, "2.2", [direction === "left" ? "M20 12H4m6-6-6 6 6 6" : "M4 12h16m-6-6 6 6-6 6"]);
+
+export const checkIconView = <Message>(h: HtmlBuilder<Message>): Html =>
+  strokeIcon(h, "2.8", [h.path([h.D("M4.5 12.8l5 5L19.5 6.8")], [])], "15");

@@ -62,3 +62,36 @@ for (const mobile of [false, true]) {
     await expect(finished, "a read book is left out").toHaveCount(0);
   });
 }
+
+test("Read books · the book menu ticks what I finished, and the club shows who finished each book", async ({
+  newReader,
+  page,
+}) => {
+  const { group, ref, sourceId } = await seedWorkspace(page.context());
+  await uploadBook(page.context(), ref, books.epub);
+  const { context, identity } = await newReader("reader", { joins: ref });
+  const mark = {
+    groupId: group.groupId,
+    sourceId,
+    read: true,
+    updatedAt: new Date().toISOString(),
+  };
+  const marked = await context.request.put("/me/read-books", { data: { mark } });
+  expect(marked.ok()).toBe(true);
+
+  await openWorkspace(page, ref);
+  const club = await openClubDialog(page, "Books");
+  const readers = club.getByRole("button", { name: /^Read by/u });
+  await expect(readers, "only the finished book names readers").toHaveCount(1);
+  await expect(readers).toHaveAccessibleName(`Read by ${identity.name}`);
+  await club.getByRole("button", { name: `Mark ${books.pdf.title} as read` }).click();
+  await expect(readers).toHaveAccessibleName(/\(you\)/u);
+  await readers.click();
+  await expect(readers).toContainText(identity.name);
+  await club.getByLabel("close").click();
+
+  await page.getByTitle("Switch book").click();
+  const ticked = page.getByRole("menu", { name: "Books" }).getByRole("img", { name: "Read" });
+  await expect(ticked).toHaveCount(1);
+  await expect(page.getByTitle(`Open ${books.pdf.title}`).getByRole("img")).toBeVisible();
+});

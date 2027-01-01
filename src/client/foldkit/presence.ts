@@ -13,6 +13,7 @@ import {
   type SourceMeta,
 } from "../../shared/types/groups.ts";
 import { sourceById, UNTITLED_BOOK } from "../../shared/sources.ts";
+import { BookReader } from "../../shared/types/readBooks.ts";
 import { avatarImagePath } from "../../shared/types/profiles.ts";
 import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
@@ -62,6 +63,9 @@ export const PresenceModel = Schema.Struct({
   deletion: Schema.NullOr(Deletion),
   deletingId: Schema.NullOr(Schema.String),
   downloadingSourceIds: Schema.Array(Schema.String),
+  readers: Schema.Array(BookReader),
+  /** The book whose readers are named. */
+  namedReaders: Schema.NullOr(Schema.String),
   images: Schema.NullOr(Schema.Array(GroupImage)),
   imagesFailed: Schema.Boolean,
   /** The image whose delete is being asked about. */
@@ -80,6 +84,8 @@ export const initialPresenceModel = (groupRef = ""): PresenceModel => ({
   deletion: null,
   deletingId: null,
   downloadingSourceIds: [],
+  readers: [],
+  namedReaders: null,
   images: null,
   imagesFailed: false,
   imageDelete: null,
@@ -130,6 +136,9 @@ export const LoadedGroupImages = m("LoadedGroupImages", {
   ...OfClub,
   images: Schema.NullOr(Schema.Array(GroupImage)),
 });
+export const LoadedReaders = m("LoadedReaders", { ...OfClub, readers: Schema.Array(BookReader) });
+const SkippedReaders = m("SkippedReaders");
+const ToggledReaderNames = m("ToggledReaderNames", { sourceId: Schema.String });
 const ToggledImagePreview = m("ToggledImagePreview", { imageId: Schema.String });
 const AskedImageDelete = m("AskedImageDelete", { imageId: Schema.NullOr(Schema.String) });
 const ConfirmedImageDelete = m("ConfirmedImageDelete", { imageId: Schema.String });
@@ -154,6 +163,9 @@ const PresenceMessage = Schema.Union([
   DeletedClub,
   FailedClubChange,
   LoadedGroupImages,
+  LoadedReaders,
+  SkippedReaders,
+  ToggledReaderNames,
   ToggledImagePreview,
   AskedImageDelete,
   ConfirmedImageDelete,
@@ -172,6 +184,17 @@ const SetMemberRole = Command.define("SetMemberRole", {
         client.groups.setMemberRole({ params: { groupRef, memberId }, payload: { role } }),
       ({ members }) => ChangedMemberRole({ groupRef, members }),
       () => FailedClubChange({ groupRef, change: "role", sourceId: null }),
+    ),
+});
+
+const LoadReaders = Command.define("LoadReaders", {
+  args: OfClub,
+  messages: [LoadedReaders, SkippedReaders],
+  execute: ({ groupRef }) =>
+    requestApi(
+      (client) => client.groups.readers({ params: { groupRef } }),
+      ({ readers }) => LoadedReaders({ groupRef, readers }),
+      () => SkippedReaders(),
     ),
 });
 
@@ -304,9 +327,23 @@ export const updatePresence = (model: PresenceModel, message: PresenceMessage): 
     case "ChangedPresencePage":
       return [
         { ...model, page: message.page },
-        message.page === "images" && model.images === null
-          ? [LoadGroupImages({ groupRef: model.groupRef })]
-          : [],
+        message.page === "books"
+          ? [LoadReaders({ groupRef: model.groupRef })]
+          : message.page === "images" && model.images === null
+            ? [LoadGroupImages({ groupRef: model.groupRef })]
+            : [],
+      ];
+    case "LoadedReaders":
+      return [{ ...model, readers: message.readers }, []];
+    case "SkippedReaders":
+      return [model, []];
+    case "ToggledReaderNames":
+      return [
+        {
+          ...model,
+          namedReaders: model.namedReaders === message.sourceId ? null : message.sourceId,
+        },
+        [],
       ];
     case "ToggledRoleMenu":
       return [
@@ -633,6 +670,40 @@ const bookFormView = <Message>(
   );
 };
 
+/** Who has finished a book, as the club sees it: the viewer's own mark counts at once. */
+const readersView = <Message>(
+  model: PresenceModel,
+  { members, viewerId, readBooks, settings }: PresenceViewContext<Message>,
+  sourceId: string,
+  h: HtmlBuilder<Message | PanelMessage>,
+): Html => {
+  const sharers = new Set(
+    model.readers.filter(({ sourceIds }) => sourceIds.includes(sourceId)).map(({ id }) => id),
+  );
+  sharers.delete(viewerId);
+  if (readBooks?.has(sourceId) && settings.prefs.reader.shareReadBooks !== false)
+    sharers.add(viewerId);
+  const readers = members.filter(({ id }) => sharers.has(id));
+  if (readers.length === 0) return null;
+  const names = readers
+    .map(({ id, name }) => (id === viewerId ? `${name} (you)` : name))
+    .join(", ");
+  const named = model.namedReaders === sourceId;
+  return buttonView(
+    h,
+    {
+      className: "book-readers plain-button",
+      ariaLabel: `Read by ${names}`,
+      onClick: ToggledReaderNames({ sourceId }),
+      attributes: [h.AriaExpanded(named)],
+    },
+    [
+      ...readers.map((reader) => faceView({ ...reader, isOnline: false }, h)),
+      named ? h.span([h.Class("club-row-detail")], [names]) : null,
+    ],
+  );
+};
+
 const bookRowView = <Message>(
   model: PresenceModel,
   context: PresenceViewContext<Message>,
@@ -731,6 +802,7 @@ const bookRowView = <Message>(
             : download,
         ],
       ),
+      readersView(model, context, sourceId, h),
       tools === null
         ? null
         : bookFormView(

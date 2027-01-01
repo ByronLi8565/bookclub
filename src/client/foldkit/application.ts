@@ -2014,7 +2014,7 @@ const readerContext = (model: Model, activeReader: ReaderWorkspace): ReaderViewC
   return {
     books: group === null ? [] : books(group),
     hiddenBooks: hiddenBooks(model),
-    openBookRead: readBooks(model).has(activeReader.sourceId),
+    readBooks: readBooks(model),
     title: activeReader.title,
     onSelectBook: (sourceId) => command(`book.${group?.groupId}.${sourceId}`),
     onCommand: command,

@@ -264,6 +264,21 @@ button:disabled:hover {
   }
 }
 
+.menu-tick {
+  display: flex;
+  flex: none;
+  color: var(--color-success);
+
+  .menu-item:is(:hover, :focus-visible) & {
+    color: inherit;
+  }
+}
+
+/* One ticked item sets a margin for the rest to line up in. */
+.menu:has(.menu-tick) .menu-item:not(:has(.menu-tick)) {
+  padding-left: 32px;
+}
+
 .menu-break {
   border-top: var(--line-hair);
   margin-top: 4px;

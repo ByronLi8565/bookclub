@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { HttpServerRequest } from "effect/unstable/http";
 import { HttpApiBuilder } from "effect/unstable/httpapi";
 import { monotonicFactory } from "ulidx";
+import { canonicalEmail } from "../../shared/email.ts";
 import { BookclubHttp } from "../../shared/http/BookclubHttp.ts";
 import { NotFound } from "../../shared/http/errors.ts";
 import { CurrentIdentity, type Identity } from "../../shared/http/middleware.ts";
@@ -9,7 +10,7 @@ import { sendInvite } from "../services/email.ts";
 import type { GroupAgent } from "../state/GroupAgent.ts";
 import * as GroupData from "./groupDataHandlers.ts";
 import { listedGroup, onGroup, reservePublicId, resolveGroupAgent } from "./groupLookup.ts";
-import { groupAgent, groupCall, io, myAccount, withEnv } from "./io.ts";
+import { authAgent, groupAgent, groupCall, io, myAccount, withEnv } from "./io.ts";
 
 const ulid = monotonicFactory();
 
@@ -58,6 +59,23 @@ export const GroupHandlers = HttpApiBuilder.group(BookclubHttp, "groups", (handl
         const group = yield* resolveGroupAgent(params.groupRef);
         const view = yield* io(() => group.view(me));
         return view ?? (yield* new NotFound({ error: "not_found" }));
+      }),
+    )
+    .handle("readers", ({ params }) =>
+      Effect.gen(function* () {
+        const { groupId, roster } = yield* onGroup(params.groupRef, (group, me) =>
+          group.rosterAccess(me.id),
+        );
+        const readers = yield* Effect.forEach(
+          roster,
+          ({ id, email }) =>
+            Effect.gen(function* () {
+              const account = yield* authAgent(canonicalEmail(email));
+              return { id, sourceIds: yield* io(() => account.sharedReadBooks(groupId)) };
+            }),
+          { concurrency: "unbounded" },
+        );
+        return { readers };
       }),
     )
     .handle("inviteLink", ({ params, query }) =>

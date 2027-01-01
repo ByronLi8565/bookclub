@@ -349,7 +349,9 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
     return mergeUserPrefs(this.state.prefs);
   }
 
-  setPrefs(prefs: UserPrefs): UserPrefs {
+  setPrefs(sent: UserPrefs): UserPrefs {
+    const { shareReadBooks = true } = this.getPrefs().reader;
+    const prefs = { ...sent, reader: { shareReadBooks, ...sent.reader } };
     this.patchState({ prefs });
     return prefs;
   }
@@ -388,6 +390,15 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
 
   getReadMarks(): ReadMark[] {
     return Object.values(this.state.readMarks ?? {});
+  }
+
+  /** The books of one club this reader lets its members know they have read. */
+  sharedReadBooks(groupId: string): string[] {
+    return this.getPrefs().reader.shareReadBooks === false
+      ? []
+      : this.getReadMarks()
+          .filter((mark) => mark.read && mark.groupId === groupId)
+          .map((mark) => mark.sourceId);
   }
 
   setReadMark(mark: ReadMark): ReadMark {

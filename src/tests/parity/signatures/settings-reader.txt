@@ -40,6 +40,10 @@ div.modal-backdrop[role=presentation]
           span.settings-item-head
             "Hide read books"
           input.settings-switch[type=checkbox role=switch]
+        label.settings-item.settings-item--switch
+          span.settings-item-head
+            "Share books I've read"
+          input.settings-switch[type=checkbox role=switch]
         section.settings-item
           h3.settings-item-head
             "Arrow keys scroll before turning"

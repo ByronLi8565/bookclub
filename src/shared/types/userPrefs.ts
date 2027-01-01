@@ -21,6 +21,7 @@ const ReaderPrefs = Schema.Struct({
   showProgress: Schema.Boolean,
   margins: Margins,
   hideReadBooks: Schema.Boolean,
+  shareReadBooks: Schema.Boolean,
 });
 
 const NotesPrefs = Schema.Struct({
@@ -36,6 +37,8 @@ export const UserPrefs = Schema.Struct({
     showProgress: fields.showProgress.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     margins: fields.margins.pipe(Schema.withDecodingDefaultKey(Effect.succeed("medium" as const))),
     hideReadBooks: fields.hideReadBooks.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    // Left absent, so such an app cannot undo a choice not to share.
+    shareReadBooks: Schema.optionalKey(fields.shareReadBooks),
   })),
   notes: NotesPrefs,
   appearance: Appearance,
@@ -65,6 +68,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
     showProgress: false,
     margins: "medium",
     hideReadBooks: false,
+    shareReadBooks: true,
   },
   notes: { showAvatars: true, hashtagsAddTags: true, showHashtags: true },
   appearance: DEFAULT_APPEARANCE,

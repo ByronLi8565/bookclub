@@ -428,6 +428,11 @@ export class GroupAgent extends ServerOwnedAgent<Env, GroupState> {
     return { ok: true, groupId: this.state.groupId, names };
   }
 
+  rosterAccess(callerId: string): GroupResult<{ groupId: string; roster: RosterEntry[] }> {
+    const access = this.requireAction(callerId, GroupAction.ViewClub);
+    return access.ok ? { ok: true, groupId: this.state.groupId, roster: this.roster() } : access;
+  }
+
   getSummary(): GroupSummary | null {
     return this.state.groupId === "" ? null : this.summary();
   }

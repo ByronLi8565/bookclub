@@ -156,6 +156,26 @@
   }
 }
 
+.modal .book-readers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-left: 56px;
+  padding: 4px 0;
+  text-align: left;
+
+  & .invite-avatar {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+  }
+
+  & .club-row-detail {
+    flex-basis: 100%;
+  }
+}
+
 .book-open-label {
   border: var(--line-thin);
   padding: 6px 14px;
