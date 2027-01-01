@@ -196,6 +196,22 @@ describe("bookmarks", () => {
   });
 });
 
+describe("bookmarks already on the device", () => {
+  it("are read, and written back in the form earlier versions read", () => {
+    const { userId: _userId, ...book } = ref;
+    const red = { ...book, color: "red", position: at(1), updatedAt: dated(0), deletedAt: null };
+    const key = "bookclub.bookmarks:v1";
+    localStorage.setItem(key, JSON.stringify({ "reader-1:group-1:source-1": [red] }));
+    expect(localBookmarks(ref)).toEqual([red]);
+
+    setBookmark(ref, "blue", at(5), false);
+    const blue = { ...red, color: "blue", position: at(5), updatedAt: dated(1) };
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+      "reader-1:group-1:source-1": [red, blue],
+    });
+  });
+});
+
 describe("read books", () => {
   const sync = () => Effect.runPromise(syncReadMarks(ref.userId));
   const read = (marks: readonly ReadMark[]) =>

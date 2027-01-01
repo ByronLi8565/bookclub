@@ -3,11 +3,8 @@ import * as Record from "effect/Record";
 import { monotonicFactory } from "ulidx";
 import { constantTimeEqual, sha256Hex } from "../../shared/crypto.ts";
 import type { StoredReadingPosition } from "../../shared/types/readingPositions.ts";
-import {
-  sameBookmark,
-  type BookmarkColor,
-  type StoredBookmark,
-} from "../../shared/types/bookmarks.ts";
+import { bookmarkKey, sameBookmark, type StoredBookmark } from "../../shared/types/bookmarks.ts";
+import { bookKey, isNewer, type BookRecord } from "../../shared/types/bookRecords.ts";
 import { withAvatar } from "../../shared/types/profiles.ts";
 import type { ReadMark } from "../../shared/types/readBooks.ts";
 import { mergeUserPrefs, type UserPrefs } from "../../shared/types/userPrefs.ts";
@@ -41,13 +38,9 @@ function clubProfile(user: User, groupId: string): ClubProfile {
   return withAvatar({ name }, user.avatarImageId);
 }
 
-function positionKey(groupId: string, sourceId: string): string {
-  return `${groupId}:${sourceId}`;
-}
-
-function bookmarkKey(groupId: string, sourceId: string, color: BookmarkColor): string {
-  return `${groupId}:${sourceId}:${color}`;
-}
+/** The later change wins whichever device it came from, and a tie goes to the one arriving. */
+const laterOf = <A extends BookRecord>(held: A | undefined, arriving: A): A =>
+  held && isNewer(held, arriving) ? held : arriving;
 
 interface PendingCode {
   hash: string;
@@ -362,7 +355,7 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   }
 
   getReadingPosition(groupId: string, sourceId: string): StoredReadingPosition | null {
-    return this.state.readingPositions?.[positionKey(groupId, sourceId)] ?? null;
+    return this.state.readingPositions?.[bookKey({ groupId, sourceId })] ?? null;
   }
 
   getReadingPositions(): StoredReadingPosition[] {
@@ -370,30 +363,24 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   }
 
   setReadingPosition(position: StoredReadingPosition): StoredReadingPosition {
-    const key = positionKey(position.groupId, position.sourceId);
-    const existing = this.state.readingPositions?.[key];
-    if (existing && Date.parse(existing.updatedAt) > Date.parse(position.updatedAt)) {
-      return existing;
-    }
-    this.patchState({ readingPositions: { ...this.state.readingPositions, [key]: position } });
-    return position;
+    const key = bookKey(position);
+    const later = laterOf(this.state.readingPositions?.[key], position);
+    if (later === position)
+      this.patchState({ readingPositions: { ...this.state.readingPositions, [key]: position } });
+    return later;
   }
 
   getBookmarks(groupId: string, sourceId: string): StoredBookmark[] {
-    const prefix = `${groupId}:${sourceId}:`;
-    return Object.entries(this.state.bookmarks ?? {})
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, bookmark]) => bookmark);
+    const book = bookKey({ groupId, sourceId });
+    return Object.values(this.state.bookmarks ?? {}).filter(
+      (bookmark) => bookKey(bookmark) === book,
+    );
   }
 
   setBookmark(bookmark: StoredBookmark): StoredBookmark[] {
-    const key = bookmarkKey(bookmark.groupId, bookmark.sourceId, bookmark.color);
-    const existing = this.state.bookmarks?.[key];
-    if (
-      !existing ||
-      (Date.parse(existing.updatedAt) <= Date.parse(bookmark.updatedAt) &&
-        !sameBookmark(existing, bookmark))
-    ) {
+    const key = bookmarkKey(bookmark);
+    const held = this.state.bookmarks?.[key];
+    if (laterOf(held, bookmark) === bookmark && !(held && sameBookmark(held, bookmark))) {
       this.patchState({ bookmarks: { ...this.state.bookmarks, [key]: bookmark } });
     }
     return this.getBookmarks(bookmark.groupId, bookmark.sourceId);
@@ -404,11 +391,10 @@ export class AuthAgent extends ServerOwnedAgent<Env, AuthState> {
   }
 
   setReadMark(mark: ReadMark): ReadMark {
-    const key = positionKey(mark.groupId, mark.sourceId);
-    const existing = this.state.readMarks?.[key];
-    if (existing && Date.parse(existing.updatedAt) > Date.parse(mark.updatedAt)) return existing;
-    this.patchState({ readMarks: { ...this.state.readMarks, [key]: mark } });
-    return mark;
+    const key = bookKey(mark);
+    const later = laterOf(this.state.readMarks?.[key], mark);
+    if (later === mark) this.patchState({ readMarks: { ...this.state.readMarks, [key]: mark } });
+    return later;
   }
 
   /** Links a Group into this account and answers with the profile its roster should show.

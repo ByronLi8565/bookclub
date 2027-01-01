@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { bookKey, BookRecord } from "./bookRecords.ts";
 
 const EpubReadingPosition = Schema.Struct({
   kind: Schema.tag("epub"),
@@ -18,15 +19,9 @@ export const SourceReadingPosition = Schema.Union([EpubReadingPosition, PdfReadi
   Schema.toTaggedUnion("kind"),
 );
 
-const StoredPositionMeta = {
-  groupId: Schema.String,
-  sourceId: Schema.String,
-  updatedAt: Schema.String,
-};
-
 export const StoredReadingPosition = Schema.Union([
-  Schema.Struct({ ...StoredPositionMeta, ...EpubReadingPosition.fields }),
-  Schema.Struct({ ...StoredPositionMeta, ...PdfReadingPosition.fields }),
+  Schema.Struct({ ...BookRecord.fields, ...EpubReadingPosition.fields }),
+  Schema.Struct({ ...BookRecord.fields, ...PdfReadingPosition.fields }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
 // The envelope repeats the position's own key, so the two must name one book.
@@ -35,11 +30,9 @@ export const SetReadingPositionRequest = Schema.Struct({
   sourceId: Schema.String,
   position: StoredReadingPosition,
 }).check(
-  Schema.makeFilter(
-    ({ groupId, sourceId, position }) =>
-      position.groupId === groupId && position.sourceId === sourceId,
-    { message: "the position belongs to the requested book" },
-  ),
+  Schema.makeFilter(({ position, ...book }) => bookKey(position) === bookKey(book), {
+    message: "the position belongs to the requested book",
+  }),
 );
 
 export const ReadingPositionResponse = Schema.Struct({

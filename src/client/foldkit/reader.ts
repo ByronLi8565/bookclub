@@ -17,11 +17,11 @@ import { downloadBook } from "../logic/groups/bookDownload.ts";
 import { getCachedSource, putCachedSource } from "../logic/groups/sourceCache.ts";
 import { getRenderSnapshot } from "../logic/reader/renderSnapshot.ts";
 import { localBookmarks, setBookmark, syncBookmarks } from "../logic/settings/bookmarks.ts";
+import type { ReaderRef } from "../logic/settings/deviceRecords.ts";
 import {
   pushPosition,
   recordPosition,
   restorePosition,
-  type ReaderRef,
 } from "../logic/settings/readingPositions.ts";
 import { anchorOf, pageOf, type NotePlace } from "../logic/reader/places.ts";
 import { buttonView, named } from "./button.ts";
