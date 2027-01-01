@@ -309,7 +309,10 @@ export async function selectPdfText(page: Page): Promise<void> {
 /** The one composer, whatever it writes: a note, a reply, or an edit. */
 export const composer = (page: Page): Locator => page.locator(".note-composer");
 
-export async function chooseNoteAction(note: Locator, name: "Edit" | "Delete note"): Promise<void> {
+export async function chooseNoteAction(
+  note: Locator,
+  name: "Edit" | "Delete note" | "Hide" | "Unhide" | "Hide for everyone" | "Unhide for everyone",
+): Promise<void> {
   await note.getByRole("button", { name: /^More for note/u }).click();
   await note.getByRole("menuitem", { name, exact: true }).click();
 }

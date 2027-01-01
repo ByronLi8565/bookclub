@@ -57,8 +57,15 @@ export const Note = Schema.Struct({
   // Free-form markers on a note. Optional so notes persisted before tags
   // existed (and the DO snapshots holding them) keep deserializing untouched.
   tags: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  // The server keeps every reader who hid the note; a reader is only ever sent
+  // their own id, and an author never learns that their note is hidden.
+  hiddenBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  hiddenForClub: Schema.optionalKey(Schema.Boolean),
 });
 export interface Note extends Schema.Schema.Type<typeof Note> {}
+
+export const HideAudience = Schema.Literals(["me", "club"]);
+export type HideAudience = typeof HideAudience.Type;
 
 export function epubAnchor(value: string): HighlightAnchor {
   return { kind: "epub-cfi", value };
@@ -105,6 +112,12 @@ export const NoteOp = Schema.Union([
     kind: Schema.tag("rebind"),
     highlightId: Schema.String,
     anchor: HighlightAnchor,
+  }),
+  Schema.Struct({
+    ...NoteOpFields,
+    kind: Schema.tag("hide"),
+    audience: HideAudience,
+    hidden: Schema.Boolean,
   }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type NoteOp = typeof NoteOp.Type;

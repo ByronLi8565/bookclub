@@ -81,7 +81,7 @@ const inClub = <A>(
 
 /** The notes a club holds once this reader's `ops` have landed. */
 const stateAfter = (ops: NoteOp[], from = emptyNoteState()) =>
-  applyOperations(from, ops, { author, isOwner: false }).state;
+  applyOperations(from, ops, { author, role: "member" }).state;
 
 beforeEach(() => {
   disk.clear();

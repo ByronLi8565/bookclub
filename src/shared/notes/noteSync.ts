@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema";
+import { GroupAction, permits } from "../groupPermissions.ts";
+import type { GroupRole } from "../types/groups.ts";
 import { Note } from "../types/notes.ts";
 import { APPLIED_OP_RING, type NoteState } from "./noteState.ts";
 
@@ -27,6 +29,37 @@ export const NoteChanges = Schema.Struct({
   nextSeq: Schema.Number,
 });
 export interface NoteChanges extends Schema.Schema.Type<typeof NoteChanges> {}
+
+/**
+ * `changes` as one reader may see them. A note hidden for the club arrives as
+ * removed by everyone but its author and the owner, who can bring it back.
+ */
+export function changesSeenBy(
+  changes: NoteChanges,
+  reader: { readonly id: string; readonly role: GroupRole },
+): NoteChanges {
+  const seesHidden = permits(reader.role, GroupAction.HideNoteForClub);
+  const withheld = changes.notes.filter(
+    (note) => note.hiddenForClub && note.author.id !== reader.id && !seesHidden,
+  );
+  return {
+    ...changes,
+    notes: changes.notes
+      .filter((note) => !withheld.includes(note))
+      .map((note) => noteSeenBy(note, reader.id)),
+    removedIds: [...changes.removedIds, ...withheld.map((note) => note.id)],
+  };
+}
+
+function noteSeenBy(note: Note, readerId: string): Note {
+  if (!note.hiddenBy && !note.hiddenForClub) return note;
+  const { hiddenBy, hiddenForClub, ...rest } = note;
+  let seen: Note = rest;
+  if (note.author.id === readerId) return seen;
+  if (hiddenBy?.includes(readerId)) seen = { ...seen, hiddenBy: [readerId] };
+  if (hiddenForClub) seen = { ...seen, hiddenForClub: true };
+  return seen;
+}
 
 /** The socket frame that carries a commit's changes to every reader. */
 export const NOTES_CHANGED = "notes";
@@ -87,7 +120,6 @@ export function applyNoteChanges(
       incoming.delete(note.id);
       return replacement;
     });
-  const added = [...incoming.values()].toSorted((a, b) => a.seq - b.seq);
   const known = new Set(state.appliedOpIds ?? []);
   const appliedOpIds = [
     ...(state.appliedOpIds ?? []),
@@ -96,6 +128,11 @@ export function applyNoteChanges(
   return {
     kind: "applied",
     cursor: next,
-    state: { notes: [...notes, ...added], nextSeq: changes.nextSeq, appliedOpIds },
+    state: {
+      // A note that was hidden comes back among older ones, not after them.
+      notes: [...notes, ...incoming.values()].toSorted((a, b) => a.seq - b.seq),
+      nextSeq: changes.nextSeq,
+      appliedOpIds,
+    },
   };
 }

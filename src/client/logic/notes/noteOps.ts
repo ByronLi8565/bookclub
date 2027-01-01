@@ -1,5 +1,5 @@
 import { monotonicFactory } from "ulidx";
-import type { Highlight, NoteOp } from "../../../shared/types/notes.ts";
+import type { Highlight, HideAudience, NoteOp } from "../../../shared/types/notes.ts";
 
 const ulid = monotonicFactory();
 
@@ -39,4 +39,8 @@ export function editNoteOp(
 
 export function removeNoteOp(noteId: string): NoteOp {
   return { opId: ulid(), kind: "remove", noteId, at: now() };
+}
+
+export function hideNoteOp(noteId: string, audience: HideAudience, hidden: boolean): NoteOp {
+  return { opId: ulid(), kind: "hide", noteId, audience, hidden };
 }

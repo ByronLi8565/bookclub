@@ -7,7 +7,9 @@ import {
   type NoteOp,
   type RejectedOp,
 } from "../types/notes.ts";
+import { GroupAction, permits } from "../groupPermissions.ts";
 import { extractReferences } from "../references.ts";
+import type { GroupRole } from "../types/groups.ts";
 import { isReservedTag, normalizeTags } from "./tags.ts";
 
 export const NoteState = Schema.Struct({
@@ -98,16 +100,35 @@ function appendNote(
   };
 }
 
+function hideNote(
+  { hiddenBy = [], hiddenForClub = false, ...rest }: Note,
+  readerId: string,
+  { audience, hidden }: Extract<NoteOp, { kind: "hide" }>,
+): Note {
+  const readers = hiddenBy.filter((id) => id !== readerId);
+  if (audience === "me" && hidden) readers.push(readerId);
+  const fromClub = audience === "club" ? hidden : hiddenForClub;
+  let note: Note = rest;
+  if (readers.length > 0) note = { ...note, hiddenBy: readers };
+  if (fromClub) note = { ...note, hiddenForClub: true };
+  return note;
+}
+
 export interface ApplyContext {
   author: NoteAuthor;
-  isOwner: boolean;
+  role: GroupRole;
 }
 
 /** The next state, or why the op was refused. The same state back means it was
  *  idempotent or superseded: the client prunes it and nothing changes. */
 type OpOutcome = NoteState | RejectedOp["reason"];
 
-function applyOp(state: NoteState, op: NoteOp, { author, isOwner }: ApplyContext): OpOutcome {
+function applyOp(state: NoteState, op: NoteOp, { author, role }: ApplyContext): OpOutcome {
+  // Hiding a note writes nothing anyone else reads, so visitors may too.
+  if (op.kind !== "hide" && !permits(role, GroupAction.CreateNote)) {
+    return NoteRejectionReason.Forbidden;
+  }
+  const moderates = permits(role, GroupAction.ModerateNotes);
   const note = state.notes.find((candidate) => candidate.id === op.noteId);
   const isAuthor = note?.author.id === author.id;
   switch (op.kind) {
@@ -142,15 +163,21 @@ function applyOp(state: NoteState, op: NoteOp, { author, isOwner }: ApplyContext
     }
     case "remove":
       if (!note) return state; // already gone
-      return isAuthor || isOwner ? removeNote(state, note, op.at) : NoteRejectionReason.Forbidden;
+      return isAuthor || moderates ? removeNote(state, note, op.at) : NoteRejectionReason.Forbidden;
     case "rebind": {
       if (!note?.highlights.some(({ id }) => id === op.highlightId)) return state;
-      if (!isAuthor && !isOwner) return NoteRejectionReason.Forbidden;
+      if (!isAuthor && !moderates) return NoteRejectionReason.Forbidden;
       const highlights = note.highlights.map((highlight) =>
         highlight.id === op.highlightId ? { ...highlight, anchor: op.anchor } : highlight,
       );
       return replaceNote(state, { ...note, highlights });
     }
+    case "hide":
+      if (!note) return state;
+      if (isAuthor || (op.audience === "club" && !permits(role, GroupAction.HideNoteForClub))) {
+        return NoteRejectionReason.Forbidden;
+      }
+      return replaceNote(state, hideNote(note, author.id, op));
   }
 }
 

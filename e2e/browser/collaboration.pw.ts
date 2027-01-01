@@ -1,11 +1,14 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { pdfNoteOp } from "../src/fixtures.ts";
 import {
   beginNote,
   books,
   chooseNoteAction,
   composer,
+  connectNotes,
   eventually,
   openClubDialog,
+  openNoteFilter,
   openWorkspace,
   seedWorkspace,
   switchBook,
@@ -168,4 +171,47 @@ test("Collaboration · notes written in two tabs without a connection survive a 
   await openWorkspace(readerPage, ref);
   for (const { text } of tabs)
     await eventually(readerPage.getByText(text, { exact: true })).toBeVisible();
+});
+
+test("Collaboration · a note hidden by a reader or by the owner leaves the right lists", async ({
+  newReader,
+  page,
+}) => {
+  const { group, ref, sourceId } = await seedWorkspace(page.context());
+  const { context: readerContext, page: readerPage } = await newReader("reader", { joins: ref });
+  const write = async (context: typeof readerContext, body: string) => {
+    const session = await connectNotes(context, group.groupId);
+    await session.applyOperations([pdfNoteOp(sourceId, 1, body)]);
+    session.close();
+  };
+  await write(page.context(), "Written by the owner");
+  await write(readerContext, "Written by the reader");
+  await Promise.all([openWorkspace(page, ref), openWorkspace(readerPage, ref)]);
+  const noteOn = (on: Page, text: string) => on.locator(".note").filter({ hasText: text });
+
+  const ownersNote = noteOn(readerPage, "Written by the owner");
+  await chooseNoteAction(ownersNote, "Hide");
+  await expect(ownersNote).toHaveCount(0);
+  await readerPage.reload();
+  await eventually(noteOn(readerPage, "Written by the reader")).toBeVisible();
+  await expect(ownersNote, "it stays hidden").toHaveCount(0);
+  await expect(noteOn(page, "Written by the owner")).toBeVisible();
+
+  await openNoteFilter(readerPage);
+  const hiddenNotes = readerPage.getByRole("button", { name: "Hidden", exact: true });
+  await hiddenNotes.click();
+  await chooseNoteAction(ownersNote, "Unhide");
+  await expect(hiddenNotes, "with nothing hidden the list goes back").toHaveCount(0);
+  await expect(ownersNote).toBeVisible();
+
+  const readersNote = noteOn(page, "Written by the reader");
+  await chooseNoteAction(readersNote, "Hide for everyone");
+  await expect(readersNote).toHaveCount(0);
+  await expect(noteOn(readerPage, "Written by the reader"), "its author keeps it").toBeVisible();
+
+  await openNoteFilter(page);
+  await page.getByRole("button", { name: "Hidden", exact: true }).click();
+  await chooseNoteAction(readersNote, "Unhide for everyone");
+  await expect(noteOn(page, "Written by the owner")).toBeVisible();
+  await expect(readersNote).toBeVisible();
 });

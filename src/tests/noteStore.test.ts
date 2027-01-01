@@ -1,4 +1,5 @@
 import { disk } from "./fixtures/notesDisk.ts";
+import { GroupRole } from "../shared/types/groups.ts";
 import * as Effect from "effect/Effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyOperations, emptyNoteState } from "../shared/notes/noteState.ts";
@@ -28,7 +29,7 @@ const removeOp = (noteId: string): NoteOp => ({
 const open = async (author: NoteAuthor = alice) => {
   let view: NoteView = { notes: [], pendingNoteIds: [], failedNoteIds: [] };
   const store = await Effect.runPromise(
-    NoteStore.open(groupId, { author, isOwner: false }, (next) => {
+    NoteStore.open(groupId, { author, role: GroupRole.Member }, (next) => {
       view = next;
     }),
   );
@@ -48,7 +49,7 @@ const open = async (author: NoteAuthor = alice) => {
 
 /** The server's copy once `ops` by one of its members have landed. */
 const serverCopy = (ops: NoteOp[], author = alice) =>
-  everything(applyOperations(emptyNoteState(), ops, { author, isOwner: false }).state);
+  everything(applyOperations(emptyNoteState(), ops, { author, role: GroupRole.Member }).state);
 
 beforeEach(() => disk.clear());
 

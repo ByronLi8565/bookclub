@@ -9,6 +9,7 @@ import { noteImageIds } from "../../shared/notes/images.ts";
 import { isReservedTag, normalizeTag, processNoteHashtags } from "../../shared/notes/tags.ts";
 import {
   HIGHLIGHT_TAG,
+  HideAudience,
   Highlight,
   Note,
   NoteOp,
@@ -40,7 +41,13 @@ import {
   noteFilterSuggestions,
   tagTerm,
 } from "../logic/notes/noteQuery.ts";
-import { addNoteOp, addReplyOp, editNoteOp, removeNoteOp } from "../logic/notes/noteOps.ts";
+import {
+  addNoteOp,
+  addReplyOp,
+  editNoteOp,
+  hideNoteOp,
+  removeNoteOp,
+} from "../logic/notes/noteOps.ts";
 import { buttonView } from "./button.ts";
 import { confirmView } from "./confirm.ts";
 import { loadingView } from "./loading.ts";
@@ -88,6 +95,9 @@ export const NotesModel = Schema.Struct({
    *  null again once that connection is released. */
   connectionKey: Schema.NullOr(Schema.String),
   notes: Schema.Array(Note),
+  /** Kept out of `notes`, so nothing but the list of hidden notes shows them. */
+  hiddenNotes: Schema.Array(Note),
+  showHidden: Schema.Boolean,
   pendingNoteIds: Schema.Array(Schema.String),
   failedNoteIds: Schema.Array(Schema.String),
   peers: OnlinePeer,
@@ -149,6 +159,12 @@ export const ToggledNoteMenu = m("ToggledNoteMenu", { noteId: Schema.String });
 export const ClosedNoteMenu = m("ClosedNoteMenu");
 export const ClosedConversation = m("ClosedConversation");
 export const ConfirmedNoteDelete = m("ConfirmedNoteDelete", { noteId: Schema.String });
+export const ChoseNoteHiding = m("ChoseNoteHiding", {
+  noteId: Schema.String,
+  audience: HideAudience,
+  hidden: Schema.Boolean,
+});
+export const ToggledHiddenNotes = m("ToggledHiddenNotes");
 /** A `[[n]]` reference in a posted note, followed to the note it names. */
 export const FollowedNoteReference = m("FollowedNoteReference", { seq: Schema.Number });
 export const ChangedNotesScope = m("ChangedNotesScope", { scope: NotesScope });
@@ -179,6 +195,8 @@ export const NotesMessage = Schema.Union([
   ClosedConversation,
   MeasuredNotesDock,
   ConfirmedNoteDelete,
+  ChoseNoteHiding,
+  ToggledHiddenNotes,
   FollowedNoteReference,
   ChangedNotesScope,
   ChangedNoteFilterInput,
@@ -203,7 +221,7 @@ export type NotesMessage = typeof NotesMessage.Type;
 
 /** The filter row outlasts its icon while it is narrowing or widening the list. */
 const isFiltering = (model: NotesModel): boolean =>
-  model.filterTerms.length > 0 || model.scope === "all-books";
+  model.filterTerms.length > 0 || model.scope === "all-books" || model.showHidden;
 
 export const isNoteFilterOpen = (model: NotesModel): boolean =>
   model.filterOpen || isFiltering(model);
@@ -420,6 +438,8 @@ export const initialNotesModel = (): NotesModel => ({
   ready: false,
   connectionKey: null,
   notes: [],
+  hiddenNotes: [],
+  showHidden: false,
   pendingNoteIds: [],
   failedNoteIds: [],
   peers: [],
@@ -473,6 +493,10 @@ const reopenComposer = (model: NotesModel, opened: Partial<NotesModel>): NotesUp
   { ...clearComposer(model), ...opened },
   [...discardDraftUploads(model, ""), RevealNoteComposer()],
 ];
+
+/** Whoever hid it: a reader is only sent marks that hide the note from them. */
+const isHidden = (note: Note): boolean =>
+  note.hiddenForClub === true || note.hiddenBy !== undefined;
 
 /** The composer sits on the note it edits or answers. When someone deletes that
  *  note, what the reader wrote goes on as a new note instead of vanishing. */
@@ -575,6 +599,17 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
         { ...model, noteMenu: null },
         [EnqueueNoteOperation({ op: removeNoteOp(message.noteId) })],
       ];
+    case "ChoseNoteHiding":
+      return [
+        { ...model, noteMenu: null },
+        [
+          EnqueueNoteOperation({
+            op: hideNoteOp(message.noteId, message.audience, message.hidden),
+          }),
+        ],
+      ];
+    case "ToggledHiddenNotes":
+      return [{ ...model, showHidden: !model.showHidden }, []];
     case "FollowedNoteReference": {
       const target = model.notes.find((note) => note.seq === message.seq);
       return target === undefined
@@ -713,17 +748,21 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
       return [{ ...model, peers: message.peers }, []];
     case "ChangedNotes": {
       const { focusedNoteId } = model;
+      const shown = message.notes.filter((note) => !isHidden(note));
+      const hiddenNotes = message.notes.filter((note) => isHidden(note) && note.deletedAt === null);
       const holdsFocused = (notes: readonly Note[]) => notes.some(({ id }) => id === focusedNoteId);
       return [
         {
-          ...releaseLostTarget(model, message.notes),
+          ...releaseLostTarget(model, shown),
           ready: true,
-          notes: message.notes,
+          notes: shown,
+          hiddenNotes,
+          showHidden: model.showHidden && hiddenNotes.length > 0,
           pendingNoteIds: message.pendingNoteIds,
           failedNoteIds: message.failedNoteIds,
         },
         // The reader's own new note lands wherever its passage puts it.
-        focusedNoteId !== null && !holdsFocused(model.notes) && holdsFocused(message.notes)
+        focusedNoteId !== null && !holdsFocused(model.notes) && holdsFocused(shown)
           ? [ScrollToNote({ noteId: focusedNoteId })]
           : [],
       ];
@@ -897,13 +936,19 @@ const avatarHtml = <Message>(
   );
 
 const noteMenuHtml = <Message>(
-  { id: noteId, seq }: Note,
+  { id: noteId, seq, hiddenBy, hiddenForClub = false }: Note,
   canEdit: boolean,
   canDelete: boolean,
   canWrite: boolean,
+  isOwner: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
-): Html =>
-  h.div(
+): Html => {
+  const hiding = (audience: HideAudience, isHiddenNow: boolean, text: string) => ({
+    text,
+    onClick: ChoseNoteHiding({ noteId, audience, hidden: !isHiddenNow }),
+  });
+  const isHiddenByMe = hiddenBy !== undefined;
+  return h.div(
     [h.Class("popover")],
     [
       h.span([h.Class("note-seq")], [`Cite as [[${seq}]]`]),
@@ -913,6 +958,16 @@ const noteMenuHtml = <Message>(
         [
           [
             canEdit ? { text: "Edit", onClick: StartedNoteEdit({ noteId }) } : null,
+            canEdit || hiddenForClub
+              ? null
+              : hiding("me", isHiddenByMe, isHiddenByMe ? "Unhide" : "Hide"),
+            canEdit || !isOwner
+              ? null
+              : hiding(
+                  "club",
+                  hiddenForClub,
+                  hiddenForClub ? "Unhide for everyone" : "Hide for everyone",
+                ),
             canDelete
               ? {
                   text: "Delete note",
@@ -927,6 +982,7 @@ const noteMenuHtml = <Message>(
       ),
     ],
   );
+};
 
 const SYNC_MARKS = {
   pending: { title: "Not yet synced — will send when you reconnect", label: "• syncing" },
@@ -948,6 +1004,7 @@ const noteRowHtml = <Message>(
   sync: NoteSyncMark,
   canEdit: boolean,
   canDelete: boolean,
+  isOwner: boolean,
   menu: "actions" | "delete" | null,
   canWrite: boolean,
   showTags: boolean,
@@ -997,11 +1054,13 @@ const noteRowHtml = <Message>(
             : h.div(
                 [h.Class("note-actions")],
                 [
-                  buttonView(
-                    h,
-                    { className: "note-reply", onClick: StartedNoteReply({ noteId }) },
-                    ["Reply"],
-                  ),
+                  isHidden(note)
+                    ? null
+                    : buttonView(
+                        h,
+                        { className: "note-reply", onClick: StartedNoteReply({ noteId }) },
+                        ["Reply"],
+                      ),
                   h.div(
                     [h.Class("note-more")],
                     [
@@ -1015,7 +1074,7 @@ const noteRowHtml = <Message>(
                         ["⋯"],
                       ),
                       menu === "actions"
-                        ? noteMenuHtml(note, canEdit, canDelete, canWrite, h)
+                        ? noteMenuHtml(note, canEdit, canDelete, canWrite, isOwner, h)
                         : null,
                       menu === "delete"
                         ? confirmView<Message | NotesMessage>(h, {
@@ -1092,6 +1151,7 @@ const conversationRows = <Message>(
       failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null,
       isMine,
       isMine || viewer.isOwner,
+      viewer.isOwner,
       model.noteMenu?.noteId === note.id ? model.noteMenu.showing : null,
       canWrite,
       showTags,
@@ -1308,21 +1368,34 @@ const filterRowView = <Message>(
     [
       h.div(
         [h.Class("note-scope"), h.Role("group"), h.AriaLabel("Notes scope")],
-        (
-          [
-            ["current-book", "This book"],
-            ["all-books", "All books"],
-          ] as const
-        ).map(([scope, label]) =>
-          buttonView(
-            h,
-            {
-              onClick: ChangedNotesScope({ scope }),
-              attributes: [h.AriaPressed(String(model.scope === scope))],
-            },
-            [label],
+        [
+          ...(
+            [
+              ["current-book", "This book"],
+              ["all-books", "All books"],
+            ] as const
+          ).map(([scope, label]) =>
+            buttonView(
+              h,
+              {
+                onClick: ChangedNotesScope({ scope }),
+                attributes: [h.AriaPressed(String(model.scope === scope))],
+              },
+              [label],
+            ),
           ),
-        ),
+          model.hiddenNotes.length === 0
+            ? null
+            : buttonView(
+                h,
+                {
+                  className: "note-scope-hidden",
+                  onClick: ToggledHiddenNotes(),
+                  attributes: [h.AriaPressed(String(model.showHidden))],
+                },
+                ["Hidden"],
+              ),
+        ],
       ),
       h.div(
         [h.Class("note-filter-entry")],
@@ -1386,10 +1459,11 @@ export const notesView = <Message>(
 ): Html => {
   const { sourceId, jumpToHighlight, bookTitles } = context;
   const allBooks = model.scope === "all-books";
-  const { conversation, contextIds } = filterConversation(model.notes, allBooks ? null : sourceId, {
-    terms: model.filterTerms,
-    mode: model.filterMode,
-  });
+  const { conversation, contextIds } = filterConversation(
+    model.showHidden ? model.hiddenNotes : model.notes,
+    allBooks ? null : sourceId,
+    { terms: model.filterTerms, mode: model.filterMode },
+  );
   const { composer } = model;
   const draftsNew = composer?.kind === "new";
   // A filter can hide the note being edited or answered, but not the words being written.

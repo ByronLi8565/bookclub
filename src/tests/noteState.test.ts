@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GroupRole } from "../shared/types/groups.ts";
 import {
   applyOperations,
   emptyNoteState,
@@ -9,9 +10,9 @@ import {
 import { epubAnchor, NoteRejectionReason, type NoteOp } from "../shared/types/notes.ts";
 import { addOp, makeHighlight } from "./fixtures/notes.ts";
 
-const alice: ApplyContext = { author: { id: "u-alice", name: "Alice" }, isOwner: false };
-const bob: ApplyContext = { author: { id: "u-bob", name: "Bob" }, isOwner: false };
-const ownerBob: ApplyContext = { ...bob, isOwner: true };
+const alice: ApplyContext = { author: { id: "u-alice", name: "Alice" }, role: GroupRole.Member };
+const bob: ApplyContext = { author: { id: "u-bob", name: "Bob" }, role: GroupRole.Member };
+const ownerBob: ApplyContext = { ...bob, role: GroupRole.Admin };
 const at = "2026-03-03T00:00:00.000Z";
 
 /** What Alice's ops leave behind on an empty club. */

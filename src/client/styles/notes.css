@@ -4,7 +4,7 @@
   min-height: 0;
   flex-direction: column;
 
-  & ul {
+  & .note-list > ul {
     gap: 14px;
   }
 
@@ -274,8 +274,12 @@
 .note-scope {
   display: flex;
 
-  & button + button {
+  & button + button:not(.note-scope-hidden) {
     border-left: 0;
+  }
+
+  & .note-scope-hidden {
+    margin-left: 8px;
   }
 
   & button[aria-pressed="true"] {

@@ -11,7 +11,7 @@ import { m } from "foldkit/message";
 import type { NoteAgent, OnlinePeer } from "../../../server/state/NoteAgent.ts";
 import type { NoteState } from "../../../shared/notes/noteState.ts";
 import { NOTES_CHANGED, NoteChanges } from "../../../shared/notes/noteSync.ts";
-import { GroupRoleSchema } from "../../../shared/types/groups.ts";
+import { GroupRole, GroupRoleSchema } from "../../../shared/types/groups.ts";
 import { NoteAuthor, type Note, type NoteOp } from "../../../shared/types/notes.ts";
 import { apiOrigin, isNative, loadSessionToken } from "../../logic/net/api.ts";
 import { NoteStore } from "../../logic/notes/noteStore.ts";
@@ -125,7 +125,11 @@ export const acquireNoteAgent = ({
     };
 
     const store = yield* Effect.acquireRelease(
-      NoteStore.open(groupId, { author, isOwner }, (view) => publish(ChangedNotes(view))),
+      NoteStore.open(
+        groupId,
+        { author, role: isOwner ? GroupRole.Owner : GroupRole.Member },
+        (view) => publish(ChangedNotes(view)),
+      ),
       (opened) => opened.release(),
     );
     const socket = yield* Effect.acquireRelease(

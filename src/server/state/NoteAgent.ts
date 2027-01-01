@@ -3,7 +3,6 @@ import { monotonicFactory } from "ulidx";
 import { ServerOwnedAgent } from "./serverOwnedAgent.ts";
 import { NoteRejectionReason, type ApplyOpsResult, type NoteOp } from "../../shared/types/notes.ts";
 import type { GroupRole, RosterEntry } from "../../shared/types/groups.ts";
-import { GroupAction, permits } from "../../shared/groupPermissions.ts";
 import {
   noteImageIds,
   removeNoteImageReferences,
@@ -17,6 +16,7 @@ import {
   type NoteState,
 } from "../../shared/notes/noteState.ts";
 import {
+  changesSeenBy,
   diffNotes,
   NOTES_CHANGED,
   type NoteChanges,
@@ -211,10 +211,12 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   /** Only to readers `onConnect` has admitted: a socket still being checked
    *  may yet turn out not to be a member. */
   private broadcastChanges(changes: NoteChanges): void {
-    const unadmitted = [...this.getConnections<ConnIdentity>()]
-      .filter((connection) => !connection.state?.userId)
-      .map((connection) => connection.id);
-    this.broadcast(JSON.stringify({ type: NOTES_CHANGED, changes }), unadmitted);
+    for (const connection of this.getConnections<ConnIdentity>()) {
+      if (!connection.state?.userId) continue;
+      const { userId: id, role } = connection.state;
+      const seen = changesSeenBy(changes, { id, role });
+      connection.send(JSON.stringify({ type: NOTES_CHANGED, changes: seen }));
+    }
   }
 
   private everything(book: NoteBook): NoteChanges {
@@ -236,7 +238,11 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
    */
   @callable()
   syncNotes(cursor: NoteCursor | null): NoteChanges {
-    this.requireAdmitted();
+    const { userId: id, role } = this.requireAdmitted();
+    return changesSeenBy(this.changesSince(cursor), { id, role });
+  }
+
+  private changesSince(cursor: NoteCursor | null): NoteChanges {
     const book = this.load();
     if (cursor === null || cursor.epoch !== book.epoch || cursor.rev > book.rev) {
       return this.everything(book);
@@ -322,7 +328,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
   async applyOperations(ops: NoteOp[]): Promise<ApplyOpsResult> {
     const { userId } = this.requireAdmitted();
     const member = await this.currentMember(userId);
-    if (member === null || !permits(member.role, GroupAction.CreateNote)) {
+    if (member === null) {
       return {
         appliedOpIds: [],
         rejectedOps: ops.map((op) => ({ opId: op.opId, reason: NoteRejectionReason.Forbidden })),
@@ -330,7 +336,7 @@ export class NoteAgent extends ServerOwnedAgent<Env, Partial<NoteState>> {
     }
     const result = applyOperations(this.notes, ops, {
       author: { id: userId, name: member.name },
-      isOwner: permits(member.role, GroupAction.ModerateNotes),
+      role: member.role,
     });
     await this.commit(result.state);
     return { appliedOpIds: result.appliedOpIds, rejectedOps: result.rejectedOps };
