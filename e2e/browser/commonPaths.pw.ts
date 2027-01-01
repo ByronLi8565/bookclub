@@ -59,11 +59,16 @@ test("Smoke · common PDF and EPUB reading paths stay free of unexpected errors"
   await selectPdfText(page);
   await page.getByTitle("Highlight this selection").click();
   await expect(page.locator(".bc-highlight").first()).toBeVisible();
+  await expect(
+    page.locator(".note-passage mark"),
+    "a highlight is listed as it looks in the book",
+  ).toHaveCount(1);
 
   const { compose, editor } = await beginNote(page);
   await editor.fill("A smoke-tested reading note.");
   await compose.getByRole("button", { name: "Publish" }).click();
   await eventually(page.getByText("A smoke-tested reading note.", { exact: true })).toBeVisible();
+  await expect(page.locator(".note-passage mark"), "and a written note's is not").toHaveCount(1);
 
   await uploadThroughUi(page, "epub", false);
   await expect(page.locator(".epub-container iframe")).toHaveCount(1);

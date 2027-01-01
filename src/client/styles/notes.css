@@ -55,14 +55,28 @@
   padding: 12px 12px 4px;
 }
 
-.note-passage-text {
+.note-passage-text,
+.note-passage-marked {
   flex: 1;
   min-width: 0;
-  padding-left: 10px;
-  border-left: var(--line-thin);
   font-size: var(--font-sm);
   line-height: 20px;
   overflow-wrap: anywhere;
+}
+
+.note-passage-text {
+  padding-left: 10px;
+  border-left: var(--line-thin);
+}
+
+/* As it looks in the book. */
+.note-passage-marked mark {
+  background: color-mix(
+    in srgb,
+    var(--color-highlight) calc(var(--highlight-opacity) * 100%),
+    transparent
+  );
+  color: var(--color-text);
 }
 
 .note-passage-page {

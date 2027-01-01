@@ -1047,6 +1047,7 @@ const noteRowHtml = <Message>(
 const passageHtml = <Message>(
   passage: string,
   highlight: Highlight,
+  marked: boolean,
   jumpToHighlight: (highlight: Highlight) => Message,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html =>
@@ -1054,7 +1055,9 @@ const passageHtml = <Message>(
     h,
     { className: "note-passage", title: "Jump to highlight", onClick: jumpToHighlight(highlight) },
     [
-      h.span([h.Class("note-passage-text")], [passage]),
+      marked
+        ? h.span([h.Class("note-passage-marked")], [h.mark([], [passage])])
+        : h.span([h.Class("note-passage-text")], [passage]),
       highlight.anchor.kind === "pdf-text"
         ? h.span([h.Class("note-passage-page")], [`p. ${highlight.anchor.page}`])
         : null,
@@ -1415,6 +1418,7 @@ export const notesView = <Message>(
           : passageLazy(root.id, passageHtml<Message>, [
               notePassage(root),
               highlight,
+              root.tags?.includes(HIGHLIGHT_TAG) ?? false,
               jumpToHighlight,
               h,
             ]),
@@ -1429,7 +1433,7 @@ export const notesView = <Message>(
       [h.Key("draft"), h.Class("note-thread note-thread--draft")],
       [
         draftsNew && highlight !== undefined
-          ? passageHtml<Message>(highlight.quote.exact, highlight, jumpToHighlight, h)
+          ? passageHtml<Message>(highlight.quote.exact, highlight, false, jumpToHighlight, h)
           : null,
         draft,
       ],
