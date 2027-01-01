@@ -40,3 +40,6 @@ div.modal-backdrop[role=presentation]
           input[type=file accept=.bookclub,application/vnd.bookclub.backup+zip]
           button.text-button[type=button]
             "Restore"
+        div.club-delete
+          button.text-button.text-button--danger[type=button]
+            "Delete club"

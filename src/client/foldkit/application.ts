@@ -1154,6 +1154,19 @@ const updatePresenceSlice = (model: Model, message: PresenceMessage): Next => {
             : openBook(current, group, next),
       ]);
     }
+    case "DeletedClub": {
+      const publicId = publicIdFromGroupUrl(message.groupRef);
+      const [remaining, remembering] = withGroups(
+        withPresence,
+        model.groups.filter((group) => group.publicId !== publicId),
+      );
+      return routeShowsClub(model, publicId)
+        ? [
+            { ...remaining, ...outsideClubs, overlay: null },
+            [...commands, ...remembering, replaceUrl(hrefFor(Home()))],
+          ]
+        : [remaining, [...commands, ...remembering]];
+    }
     case "SavedBookMetadata":
       return routeShowsClub(model, message.group.publicId)
         ? [{ ...withPresence, currentGroup: message.group }, commands]
@@ -1186,6 +1199,13 @@ export const update = (model: Model, message: Message): Next =>
     reconcileHome,
   ]);
 
+const withGroups = (model: Model, groups: readonly GroupSummary[]): Next => [
+  { ...model, groups },
+  model.session._tag === "AuthenticatedSession"
+    ? [RememberGroups({ userId: model.session.user.id, groups })]
+    : [],
+];
+
 const reconcileGroupCatalog =
   (previous: Model): Step =>
   (model) => {
@@ -1200,7 +1220,7 @@ const reconcileGroupCatalog =
     const groups = model.groups.some((entry) => entry.groupId === group.groupId)
       ? model.groups.map((entry) => (entry.groupId === group.groupId ? group : entry))
       : [...model.groups, group];
-    return [{ ...model, groups }, [RememberGroups({ userId: model.session.user.id, groups })]];
+    return withGroups(model, groups);
   };
 
 /** A draft, its filters and the notes behind them belong to one reader in one

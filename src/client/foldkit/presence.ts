@@ -42,8 +42,9 @@ const BookTools = Schema.Struct({
   saving: Schema.Boolean,
 });
 /** Confirmed by typing the title out. */
-const BookDelete = Schema.Struct({
-  sourceId: Schema.String,
+const Deletion = Schema.Struct({
+  /** Null for the whole club. */
+  sourceId: Schema.NullOr(Schema.String),
   title: Schema.String,
   typedTitle: Schema.String,
 });
@@ -57,7 +58,7 @@ export const PresenceModel = Schema.Struct({
   roleChange: Schema.NullOr(RoleChange),
   savingRole: Schema.Boolean,
   tools: Schema.NullOr(BookTools),
-  bookDelete: Schema.NullOr(BookDelete),
+  deletion: Schema.NullOr(Deletion),
   deletingId: Schema.NullOr(Schema.String),
   downloadingSourceIds: Schema.Array(Schema.String),
   images: Schema.NullOr(Schema.Array(GroupImage)),
@@ -75,7 +76,7 @@ export const initialPresenceModel = (groupRef = ""): PresenceModel => ({
   roleChange: null,
   savingRole: false,
   tools: null,
-  bookDelete: null,
+  deletion: null,
   deletingId: null,
   downloadingSourceIds: [],
   images: null,
@@ -105,20 +106,22 @@ export const SubmittedBookDetails = m("SubmittedBookDetails");
 export const SavedBookMetadata = m("SavedBookMetadata", { ...OfBook, group: GroupSummary });
 const RequestedBookDownload = m("RequestedBookDownload", { sourceId: Schema.String });
 export const CompletedBookDownload = m("CompletedBookDownload", OfBook);
-const ChangedBookDelete = m("ChangedBookDelete", { bookDelete: Schema.NullOr(BookDelete) });
-const SubmittedBookDelete = m("SubmittedBookDelete");
+const ChangedDeletion = m("ChangedDeletion", { deletion: Schema.NullOr(Deletion) });
+const SubmittedDeletion = m("SubmittedDeletion");
 export const DeletedBook = m("DeletedBook", { ...OfClub, group: GroupSummary });
+export const DeletedClub = m("DeletedClub", OfClub);
 
 const FAILURES = {
   role: ["Role change failed", "Couldn't change that member's role."],
   details: ["Save failed", "Couldn't save that book."],
   delete: ["Delete failed", "Couldn't delete that book."],
+  club: ["Delete failed", "Couldn't delete the club."],
   image: ["Delete failed", "Couldn't delete that image."],
   download: ["Download failed", "Couldn't download that book."],
 } as const;
 export const FailedClubChange = m("FailedClubChange", {
   ...OfClub,
-  change: Schema.Literals(["role", "details", "delete", "image", "download"]),
+  change: Schema.Literals(["role", "details", "delete", "club", "image", "download"]),
   sourceId: Schema.NullOr(Schema.String),
 });
 
@@ -144,9 +147,10 @@ const PresenceMessage = Schema.Union([
   SavedBookMetadata,
   RequestedBookDownload,
   CompletedBookDownload,
-  ChangedBookDelete,
-  SubmittedBookDelete,
+  ChangedDeletion,
+  SubmittedDeletion,
   DeletedBook,
+  DeletedClub,
   FailedClubChange,
   LoadedGroupImages,
   ToggledImagePreview,
@@ -200,6 +204,17 @@ const DeleteGroupBook = Command.define("DeleteGroupBook", {
       (client) => client.groups.deleteBook({ params: { groupRef, sourceId } }),
       ({ group }) => DeletedBook({ groupRef, group }),
       () => FailedClubChange({ groupRef, change: "delete", sourceId }),
+    ),
+});
+
+const DeleteClub = Command.define("DeleteClub", {
+  args: OfClub,
+  messages: [DeletedClub, FailedClubChange],
+  execute: ({ groupRef }) =>
+    requestApi(
+      (client) => client.groups.delete({ params: { groupRef } }),
+      () => DeletedClub({ groupRef }),
+      () => FailedClubChange({ groupRef, change: "club", sourceId: null }),
     ),
 });
 
@@ -263,6 +278,7 @@ const settledFailure = (
         ? { ...model, tools: { ...model.tools, saving: false } }
         : model;
     case "delete":
+    case "club":
     case "image":
       return { ...model, deletingId: null };
     case "download":
@@ -338,18 +354,22 @@ export const updatePresence = (model: PresenceModel, message: PresenceMessage): 
       ];
     case "CompletedBookDownload":
       return [withoutDownload(model, message.sourceId), []];
-    case "ChangedBookDelete":
+    case "ChangedDeletion":
       // A delete already in flight owns the modal until it settles.
-      return [model.deletingId === null ? { ...model, bookDelete: message.bookDelete } : model, []];
-    case "SubmittedBookDelete": {
-      const { bookDelete, deletingId, groupRef } = model;
-      if (bookDelete === null || bookDelete.typedTitle !== bookDelete.title || deletingId !== null)
+      return [model.deletingId === null ? { ...model, deletion: message.deletion } : model, []];
+    case "SubmittedDeletion": {
+      const { deletion, deletingId, groupRef } = model;
+      if (deletion === null || deletion.typedTitle !== deletion.title || deletingId !== null)
         return [model, []];
-      const { sourceId } = bookDelete;
-      return [{ ...model, deletingId: sourceId }, [DeleteGroupBook({ groupRef, sourceId })]];
+      const { sourceId } = deletion;
+      return [
+        { ...model, deletingId: sourceId ?? groupRef },
+        [sourceId === null ? DeleteClub({ groupRef }) : DeleteGroupBook({ groupRef, sourceId })],
+      ];
     }
     case "DeletedBook":
-      return [{ ...model, deletingId: null, bookDelete: null }, []];
+    case "DeletedClub":
+      return [{ ...model, deletingId: null, deletion: null }, []];
     case "LoadedGroupImages":
       return [{ ...model, images: message.images, imagesFailed: message.images === null }, []];
     case "ToggledImagePreview":
@@ -529,6 +549,35 @@ const presencePeopleView = <Message>(
     ),
   );
 
+const deletionView = <Message>(
+  { deletion, deletingId }: PresenceModel,
+  ask: { readonly sourceId: string | null; readonly prompt: string; readonly field: string },
+  h: HtmlBuilder<Message | PanelMessage>,
+): Html | null => {
+  if (deletion === null || deletion.sourceId !== ask.sourceId) return null;
+  const { title, typedTitle } = deletion;
+  return confirmView<Message | PanelMessage>(
+    h,
+    {
+      prompt: ask.prompt,
+      action: ask.sourceId === null ? "Delete club" : "Delete book",
+      disabled: typedTitle !== title || deletingId !== null,
+      above: ask.sourceId === null,
+      onConfirm: SubmittedDeletion(),
+      onCancel: ChangedDeletion({ deletion: null }),
+    },
+    [
+      h.input([
+        h.AriaLabel(ask.field),
+        h.Placeholder(title),
+        h.Value(typedTitle),
+        h.Autocomplete("off"),
+        h.OnInput((typed) => ChangedDeletion({ deletion: { ...deletion, typedTitle: typed } })),
+      ]),
+    ],
+  );
+};
+
 const bookFormView = <Message>(
   tools: typeof BookTools.Type,
   title: string,
@@ -567,7 +616,7 @@ const bookFormView = <Message>(
                 h,
                 {
                   className: "text-button text-button--danger",
-                  onClick: ChangedBookDelete({ bookDelete: { sourceId, title, typedTitle: "" } }),
+                  onClick: ChangedDeletion({ deletion: { sourceId, title, typedTitle: "" } }),
                 },
                 ["Delete book"],
               )
@@ -676,29 +725,15 @@ const bookRowView = <Message>(
             download,
             h,
           ),
-      model.bookDelete?.sourceId === sourceId
-        ? confirmView<Message | PanelMessage>(
-            h,
-            {
-              prompt: "Type the title to delete this book and all its notes.",
-              action: "Delete book",
-              disabled: model.bookDelete.typedTitle !== title || model.deletingId !== null,
-              onConfirm: SubmittedBookDelete(),
-              onCancel: ChangedBookDelete({ bookDelete: null }),
-            },
-            [
-              h.input([
-                h.AriaLabel("Title"),
-                h.Placeholder(title),
-                h.Value(model.bookDelete.typedTitle),
-                h.Autocomplete("off"),
-                h.OnInput((typedTitle) =>
-                  ChangedBookDelete({ bookDelete: { sourceId, title, typedTitle } }),
-                ),
-              ]),
-            ],
-          )
-        : null,
+      deletionView(
+        model,
+        {
+          sourceId,
+          prompt: "Type the title to delete this book and all its notes.",
+          field: "Title",
+        },
+        h,
+      ),
     ],
   );
 };
@@ -818,6 +853,32 @@ export const presenceView = <Message>(
       buttonView(h, { className: "primary-button", onClick: context.onAddBook }, ["Add a book"]),
       permits(viewerRole, GroupAction.ManageBackups)
         ? backupControlsView(context.settings, group, h)
+        : null,
+      permits(viewerRole, GroupAction.DeleteClub)
+        ? h.div(
+            [h.Class("club-delete")],
+            [
+              buttonView(
+                h,
+                {
+                  className: "text-button text-button--danger",
+                  onClick: ChangedDeletion({
+                    deletion: { sourceId: null, title: group.displayName, typedTitle: "" },
+                  }),
+                },
+                ["Delete club"],
+              ),
+              deletionView(
+                model,
+                {
+                  sourceId: null,
+                  prompt: "Type the club's name to delete it with all its books and notes.",
+                  field: "Club name",
+                },
+                h,
+              ),
+            ],
+          )
         : null,
     ];
   };

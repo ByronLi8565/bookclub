@@ -221,6 +221,35 @@ test("Library · deleting the open book requires its title and opens the remaini
 });
 
 for (const mobile of [false, true]) {
+  test(`Library · an owner deletes the club by typing its name${mobile ? " @mobile" : ""}`, async ({
+    page,
+  }) => {
+    const { group, ref } = await seedWorkspace(page.context());
+    await openWorkspace(page, ref);
+
+    const clubDialog = await openClubDialog(page, "Books");
+    await clubDialog.getByRole("button", { name: "Delete club" }).click();
+    const confirmation = page.getByRole("dialog", { name: "name to delete it" });
+    const name = confirmation.getByLabel("Club name");
+    await expect(name, "the question is ready for typing").toBeFocused();
+    const finalDelete = confirmation.getByRole("button", { name: "Delete club" });
+    await name.fill("Workspace");
+    await expect(finalDelete, "part of the name cannot delete the club").toBeDisabled();
+    await name.clear();
+    await name.pressSequentially(group.displayName);
+    await expect(confirmation, "the question fits on the screen").toBeInViewport({ ratio: 1 });
+    await finalDelete.click();
+
+    await expect(page, "the reader lands on their clubs").toHaveURL("/");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText(group.displayName)).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "new club" })).toBeVisible();
+    await expect(page.getByText(group.displayName), "and it stays gone").toHaveCount(0);
+  });
+}
+
+for (const mobile of [false, true]) {
   test(`Library · the club's books open from its dialog and take a new title and author together${mobile ? " @mobile" : ""}`, async ({
     page,
   }) => {
