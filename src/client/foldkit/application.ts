@@ -1918,7 +1918,11 @@ const notesContext = (
     sourceId,
     groupRef,
     jumpToHighlight,
-    viewer: { userId: viewerId, isOwner: group?.ownerId === viewerId },
+    viewer: {
+      id: viewerId,
+      name: membersById.get(viewerId)?.name ?? "You",
+      isOwner: group?.ownerId === viewerId,
+    },
     canWrite,
     showTags: prefs.showHashtags,
     extractTags: prefs.hashtagsAddTags,

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
+  beginNote,
   books,
   composer,
   connectNotes,
@@ -105,6 +106,34 @@ test("Conversations · a book's conversations are listed in its order, wherever 
     /On page 3/u,
     /On page 12/u,
   ]);
+});
+
+test("Conversations · a draft is written in the list where its note will land", async ({
+  page,
+}) => {
+  const { group, ref, sourceId } = await seedWorkspace(page.context());
+  const notes = await connectNotes(page.context(), group.groupId);
+  await notes.applyOperations(
+    Array.from({ length: 9 }, (_, index) => pdfNoteOp(sourceId, index + 2, `Note ${index + 1}`)),
+  );
+  notes.close();
+  await openWorkspace(page, ref);
+
+  const { compose } = await beginNote(page);
+  await expect(
+    page.locator(".note-thread").first().locator(compose),
+    "a note on the first page opens above the later ones",
+  ).toBeInViewport({ ratio: 1 });
+  await compose.getByRole("button", { name: "Cancel" }).click();
+
+  const last = page.locator(".note-thread").last();
+  await last.hover();
+  await last.getByRole("button", { name: "Reply" }).click();
+  await page.keyboard.type("Under the last note");
+  await expect(
+    last.locator(compose),
+    "a reply at the end is brought wholly into view",
+  ).toBeInViewport({ ratio: 1 });
 });
 
 test("Conversations · Escape puts away an untouched composer but never written words", async ({

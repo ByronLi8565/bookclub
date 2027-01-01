@@ -48,15 +48,23 @@ aside.note-panel[aria-label=Notes]
             div.note-body
               p
                 "a reply"
-  section.note-composer[aria-label=New note]
-    div.note-composer-about
-      span.note-passage-text.truncate
-        "a marked passage"
-      button[type=button aria-label=Cancel title=Cancel]
-        "✕"
-    div.note-editor-input[role=textbox aria-label=New note]
-      p
-        br
-    div.note-composer-foot
-      button.primary-button[type=button title=Publish (⌘↵) disabled]
-        "Publish"
+      li.note-thread.note-thread--draft
+        button.note-passage[type=button title=Jump to highlight]
+          span.note-passage-text
+            "a marked passage"
+        section.note-composer[aria-label=New note]
+          div.note-draft
+            span.note-avatar[title=Reader One]
+              span[aria-hidden]
+                "R"
+            div.note-byline
+              strong.truncate
+                "Reader One"
+            div.note-editor-input[role=textbox aria-label=New note]
+              p
+                br
+            div.note-composer-foot
+              button.text-button[type=button]
+                "Cancel"
+              button.primary-button[type=button title=Publish (⌘↵) disabled]
+                "Publish"

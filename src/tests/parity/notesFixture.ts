@@ -37,7 +37,7 @@ export const replyNote: Note = {
 
 export const notes: Note[] = [rootNote, replyNote];
 
-export const viewer = { userId: rootNote.author.id, isOwner: false };
+export const viewer = { ...rootNote.author, isOwner: false };
 
 export const avatarFor = (author: { id: string; name: string }) => ({
   url: null,

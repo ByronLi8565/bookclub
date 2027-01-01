@@ -59,12 +59,14 @@ function comparePositions(a: readonly number[], b: readonly number[]): number {
 
 /** One book's conversations as its pages come, and those tied to no place after
  *  them in the order they were given. */
-export function inBookOrder(roots: readonly Note[]): Note[] {
+export function inBookOrder<Root extends { readonly highlights: readonly Highlight[] }>(
+  roots: readonly Root[],
+): Root[] {
   return roots
-    .map((note) => ({
-      note,
-      position: note.highlights[0] ? positionInBook(note.highlights[0]) : NOWHERE,
+    .map((root) => ({
+      root,
+      position: root.highlights[0] ? positionInBook(root.highlights[0]) : NOWHERE,
     }))
     .toSorted((a, b) => comparePositions(a.position, b.position))
-    .map(({ note }) => note);
+    .map(({ root }) => root);
 }

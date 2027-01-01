@@ -304,7 +304,11 @@ export const DiscardNoteImage = Command.define("DiscardNoteImage", {
  * Moves only the list. `scrollIntoView` would also scroll the clipped
  * containers around it, which drags a hidden notes pane over the book.
  */
-const scrollList = (selector: string, distance: (item: DOMRect, list: DOMRect) => number) =>
+const scrollList = (
+  selector: string,
+  distance: (item: DOMRect, list: DOMRect) => number,
+  behavior: ScrollBehavior = "smooth",
+) =>
   afterPaint.pipe(
     Effect.andThen(
       Effect.sync(() => {
@@ -312,7 +316,7 @@ const scrollList = (selector: string, distance: (item: DOMRect, list: DOMRect) =
           const list = item.closest(".note-list");
           list?.scrollBy({
             top: distance(item.getBoundingClientRect(), list.getBoundingClientRect()),
-            behavior: "smooth",
+            behavior,
           });
         }
       }),
@@ -334,6 +338,19 @@ const RevealNoteMenu = Command.define("RevealNoteMenu", {
   messages: [CompletedNoteAction],
   execute: scrollList(".note-more .popover", (menu, list) =>
     Math.max(0, menu.bottom + 12 - list.bottom),
+  ),
+});
+
+/** All of the draft if it fits, and its top if not. At once, since typing stops a smooth scroll. */
+const RevealNoteComposer = Command.define("RevealNoteComposer", {
+  messages: [CompletedNoteAction],
+  execute: scrollList(
+    ".note-thread--draft, .note-thread:not(.note-thread--draft) .note-composer",
+    (draft, list) => {
+      const above = draft.top - 12 - list.top;
+      return Math.min(above, Math.max(0, draft.bottom + 12 - list.bottom));
+    },
+    "instant",
   ),
 });
 
@@ -435,7 +452,7 @@ export const openNotesFor = (model: NotesModel, owner: string): NotesUpdate => {
 /** Puts the open draft away, uploads and all, and opens the composer on `opened`. */
 const reopenComposer = (model: NotesModel, opened: Partial<NotesModel>): NotesUpdate => [
   { ...clearComposer(model), ...opened },
-  discardDraftUploads(model, ""),
+  [...discardDraftUploads(model, ""), RevealNoteComposer()],
 ];
 
 /** The composer sits on the note it edits or answers. When someone deletes that
@@ -504,6 +521,7 @@ export type NotesCommand =
   | ReturnType<typeof DiscardNoteImage>
   | ReturnType<typeof ScrollToNote>
   | ReturnType<typeof RevealNoteMenu>
+  | ReturnType<typeof RevealNoteComposer>
   | ReturnType<typeof FocusNoteFilter>
   | ReturnType<typeof FocusNoteEditor>
   | ReturnType<typeof PressPostButton>;
@@ -513,7 +531,7 @@ type NotesUpdate = readonly [NotesModel, readonly NotesCommand[]];
 export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpdate => {
   switch (message._tag) {
     case "CancelledNoteComposer":
-      return reopenComposer(model, {});
+      return [clearComposer(model), discardDraftUploads(model, "")];
     case "StartedNoteReply":
       return reopenComposer(model, {
         composer: { kind: "reply", noteId: message.noteId },
@@ -646,7 +664,7 @@ export const updateNotes = (model: NotesModel, message: NotesMessage): NotesUpda
     case "FailedNoteImageUpload":
       return [{ ...model, uploadingImageTokens: withoutUpload(model, message.token) }, []];
     case "AttachedNoteHighlight":
-      return [attachHighlight(model, message.highlight), [FocusNoteEditor()]];
+      return [attachHighlight(model, message.highlight), [FocusNoteEditor(), RevealNoteComposer()]];
     case "FocusedNoteHighlight": {
       // The reader points at a highlight; the note that carries it is the one
       // the list should be showing.
@@ -752,7 +770,7 @@ export interface NotesViewContext<Message> {
   readonly groupRef: string;
   /** What "show me this passage" means to the workspace around the panel. */
   readonly jumpToHighlight: (highlight: Highlight) => Message;
-  readonly viewer: { readonly userId: string; readonly isOwner: boolean };
+  readonly viewer: NoteAuthor & { readonly isOwner: boolean };
   readonly canWrite: boolean;
   /** Absent when the reader has turned avatars off. */
   readonly avatarFor?: (author: NoteAuthor) => AuthorAvatar;
@@ -1035,15 +1053,20 @@ const conversationRows = <Message>(
   contextIds: ReadonlySet<string>,
   place: "panel" | "sheet",
   h: HtmlBuilder<Message | NotesMessage>,
+  draft: Html = null,
 ): ((root: Note) => readonly Html[]) => {
   const { groupRef, viewer, canWrite, avatarFor, showTags } = context;
   const imageUrlBase = `/groups/${groupRef}/images`;
   const pendingIds = new Set(model.pendingNoteIds);
   const failedIds = new Set(model.failedNoteIds);
 
+  const drafting = (kind: "edit" | "reply", { id }: Note): boolean =>
+    draft !== null && model.composer?.kind === kind && model.composer.noteId === id;
+
   const rowView = (note: Note): Html => {
+    if (drafting("edit", note)) return draft;
     const avatar = avatarFor?.(note.author) ?? null;
-    const isMine = note.author.id === viewer.userId;
+    const isMine = note.author.id === viewer.id;
     return noteRowLazy(`${place}:${note.id}`, noteRowHtml<Message>, [
       note,
       failedIds.has(note.id) ? "failed" : pendingIds.has(note.id) ? "pending" : null,
@@ -1065,9 +1088,12 @@ const conversationRows = <Message>(
   };
 
   const repliesView = (parent: Note, depth: number): readonly Html[] => {
-    const children = childrenOf(parent.id);
-    if (children.length === 0) return [];
-    const content = children.flatMap((child) => [rowView(child), ...repliesView(child, depth + 1)]);
+    const content = childrenOf(parent.id).flatMap((child) => [
+      rowView(child),
+      ...repliesView(child, depth + 1),
+    ]);
+    if (drafting("reply", parent)) content.push(draft);
+    if (content.length === 0) return [];
     return depth <= MAX_INDENT
       ? [h.div([h.Key(`replies:${parent.id}`), h.Class("replies")], content)]
       : content;
@@ -1109,12 +1135,15 @@ const composition = (model: NotesModel, sourceId: string) => {
   };
 };
 
+/** Laid out as the note it will become. `apart` from the conversation it belongs to, it says
+ *  what it is about. */
 const composerView = <Message>(
   model: NotesModel,
   context: NotesViewContext<Message>,
+  apart: boolean,
   h: HtmlBuilder<Message | NotesMessage>,
 ): Html => {
-  const { sourceId, groupRef, canWrite, showTags, extractTags } = context;
+  const { sourceId, groupRef, viewer, canWrite, avatarFor, showTags, extractTags } = context;
   const composing = composition(model, sourceId);
   if (composing === null) return null;
   const { name, about, passage, action, untouched, operation } = composing;
@@ -1123,6 +1152,7 @@ const composerView = <Message>(
   const { body, tags } = extractTags
     ? processNoteHashtags(model.draft)
     : { body: model.draft, tags: [] };
+  const avatar = avatarFor?.(viewer) ?? null;
   const canPost = canWrite && body.trim() !== "" && model.unresolvedImages === 0;
   return h.section(
     [
@@ -1135,55 +1165,67 @@ const composerView = <Message>(
       ),
     ],
     [
-      h.div(
-        [h.Class("note-composer-about")],
-        [
-          about === null ? null : h.span([h.Class("note-composer-target")], [about]),
-          h.span([h.Class(about === null ? "note-passage-text truncate" : "truncate")], [passage]),
-          buttonView(
-            h,
-            { ariaLabel: "Cancel", title: "Cancel", onClick: CancelledNoteComposer() },
-            ["✕"],
-          ),
-        ],
-      ),
-      h.div([
-        h.Id("note-body"),
-        h.Key(`editor:${model.composerGeneration}`),
-        h.AriaLabel(name),
-        h.OnMount(
-          NoteDraftEditor({
-            initialBody: model.draft,
-            validSeqs: model.notes.map((note) => note.seq),
-            groupRef,
-            imageUrlBase: `/groups/${groupRef}/images`,
-            extractHashtags: extractTags,
-          }),
-        ),
-      ]),
-      h.div(
-        [h.Class("note-composer-foot")],
-        [
-          showTags ? noteTagsHtml(model.draftTags, true, h) : null,
-          model.unresolvedImages === 0
-            ? null
-            : h.span(
-                [h.Class("note-composer-status"), h.Role("status")],
-                [
-                  model.uploadingImageTokens.length > 0
-                    ? "Uploading image"
-                    : "Retry or remove the image",
-                ],
+      apart && (about !== null || passage !== "")
+        ? h.div(
+            [h.Key("about"), h.Class("note-composer-about")],
+            [
+              about === null ? null : h.span([h.Class("note-composer-target")], [about]),
+              h.span(
+                [h.Class(about === null ? "note-passage-text truncate" : "truncate")],
+                [passage],
               ),
-          buttonView(
-            h,
-            {
-              className: "primary-button",
-              title: `${action} (⌘↵)`,
-              disabled: !canPost,
-              onClick: SubmittedNoteDraft({ op: operation(body, withTags(model.draftTags, tags)) }),
-            },
-            [action],
+            ],
+          )
+        : null,
+      h.div(
+        [h.Key("draft"), h.Class("note-draft")],
+        [
+          avatar === null ? null : avatarHtml(avatar, h),
+          h.div([h.Class("note-byline")], [h.strong([h.Class("truncate")], [viewer.name])]),
+          h.div([
+            h.Id("note-body"),
+            h.Key(`editor:${model.composerGeneration}`),
+            h.AriaLabel(name),
+            h.OnMount(
+              NoteDraftEditor({
+                initialBody: model.draft,
+                validSeqs: model.notes.map((note) => note.seq),
+                groupRef,
+                imageUrlBase: `/groups/${groupRef}/images`,
+                extractHashtags: extractTags,
+              }),
+            ),
+          ]),
+          h.div(
+            [h.Class("note-composer-foot")],
+            [
+              showTags ? noteTagsHtml(model.draftTags, true, h) : null,
+              model.unresolvedImages === 0
+                ? null
+                : h.span(
+                    [h.Class("note-composer-status"), h.Role("status")],
+                    [
+                      model.uploadingImageTokens.length > 0
+                        ? "Uploading image"
+                        : "Retry or remove the image",
+                    ],
+                  ),
+              buttonView(h, { className: "text-button", onClick: CancelledNoteComposer() }, [
+                "Cancel",
+              ]),
+              buttonView(
+                h,
+                {
+                  className: "primary-button",
+                  title: `${action} (⌘↵)`,
+                  disabled: !canPost,
+                  onClick: SubmittedNoteDraft({
+                    op: operation(body, withTags(model.draftTags, tags)),
+                  }),
+                },
+                [action],
+              ),
+            ],
           ),
         ],
       ),
@@ -1328,8 +1370,12 @@ export const notesView = <Message>(
     terms: model.filterTerms,
     mode: model.filterMode,
   });
-  const roots = allBooks ? conversation.roots : inBookOrder(conversation.roots);
-  const rowsOf = conversationRows(model, context, conversation, contextIds, "panel", h);
+  const { composer } = model;
+  const draftsNew = composer?.kind === "new";
+  // A filter can hide the note being edited or answered, but not the words being written.
+  const apart = composer !== null && !draftsNew && !conversation.byId.has(composer.noteId);
+  const draft = context.narrow ? null : composerView(model, context, apart, h);
+  const rowsOf = conversationRows(model, context, conversation, contextIds, "panel", h, draft);
 
   const threadView = (root: Note): Html => {
     const [highlight] = root.highlights;
@@ -1360,6 +1406,29 @@ export const notesView = <Message>(
     );
   };
 
+  const draftThreadView = (): Html => {
+    const [highlight] = model.draftHighlights;
+    return h.li(
+      [h.Key("draft"), h.Class("note-thread note-thread--draft")],
+      [
+        draftsNew && highlight !== undefined
+          ? passageHtml<Message>(highlight.quote.exact, highlight, jumpToHighlight, h)
+          : null,
+        draft,
+      ],
+    );
+  };
+
+  const threads: { highlights: readonly Highlight[]; view: () => Html }[] = (
+    model.ready ? conversation.roots : []
+  ).map((root) => ({ highlights: root.highlights, view: () => threadView(root) }));
+  if (draft !== null && (draftsNew || apart))
+    threads.push({
+      // Where it will land, when that is in the book these notes are about.
+      highlights: model.draftHighlights.filter((highlight) => highlight.sourceId === sourceId),
+      view: draftThreadView,
+    });
+
   return h.aside(
     [h.Class("note-panel"), h.AriaLabel("Notes")],
     [
@@ -1367,17 +1436,21 @@ export const notesView = <Message>(
       h.div(
         [h.Key("list"), h.Class("note-list")],
         [
-          model.ready
-            ? roots.length === 0
-              ? h.p(
-                  [h.Class("empty")],
-                  [model.filterTerms.length > 0 ? "No notes match these filters." : "No notes"],
-                )
-              : h.ul([], roots.map(threadView))
-            : loadingView(h, "loading--note-panel"),
+          model.ready ? null : loadingView(h, "loading--note-panel"),
+          threads.length > 0
+            ? h.ul(
+                [h.Key("threads")],
+                (allBooks ? threads : inBookOrder(threads)).map(({ view }) => view()),
+              )
+            : null,
+          model.ready && threads.length === 0
+            ? h.p(
+                [h.Class("empty")],
+                [model.filterTerms.length > 0 ? "No notes match these filters." : "No notes"],
+              )
+            : null,
         ],
       ),
-      context.narrow ? null : composerView(model, context, h),
     ],
   );
 };
@@ -1479,7 +1552,7 @@ export const notesDockView = <Message>(
             [],
           ),
           open === null
-            ? composerView(model, context, h)
+            ? composerView(model, context, true, h)
             : conversationSheetView(model, context, open, h),
         ],
       ),
